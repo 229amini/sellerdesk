@@ -126,6 +126,28 @@
       trouble: [{ name: 'hana', orders: 1, units: 5, spent: 1.1, first: now - 9 * 864e5, last: now - 9 * 864e5, items: ['Arc Cell'], problems: ['1 bad review'], every: '' }],
       pairs: [{ a: 'Copper Coil', b: 'Plasma Core', buyers: 3 }, { a: 'Arc Cell', b: 'Night Visor', buyers: 2 }],
     },
+    rivals: { ready: true, note: '', busy: false, data: {
+      days: 7, passes: 30, checked: new Date(Date.now() - 12 * 60000).toISOString(), topChecked: null, running: false, problem: null, self: 'me',
+      sellers: [
+        { id: 's1', name: 'NorthVault', by: 'you', removed: false, ratings: 3182, score: 100, offers: 393, seen: 168, online: 60, busiest: [19, 20, 21, 22], units: 823, usd: 601.99 },
+        { id: 's2', name: 'LootLane', by: 'you', removed: false, ratings: 557, score: 99.8, offers: 197, seen: 168, online: 55, busiest: [5, 6, 2, 3], units: 795, usd: 157.11 },
+        { id: 's3', name: 'RaidSupply', by: 'top', removed: false, ratings: 4789, score: 100, offers: 286, seen: 168, online: 100, busiest: [], units: 120, usd: 98.4 },
+        { id: 's4', name: 'NewShop', by: 'top', removed: false, ratings: 0, score: null, offers: 0, seen: 0, online: null, busiest: [], units: 0, usd: 0 },
+        { id: 's5', name: 'MegaStore', by: 'you', removed: true, ratings: 192245, score: 99.6, offers: 434, seen: 0, online: null, busiest: [], units: 0, usd: 0 },
+      ],
+      items: [
+        { key: '13-1', kind: 'Weapons', name: 'Amplified Canto', picture: art('#f7630c', '#6b1e00'), units: 335, usd: 169.65, soldEach: 0.506, shops: 4, low: 0.39, median: 0.4, mineUnits: 0, mineUsd: 0, ours: null, action: 'add', suggestEach: 0.455, suggest: 0.45 },
+        { key: '13-2', kind: 'Weapons', name: 'Amplified Il Toro', picture: art('#c239b3', '#3a0b5e'), units: 40, usd: 161.42, soldEach: 4.04, shops: 7, low: 1.5, median: 1.75, mineUnits: 0, mineUsd: 0, ours: null, action: 'add', suggestEach: 3.63, suggest: 3.63 },
+        { key: '20-2', kind: 'Materials', name: 'Rusted Gear', picture: art('#00b7c3', '#0b3d91'), units: 30, usd: 8.4, soldEach: 0.28, shops: 6, low: 0.28, median: 0.49, mineUnits: 0, mineUsd: 0,
+          ours: { offer: '2', title: 'Rusted Gear', price: 0.05, each: 0.05, size: 1, state: 'Active', quantity: 40, listed: true }, action: 'raise', suggestEach: 0.2716, suggest: 0.27 },
+        { key: '20-5', kind: 'Materials', name: 'Plasma Core', picture: art('#e3008c', '#3a0b5e'), units: 12, usd: 3.0, soldEach: 0.25, shops: 3, low: 0.24, median: 0.3, mineUnits: 0, mineUsd: 0,
+          ours: { offer: '5', title: 'Plasma Core', price: 0.42, each: 0.42, size: 1, state: 'Active', quantity: 18, listed: true }, action: 'lower', suggestEach: 0.2376, suggest: 0.23 },
+        { key: '30-1', kind: 'Nature', name: 'Assorted Seeds', picture: '', units: 1250, usd: 2.25, soldEach: 0.0018, shops: 5, low: 0.005, median: 0.007, mineUnits: 1250, mineUsd: 2.25,
+          ours: { offer: '1', title: '100x Assorted Seeds', price: 0.18, each: 0.0018, size: 100, state: 'Active', quantity: 50, listed: true }, action: 'raise', suggestEach: 0.00485, suggest: 0.48 },
+        { key: '20-9', kind: 'Recyclables', name: 'Turbine Compressor', picture: '', units: 0, usd: 0, soldEach: null, shops: 2, low: 0.21, median: 0.47, mineUnits: 55, mineUsd: 14.55,
+          ours: { offer: '3', title: 'Turbine Compressor', price: 0.21, each: 0.21, size: 1, state: 'Paused', quantity: 10, listed: false }, action: 'keep', suggestEach: null, suggest: null },
+      ],
+    } },
     requests: { ready: true, note: '', busy: false, data: (() => {
       const t = Date.now() / 1000;
       const cats = { 'Power Leveling': 'levels', 'Workshop Leveling': 'levels', 'Stash Upgrade': 'levels', 'Coins Farm': 'coins', 'Blueprint Farm': 'items', 'Custom Request': 'items', Quests: 'review', Trials: 'review', Expedition: 'review', Raids: 'review' };
@@ -211,6 +233,13 @@
     if (type === 'addPayment') book.payments.push({ id: 'y' + Date.now(), person: data.person, amount: +data.amount, date: data.date, note: data.note });
     if (type === 'setCost') { if (data.cost.trim()) book.costs[data.offer] = { cost: +data.cost, title: data.title }; else delete book.costs[data.offer]; }
     if (type === 'buyerNote') { if (data.note.trim()) book.buyers[data.buyer.toLowerCase()] = { name: data.buyer, note: data.note.trim() }; else delete book.buyers[data.buyer.toLowerCase()]; }
+    const watch = state.rivals.data;
+    if (type === 'rivPrice') { const x = find(data.id); x.livePrice = +data.price; x.priceDraft = (+data.price).toFixed(2); state.rivals.note = `${x.title}: sending.`; }
+    if (type === 'rivAdd') { const old = watch.sellers.find(x => x.name.toLowerCase() === data.name.toLowerCase()); if (old) old.removed = false; else watch.sellers.push({ id: 'n' + Date.now(), name: data.name, by: 'you', removed: false, ratings: 0, score: null, offers: 0, seen: 0, online: null, busiest: [], units: 0, usd: 0 }); state.rivals.note = 'Added. Its first read comes with the next hourly pass.'; }
+    if (type === 'rivRemove') { watch.sellers.find(x => x.id === data.id).removed = true; state.rivals.note = 'Removed. It won’t be added back on its own.'; }
+    if (type === 'rivDraft') { state.rivals.draft = { stamp: String(Date.now()), key: data.key, game: '319', name: data.name, kind: data.kind, title: `${data.name} x1 | Sample ${data.kind} | Fast Delivery`, description: `You get: 1 × ${data.name} (${data.kind}).\nDelivery: usually within 20 minutes while we're online.`, delivery: 'Minute20', price: data.price ? (+data.price).toFixed(2) : '', quantity: '', from: 'Medium Gun Parts x1 | Sample Materials | Fast Delivery' }; state.rivals.note = ''; }
+    if (type === 'rivDraftClear') state.rivals.draft = null;
+    if (type === 'rivCreate') { state.rivals.draft = null; state.rivals.note = `${data.title.split(' x1')[0]} is listed at $${(+data.price).toFixed(2)} with ${data.quantity} in stock. Add its picture on Eldorado. It shows on Offers after the next read.`; }
     const desk = state.requests.data;
     if (type === 'reqSettings') Object.assign(desk.settings, data.settings);
     if (type === 'reqOffer') { const r = desk.requests.find(x => x.id === data.id); r.mine = { state: 'OfferPlaced', offerId: 'o-' + r.id, price: +data.price, delivery: data.delivery || 'Minute20', by: 'you' }; state.requests.note = 'Offer sent: $' + (+data.price).toFixed(2); }

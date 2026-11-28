@@ -38,9 +38,22 @@ namespace SellerDesk
         public string Unit = "";           // what one price buys on a currency offer, such as 1M
         public string Game = "";           // the game's name, for choosing what a bulk change covers
         public string Delivery = "";       // the promise on the offer, such as Minute20
+        public string Description = "";
 
         public bool IsListed => State == "Active";
         public bool IsCurrency => Category == "Currency";
+    }
+
+    /// <summary>An item offer to list: one item per unit, sold one or more at a time.</summary>
+    public sealed class NewOffer
+    {
+        public string GameId;
+        public string EnvironmentId;   // the item's own id in the game's catalog, such as 20-25
+        public string Title;
+        public string Description;
+        public string Delivery;
+        public double Price;
+        public int Quantity;
     }
 
     /// <summary>Where an offer stands against the other sellers of the same item.</summary>
@@ -311,6 +324,46 @@ namespace SellerDesk
         public void SetQuantity(Offer offer, int quantity) =>
             Send("PUT", offer.IsCurrency ? $"{MyCurrency}/{offer.Id}/change-quantity" : $"{Mine}/{offer.Id}/quantity",
                 quantity.ToString(CultureInfo.InvariantCulture));
+
+        /// <summary>
+        /// Lists a new item offer and returns its id. Eldorado's seller API has no picture upload, so the offer
+        /// goes up without one; the seller adds it on the site. Never repeated by the caller: it may have landed.
+        /// </summary>
+        public string CreateItemOffer(NewOffer offer)
+        {
+            var body = json.Serialize(new Dictionary<string, object>
+            {
+                ["augmentedGame"] = new Dictionary<string, object>
+                {
+                    ["gameId"] = offer.GameId,
+                    ["category"] = "CustomItem",
+                    ["tradeEnvironmentId"] = offer.EnvironmentId,
+                    ["offerAttributes"] = new object[0],
+                },
+                ["details"] = new Dictionary<string, object>
+                {
+                    ["offerTitle"] = offer.Title,
+                    ["description"] = offer.Description,
+                    ["guaranteedDeliveryTime"] = offer.Delivery,
+                    ["pricing"] = new Dictionary<string, object>
+                    {
+                        ["quantity"] = offer.Quantity,
+                        ["minQuantity"] = 1,
+                        ["pricePerUnit"] = new Dictionary<string, object> { ["amount"] = offer.Price, ["currency"] = "USD" },
+                    },
+                },
+            });
+            var reply = Call("POST", Mine, body, true);
+            try
+            {
+                var made = json.Deserialize<Dictionary<string, object>>(reply);
+                return made == null ? "" : Text(made, "id");
+            }
+            catch (ArgumentException)
+            {
+                return "";
+            }
+        }
 
         public void Pause(Offer offer) => Switch(offer, "pause");
 
@@ -702,6 +755,7 @@ namespace SellerDesk
                 State = Text(raw, "offerState"),
                 Game = CultureInfo.InvariantCulture.TextInfo.ToTitleCase(Regex.Replace(alias, " (items|coins|gold|currency|accounts|top ups|gift cards|boosting)$", "")),
                 Delivery = Text(raw, "guaranteedDeliveryTime"),
+                Description = Text(raw, "description"),
                 Picture = Picture("smallImage"),
                 LargePicture = Picture("largeImage"),
             };

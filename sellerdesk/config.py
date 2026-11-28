@@ -59,6 +59,10 @@ class Settings:
     requests_poll_seconds: int = 10   # how often the boosting request list is read
     requests_file: str = "/data/requests.json"
 
+    rivals_enabled: bool = True
+    rivals_pass_minutes: int = 60     # how often every watched shop is read
+    rivals_file: str = "/data/rivals.json"
+
     @classmethod
     def from_env(cls, env=None) -> "Settings":
         env = os.environ if env is None else env
@@ -106,4 +110,7 @@ class Settings:
             requests_enabled=_bool(get("REQUESTS_ENABLED", "true")),
             requests_poll_seconds=max(5, int(get("REQUESTS_POLL_SECONDS", "10"))),
             requests_file=get("REQUESTS_FILE") or os.path.join(os.path.dirname(state_file), "requests.json"),
+            rivals_enabled=_bool(get("RIVALS_ENABLED", "true")),
+            rivals_pass_minutes=max(5, int(get("RIVALS_PASS_MINUTES", "60"))),
+            rivals_file=get("RIVALS_FILE") or os.path.join(os.path.dirname(state_file), "rivals.json"),
         )

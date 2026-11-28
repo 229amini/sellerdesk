@@ -115,6 +115,14 @@ namespace SellerDesk
         public Dictionary<string, object> SkipRequest(string id, bool skipped) =>
             Call("PUT", "/api/requests/" + Uri.EscapeDataString(id) + "/skipped", new Dictionary<string, object> { ["skipped"] = skipped });
 
+        public Dictionary<string, object> Rivals() => Call("GET", "/api/rivals", null);
+
+        public Dictionary<string, object> AddRival(string name) =>
+            Call("POST", "/api/rivals/sellers", new Dictionary<string, object> { ["name"] = name });
+
+        public Dictionary<string, object> RemoveRival(string id) =>
+            Call("DELETE", "/api/rivals/sellers/" + Uri.EscapeDataString(id), null);
+
         private Dictionary<string, object> Call(string method, string path, object body, long? seen = null)
         {
             var request = (HttpWebRequest)WebRequest.Create(url + path);

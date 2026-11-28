@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.14.0
+
+- New **Opportunities** tab (**Ideas** in a small window). Your server reads a list of shops every hour, estimates what each sold from its stock falls, and tells you which items to add and which prices to raise or lower.
+- **Add offer** fills in a new offer from one of your own: same description and delivery time, with the new item's name, and a price a little under what it sold for. Type your stock and click **Create offer on Eldorado**. Eldorado's API takes no pictures, so add one on the site after.
+- **Set $x** sends a suggested price in one click.
+- **Shops** lists the shops you watch. Add one by username or profile link. The server adds the top 20 shops of each item type by itself and keeps them while they are offline. A shop you remove stays out.
+- Offers that claim more than 5,000 in stock no longer count as sales.
+- In a window narrower than 1500 px the tab bar drops the price status text and uses short tab names, so the last tab stays in sight.
+- The server needs 1.14.0 too.
+
 ## 1.13.0
 
 - **Rules** in Edit prices and rules, step 4. Skip a request when the buyer wrote a word you name, or none of the words you need; when the buyer is a verified seller; when their account is new, has few reviews or a low positive score; when they have disputed orders; when your price would be over your limit; or when the same buyer asks the same thing again within a day. Every rule starts off.

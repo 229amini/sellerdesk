@@ -81,6 +81,8 @@ class Offer:
     unit: str = ""
     game: str = ""
     delivery: str = ""
+    item_id: str = ""  # id of the last trade environment value ("20-25"): the same item across sellers
+    seller_id: str = ""
 
     @property
     def is_listed(self) -> bool:
@@ -275,6 +277,8 @@ def to_offer(raw: dict) -> Offer:
         delivery=text(raw, "guaranteedDeliveryTime"),
         picture=picture_of(art, "smallImage"),
         large_picture=picture_of(art, "largeImage"),
+        item_id=text(values[-1], "id") if values else "",
+        seller_id=text(raw, "userId"),
     )
 
 
@@ -600,6 +604,19 @@ class MarketApi:
                                      "pageSize": str(PAGE_SIZE)}, False)
         return [to_listed(row) for row in results(reply)], whole(reply, "totalPages"), whole(reply, "recordCount")
 
+    # --- rival watch ---
+
+    def listing(self, query: dict) -> dict:
+        """One page of the public item listing, raw, for any filter (userId, item type, ...)."""
+        return self._read(LISTING, query, False)
+
+    def library(self, game_id: str, category: str) -> dict:
+        return self._read(f"/api/library/{urllib.parse.quote(game_id)}/{urllib.parse.quote(category)}", {}, False)
+
+    def user_by_name(self, username: str) -> dict:
+        """Public profile by username (what the site's /users/<name> page reads): id, username, ..."""
+        return self._read(f"/api/users/{urllib.parse.quote(username, safe='')}/publicByUsername", {}, False)
+
     # --- sales export, for the ledger ---
 
     def sales_csv(self, since: datetime, until: datetime) -> str:
@@ -690,6 +707,7 @@ class MarketHub:
         self._stop = threading.Event()
         self._stock: dict[str, int] = {}
         self._mine: set[str] = set()
+        self._offers: list[Offer] = []
         self._listings: list[tuple[str, str]] = []
         self._passes = 0
         self._data = self._load()
@@ -736,6 +754,10 @@ class MarketHub:
         with self._lock:
             return copy.deepcopy(self._data)
 
+    def own_offers(self) -> list[Offer]:
+        """Your offers as the last standings pass read them (empty until the first pass)."""
+        return list(self._offers)
+
     # --- work ---
 
     def standings_pass(self) -> None:
@@ -744,6 +766,7 @@ class MarketHub:
         self._passes += 1
         offers = self.api.offers()
         self._mine = {offer.id for offer in offers}
+        self._offers = list(offers)
         self._listings = list(dict.fromkeys((o.game_id, o.category) for o in offers if not o.is_currency))
         with self._lock:
             previous = dict(self._data["standings"])

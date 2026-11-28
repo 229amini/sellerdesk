@@ -157,6 +157,19 @@ A share counts the money after Eldorado's fee, not the order total. Eldorado's o
 - **Selling on the market** estimates demand. See the next section.
 - **Did your price changes help?** takes each price change and counts the offer's orders in the days before it and the same number of days after, up to a week, with the site place before and now. **Helped** means more orders after, **Fewer orders** means fewer, and **Too soon** means fewer than three days have passed. Other things move sales too, so read it as a hint. It needs a few days of data.
 
+### Opportunities
+
+Your server reads a list of shops every hour and estimates what each one sold from its stock falls. This tab turns those sales into a to-do list. Below 1500 px wide the tab is called **Ideas**. It needs a shared server.
+
+- **Add** marks an item the watched shops sell and you don't. Click **Add offer** and SellerDesk fills in a new offer from one of your own offers of the same kind, with the item's name swapped into the title and description, and a price a little under what the item sold for. Type your stock, change anything you like, and click **Create offer on Eldorado**. Eldorado's seller API takes no pictures, so open the new offer on Eldorado and add one there.
+- **Raise** means you are far under the cheapest watched shop. At least two shops must list the item before SellerDesk suggests it.
+- **Lower** means the shops sell the item, you don't, and your price sits above what it sold for.
+- One click on **Set $x** sends the suggested price, the same way a price typed on Offers goes out.
+
+**Shops** lists the shops you watch. Add one by username or profile link. The server also adds the top 20 shops of each item type every 6 hours, and keeps them while they are offline. A shop you remove stays out.
+
+Sales show after the server has read a shop twice, so give a new list a day or two. Offers that claim more than 5,000 in stock are left out of the estimate, because that stock is fake.
+
 ### How the market estimate works
 
 Eldorado publishes no sales numbers per item. So every 30 minutes SellerDesk reads the first 1,500 public offers of each listing you sell in, and counts each time another seller's stock falls.

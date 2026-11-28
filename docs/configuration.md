@@ -51,6 +51,9 @@ Going offline doesn't cancel or deliver the order that triggered it.
 | `MARKET_PASS_SECONDS` | `180` | Time between checks of where your offers stand. Every 5th check also walks the site order |
 | `MARKET_SWEEP_MINUTES` | `30` | Time between reads of the listings you trade in, for the market watch |
 | `MARKET_FILE` | `market.json` next to `STATE_FILE` | Where the market hub keeps what it has seen |
+| `RIVALS_ENABLED` | `true` | Set to `false` to stop reading the shops on the Opportunities list |
+| `RIVALS_PASS_MINUTES` | `60` | Time between reads of every watched shop. 5 at least |
+| `RIVALS_FILE` | `rivals.json` next to `STATE_FILE` | Where the watched shops and their stock history are kept |
 | `LEDGER_FILE` | `ledger.json` next to `STATE_FILE` | Where the finance ledger is kept |
 
 ## G2G webhooks (optional)

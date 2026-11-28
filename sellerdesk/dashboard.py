@@ -32,7 +32,7 @@ class BadRequest(Exception):
         self.status = status
 
 
-def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=None):
+def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=None, rivals=None):
     class Handler(BaseHTTPRequestHandler):
         server_version = "SellerDesk"
         timeout = REQUEST_TIMEOUT
@@ -150,6 +150,15 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
                     self._error(404, "the request desk is turned off on the server")
                 else:
                     self._json(200, desk.snapshot())
+            elif path == "/api/rivals":
+                if not self._shared():
+                    return
+                if not self._authorized():
+                    self._send(401, b'{"error":"token required"}')
+                elif rivals is None:
+                    self._error(404, "the rival watch is turned off on the server")
+                else:
+                    self._json(200, rivals.snapshot())
             elif path in ("/api/state", "/api/market", "/api/ledger"):
                 if path != "/api/state" and not self._shared():
                     return
@@ -192,6 +201,9 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
                 return
             elif path == "/api/ledger/payments":
                 self._ledger(lambda body: ledger.add_payment(body))
+                return
+            elif path == "/api/rivals/sellers":
+                self._rivals(lambda body: rivals.add(str(body.get("name") or "")))
                 return
             elif path == "/api/requests/try":
                 self._desk(lambda body: desk.trial(body.get("settings") or {}, body.get("sample")))
@@ -244,7 +256,10 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
                 return
             payment = re.fullmatch(r"/api/ledger/payments/([\w-]+)", self._path)
             withdraw = re.fullmatch(r"/api/requests/([\w-]+)/offer", self._path)
-            if withdraw:
+            rival = re.fullmatch(r"/api/rivals/sellers/([^/]+)", self._path)
+            if rival:
+                self._rivals(lambda body: rivals.remove(unquote(rival.group(1))), body=False)
+            elif withdraw:
                 self._desk(lambda body: desk.withdraw(withdraw.group(1)), body=False)
             elif payment:
                 self._ledger(lambda body: (None, ledger.delete_payment(payment.group(1))), body=False)
@@ -287,6 +302,28 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
             else:
                 self._json(200, result)
 
+        def _rivals(self, change, body=True):
+            if not self._shared():
+                return
+            if rivals is None:
+                self._error(404, "the rival watch is turned off on the server")
+                return
+            try:
+                result = change(self._body() if body else {})
+            except BadRequest as error:
+                self._error(error.status, str(error))
+            except KeyError:
+                self._error(404, "that shop isn't on the list")
+            except ValueError as error:
+                self._error(400, str(error))
+            except MarketError as error:
+                self._error(502, str(error))
+            except Exception as error:
+                log.exception("rival watch action failed: %s", error)
+                self._error(500, "the rival watch could not do that")
+            else:
+                self._json(200, result)
+
         def _ledger(self, change, body=True):
             """Run one ledger change and answer with the stored object plus the new revision."""
             if not self._shared():
@@ -316,8 +353,8 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
 
 
 def start(engine, host: str, port: int, token: str, market=None, ledger=None, g2g=None,
-          desk=None) -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer((host, port), make_handler(engine, token, market, ledger, g2g, desk))
+          desk=None, rivals=None) -> ThreadingHTTPServer:
+    server = ThreadingHTTPServer((host, port), make_handler(engine, token, market, ledger, g2g, desk, rivals))
     threading.Thread(target=server.serve_forever, daemon=True, name="dashboard").start()
     if not token:
         log.warning("DASHBOARD_TOKEN is empty: keep port %s bound to localhost; the market and finance API "

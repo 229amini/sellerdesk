@@ -17,6 +17,7 @@ from .g2g import G2GInbox
 from .ledger import Ledger
 from .market import MarketApi, MarketHub
 from .requests import RequestDesk
+from .rivals import RivalWatch
 
 log = logging.getLogger("sellerdesk")
 
@@ -49,9 +50,16 @@ def run(settings: Settings) -> None:
         desk_api = MarketApi(settings.base_url, settings.client_id, settings.client_secret)
         desk = RequestDesk(desk_api, settings.requests_file, settings.requests_poll_seconds)
         desk.start()
+    rivals = None
+    if settings.rivals_enabled:
+        # Public reads only, through its own call gate.
+        rivals_api = MarketApi(settings.base_url, settings.client_id, settings.client_secret)
+        rivals = RivalWatch(rivals_api, settings.rivals_file, hub.own_offers if hub else list,
+                            settings.rivals_pass_minutes)
+        rivals.start()
     if settings.dashboard_port:
         dashboard.start(engine, settings.dashboard_host, settings.dashboard_port, settings.dashboard_token,
-                        market=hub, ledger=ledger, g2g=g2g, desk=desk)
+                        market=hub, ledger=ledger, g2g=g2g, desk=desk, rivals=rivals)
     engine.run(save=lambda state: save_state(settings.state_file, state))
 
 

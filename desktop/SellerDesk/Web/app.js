@@ -238,13 +238,16 @@ function choice(attrs, items, value) {
 function topBar() {
   const open = openOrders().length;
   const unassigned = state.finance && state.finance.ready ? sales90().filter(o => leftOf(o) > UNIT_EPS).length : null;
-  const tabs = [['home', 'Home', null], ['offers', 'Offers', state.offers.filter(isLive).length], ['orders', 'Orders', open], ['requests', 'Requests', reqCount()], ['sales', 'Sales', null], ['customers', 'Customers', null], ['finance', 'Finance', unassigned], ['insights', 'Insights', null]];
+  const tabs = [['home', 'Home', null], ['offers', 'Offers', state.offers.filter(isLive).length], ['orders', 'Orders', open], ['requests', 'Requests', reqCount()], ['rivals', ['Opportunities', 'Ideas'], oppCount()], ['sales', 'Sales', null], ['customers', 'Customers', null], ['finance', 'Finance', unassigned], ['insights', 'Insights', null]];
+  // A long label carries a short one for narrow windows, so the last tabs stay in sight.
+  const named = label => Array.isArray(label) ? [h('span', { class: 'long' }, label[0]), h('span', { class: 'short' }, label[1])] : label;
   return h('header', { class: 'top' },
     h('b', { class: 'name', title: state.version ? 'SellerDesk ' + state.version : 'SellerDesk' }, h('span', { class: 'mark' }, logo()), h('span', { class: 'label' }, 'SellerDesk')),
     h('nav', { role: 'tablist', 'aria-label': 'Sections' },
       tabs.map(([key, label, count]) => h('button', {
         type: 'button', role: 'tab', 'aria-selected': String(tab === key), 'data-do': 'tab', 'data-value': key,
-      }, label, count ? h('span', { class: key === 'orders' ? 'count hot' : 'count' }, count) : null))),
+        'aria-label': Array.isArray(label) ? label[0] : null,
+      }, named(label), count ? h('span', { class: key === 'orders' ? 'count hot' : 'count' }, count) : null))),
     h('div', { class: 'end' }, checked(),
       state.alarms ? h('button', {
         type: 'button', class: state.ring ? 'tool' : 'tool off', 'data-do': 'ring', 'aria-pressed': String(!!state.ring),
@@ -1348,9 +1351,170 @@ function financePage() {
       side)];
 }
 
+// ---------- opportunities ----------
+// The shops your server reads every hour, and what their stock falls say: items worth adding, prices worth
+// moving. The server works it out; a price click goes through the same path as a price typed on Offers.
+
+const OPP_ACTIONS = { add: ['Add', 'up'], raise: ['Raise', 'up'], lower: ['Lower', 'warn'], keep: ['Keep', 'quiet'] };
+let oppShown = 'todo';      // todo | add | raise | lower | all | shops
+let oppName = '';           // the username or link being typed on the Shops view
+let oppRemoving = null;     // the shop whose Remove waits for its second click
+let oppSending = null;      // the offer whose suggested price was just clicked, until its row settles
+let oppForm = null;         // the new offer being filled in, copied once from the window's draft
+
+const rivalsData = () => (state.rivals && state.rivals.data) || null;
+const eachText = v => v === null || v === undefined ? '' : '$' + (v >= 0.1 ? v.toFixed(2) : String(+v.toPrecision(2)));
+const offerPriceText = v => '$' + (v >= 0.01 ? v.toFixed(2) : String(+v.toFixed(5)));
+const oppCount = () => { const d = rivalsData(); return d ? d.items.filter(i => i.action && i.action !== 'keep').length : null; };
+
+function oppRows(data) {
+  const all = data.items;
+  if (oppShown === 'all') return all;
+  if (oppShown === 'todo') return all.filter(i => i.action && i.action !== 'keep');
+  return all.filter(i => i.action === oppShown);
+}
+
+function oppSuggest(item) {
+  if (!item.suggest) return h('span', { class: 'quiet' }, item.action === 'keep' ? 'Fine as it is' : '');
+  const per = item.ours && item.ours.size > 1 ? h('small', { class: 'per' }, `for ${item.ours.size}`) : null;
+  return h('span', { title: `${eachText(item.suggestEach)} each` }, offerPriceText(item.suggest), per);
+}
+
+function oppButton(item) {
+  if (item.action === 'add') {
+    if (oppForm && oppForm.key === item.key) return h('span', { class: 'quiet' }, 'Filling in');
+    return h('button', { type: 'button', class: 'tool', 'data-do': 'oppDraft', 'data-key': item.key, 'data-name': item.name || '', 'data-kind': item.kind || '', 'data-price': String(item.suggest || '') }, 'Add offer');
+  }
+  if (!item.suggest || !item.ours) return null;
+  const offer = state.offers.find(o => o.id === item.ours.offer);
+  if (!offer) return h('span', { class: 'quiet' }, 'Offer not loaded');
+  if (offer.checking || offer.pendingPrice || (oppSending === offer.id && Math.abs(offer.livePrice - item.suggest) > 1e-6 && !offer.note))
+    return h('span', { class: 'quiet' }, 'Sending');
+  if (offer.unsaved) return h('button', { type: 'button', class: 'tool', 'data-do': 'openOffer', 'data-offer': offer.id, title: offer.unsaved }, 'Not saved, open');
+  if (Math.abs(offer.livePrice - item.suggest) < 1e-6) return h('span', { class: 'pill up' }, 'Done');
+  return h('button', { type: 'button', class: 'tool', 'data-do': 'oppPrice', 'data-offer': offer.id, 'data-price': String(item.suggest) }, `Set ${offerPriceText(item.suggest)}`);
+}
+
+function oppYours(item) {
+  const o = item.ours;
+  if (!o) return h('span', { class: 'quiet' }, 'None');
+  const state_ = o.state === 'Active' ? '' : `, ${o.state.toLowerCase()}`;
+  return h('button', { type: 'button', class: 'seller', 'data-do': 'openOffer', 'data-offer': o.offer, title: o.title },
+    h('span', {}, eachText(o.each)), h('small', {}, (o.size > 1 ? `${offerPriceText(o.price)} for ${o.size}` : 'each') + state_));
+}
+
+function oppTable(data) {
+  const rows = oppRows(data);
+  const blank = !data.passes ? 'The first hourly read is running. Sales show after two reads of the same shop.'
+    : oppShown === 'todo' ? 'Nothing to change right now.' : 'No items here.';
+  return h('section', { class: 'card items opp' },
+    h('header', {}, h('h3', {}, 'What to add and what to reprice'),
+      h('span', {}, `Last ${plural(Math.max(1, data.days), 'day')}, from ${plural(data.sellers.filter(s => !s.removed).length, 'shop')} you watch`)),
+    h('div', { class: 'market-bar' },
+      segment('Show', [['todo', 'To do'], ['add', 'Add'], ['raise', 'Raise'], ['lower', 'Lower'], ['all', 'Everything']], oppShown, 'oppShown'),
+      h('p', { class: 'hint' }, 'Sales are estimated from the shops’ stock falls. Prices are for one item.')),
+    rows.length ? h('table', {},
+      h('colgroup', {}, ['act', 'item', 'sold', 'at', 'low', 'yours', 'suggest', 'go'].map(c => h('col', { class: 'o-' + c }))),
+      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, ''), h('th', { scope: 'col' }, 'Item'),
+        [['Sold', 'Items the watched shops sold, and what they took for them'], ['Sold at', 'What one item really sold for, on average'],
+          ['Cheapest', 'The cheapest of the watched shops right now, and how many list it'], ['You', 'Your offer, per item'], ['Suggested', 'The new price for your offer']]
+          .map(([t, tip]) => h('th', { scope: 'col', class: 'n', title: tip }, t)),
+        h('th', { scope: 'col' }, ''))),
+      h('tbody', {}, rows.map(i => {
+        const [word, tone] = OPP_ACTIONS[i.action] || ['', ''];
+        return h('tr', { 'data-key': i.key },
+          h('td', {}, word ? h('span', { class: ('pill ' + tone).trim() }, word) : null),
+          h('td', {}, h('div', { class: 'it' }, i.picture ? h('img', { class: 'thumb', src: i.picture, alt: '', draggable: 'false' }) : h('span', { class: 'thumb none' }),
+            h('div', { class: 'named' }, h('b', {}, i.name || i.key), i.kind ? h('small', {}, i.kind) : null))),
+          h('td', { class: 'n' }, i.units ? h('span', {}, h('span', {}, i.units.toLocaleString('en-US')), h('small', { class: 'quiet' }, ' ' + dollars(i.usd))) : h('span', { class: 'quiet' }, 'None seen'),
+            i.mineUnits ? h('small', { class: 'quiet', title: 'Your own sales in the same days' }, h('br'), `you ${i.mineUnits.toLocaleString('en-US')}`) : null),
+          h('td', { class: 'n' }, i.soldEach ? eachText(i.soldEach) : h('span', { class: 'quiet' }, '')),
+          h('td', { class: 'n' }, i.low !== null ? h('span', {}, eachText(i.low), h('small', { class: 'quiet' }, ` ${i.shops}`)) : h('span', { class: 'quiet' }, 'Nobody')),
+          h('td', { class: 'n' }, oppYours(i)),
+          h('td', { class: 'n' }, oppSuggest(i)),
+          h('td', { class: 'go' }, oppButton(i)));
+      }))) : h('p', { class: 'hint' }, blank));
+}
+
+function oppShops(data) {
+  const list = data.sellers.filter(s => !s.removed);
+  const gone = data.sellers.filter(s => s.removed);
+  const by = s => s.by === 'top' ? 'Top shop' : 'You';
+  const hours = s => s.busiest && s.busiest.length ? s.busiest.map(x => String(x).padStart(2, '0')).join(', ') : s.online === 100 ? 'Always' : '';
+  return h('section', { class: 'card items opp-shops' },
+    h('header', {}, h('h3', {}, 'Shops you watch'),
+      h('span', {}, 'Read every hour. The top shops of each item type join by themselves; a shop you remove stays out.')),
+    h('div', { class: 'opp-add' },
+      h('input', { class: 'filter', 'data-opp': 'name', value: oppName, placeholder: 'Username or profile link', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Shop to watch' }),
+      h('button', { type: 'button', class: 'solid', 'data-do': 'oppAdd', disabled: state.rivals.busy || !oppName.trim() }, 'Watch shop')),
+    h('table', {},
+      h('colgroup', {}, ['shop', 'by', 'ratings', 'online', 'hours', 'offers', 'sold', 'go'].map(c => h('col', { class: 's-' + c }))),
+      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Shop'),
+        [['Added by'], ['Ratings'], ['Online', 'Share of hourly reads the shop was listed, last 7 days'], ['Busiest hours', 'Tehran time'], ['Offers'], ['Sold', 'Estimated, last 7 days']]
+          .map(([t, tip]) => h('th', { scope: 'col', class: 'n', title: tip || null }, t)),
+        h('th', { scope: 'col' }, ''))),
+      h('tbody', {}, list.map(s => h('tr', { 'data-key': s.id, class: 'link', 'data-do': 'oppOpenShop', 'data-name': s.name },
+        h('td', {}, h('b', {}, s.name)),
+        h('td', { class: 'n quiet' }, by(s)),
+        h('td', { class: 'n' }, s.ratings ? s.ratings.toLocaleString('en-US') : h('span', { class: 'quiet' }, s.seen ? '0' : 'Not read'), s.score !== null && s.score !== undefined ? h('small', { class: 'quiet' }, ` ${s.score}%`) : null),
+        h('td', { class: 'n' }, s.online === null || s.online === undefined ? h('span', { class: 'quiet' }, 'Not read') : s.online + '%'),
+        h('td', { class: 'n quiet' }, hours(s)),
+        h('td', { class: 'n' }, s.offers || h('span', { class: 'quiet' }, '0')),
+        h('td', { class: 'n' }, s.usd ? dollars(s.usd) : h('span', { class: 'quiet' }, s.seen > 1 ? 'None seen' : '')),
+        h('td', { class: 'go' }, oppRemoving === s.id
+          ? h('button', { type: 'button', class: 'tool danger', 'data-do': 'oppRemove', 'data-id': s.id }, 'Remove?')
+          : h('button', { type: 'button', class: 'tool', 'data-do': 'oppRemoveAsk', 'data-id': s.id, 'aria-label': `Remove ${s.name}` }, 'Remove')))))),
+    gone.length ? h('p', { class: 'hint opp-gone' }, 'Removed: ', gone.map((s, n) => [n ? ', ' : '',
+      h('button', { type: 'button', class: 'plain', 'data-do': 'oppRestore', 'data-name': s.name, title: 'Watch it again' }, s.name)])) : null);
+}
+
+const oppFormReady = f => f.title.trim().length > 0 && Number(f.price) > 0 && /^\d+$/.test(String(f.quantity).trim()) && Number(f.quantity) > 0;
+
+// One new offer, filled in from your own offer of the same kind. The Create click is the confirmation.
+function oppNew(f) {
+  const busy = state.rivals.busy;
+  const field = (label, node) => h('label', { class: 'field' }, h('span', {}, label), node);
+  return h('section', { class: 'card opp-new' },
+    h('header', {}, h('h3', {}, `New offer: ${f.name}`), h('span', {}, f.kind || '')),
+    h('div', { class: 'opp-form' },
+      field('Title', h('input', { 'data-opp': 'title', value: f.title, maxlength: 150, spellcheck: 'false' })),
+      h('div', { class: 'opp-two' },
+        field('Price for one, $', h('input', { 'data-opp': 'price', value: f.price, inputmode: 'decimal', autocomplete: 'off' })),
+        field('Stock', h('input', { 'data-opp': 'quantity', value: f.quantity, inputmode: 'numeric', autocomplete: 'off', placeholder: 'How many you have' }))),
+      field('Description', h('textarea', { 'data-opp': 'description', rows: 7, maxlength: 2000, spellcheck: 'false' }, f.description))),
+    h('p', { class: 'hint' }, f.from ? `Copied from your offer “${f.from}”, with the item changed. ` : '',
+      `Delivery ${DELIVERY_LABELS[f.delivery] || f.delivery}, as on your other offers. Eldorado can’t take a picture from SellerDesk, so add one on the site after.`),
+    h('div', { class: 'opp-actions' },
+      h('button', { type: 'button', class: 'solid', 'data-do': 'oppCreate', disabled: busy || !oppFormReady(f) }, busy ? 'Creating' : 'Create offer on Eldorado'),
+      h('button', { type: 'button', class: 'tool', 'data-do': 'oppCancel', disabled: busy }, 'Cancel')));
+}
+
+function rivalsPage() {
+  const r = state.rivals;
+  if (!state.hub) return h('p', { class: 'empty' }, 'Opportunities need your shared server. Add it in Settings, Eldorado key.');
+  const draft = r && r.draft;
+  if (!draft) oppForm = null;
+  else if (!oppForm || oppForm.stamp !== draft.stamp) oppForm = Object.assign({}, draft);
+  const data = rivalsData();
+  if (!data) return h('p', { class: 'empty' }, r && r.note ? r.note : 'Reading the shops you watch.');
+  const small = text => h('small', {}, text);
+  const shops = data.sellers.filter(s => !s.removed);
+  const count = a => data.items.filter(i => i.action === a).length;
+  return h('div', { class: 'scroll sales opportunities' },
+    h('div', { class: 'stats' },
+      stat('To add', count('add'), small('Selling, and not in your shop'), count('add') > 0),
+      stat('To raise', count('raise'), small('You are far under the cheapest shop')),
+      stat('To lower', count('lower'), small('They sell, you don’t, and you cost more')),
+      stat('Shops watched', shops.length, small(data.checked ? `Read ${ago(Date.parse(data.checked))} ago${data.running ? ', reading now' : ''}` : 'First read running'))),
+    r.note || data.problem ? h('p', { class: 'hint opp-note' }, r.note || data.problem) : null,
+    h('div', { class: 'market-bar' }, segment('View', [['todo', 'Opportunities'], ['shops', 'Shops']], oppShown === 'shops' ? 'shops' : 'todo', 'oppView')),
+    oppForm && oppShown !== 'shops' ? oppNew(oppForm) : null,
+    oppShown === 'shops' ? oppShops(data) : oppTable(data));
+}
+
 // ---------- drawing ----------
 
-const PAGES = { home: homePage, offers: offersPage, orders: ordersPage, requests: requestsPage, sales: salesPage, customers: customersPage, finance: financePage, insights: insightsPage };
+const PAGES = { home: homePage, offers: offersPage, orders: ordersPage, requests: requestsPage, rivals: rivalsPage, sales: salesPage, customers: customersPage, finance: financePage, insights: insightsPage };
 
 function draw() {
   document.body.dataset.theme = state.theme === 'light' ? 'light' : 'dark';
@@ -1394,6 +1558,48 @@ const CLICKS = {
     view = target.dataset.value;
     draw();
   },
+  oppView(target) {
+    oppShown = target.dataset.value;
+    oppRemoving = null;
+    draw();
+  },
+  oppShown(target) {
+    oppShown = target.dataset.value;
+    draw();
+  },
+  oppPrice(target) {
+    oppSending = target.dataset.offer;
+    send('rivPrice', { id: target.dataset.offer, price: target.dataset.price });
+    draw();
+  },
+  oppAdd() {
+    if (!oppName.trim()) return;
+    send('rivAdd', { name: oppName.trim() });
+    oppName = '';
+    draw();
+  },
+  oppRestore: target => send('rivAdd', { name: target.dataset.name }),
+  oppDraft: target => send('rivDraft', { key: target.dataset.key, name: target.dataset.name, kind: target.dataset.kind, price: target.dataset.price }),
+  oppCancel() {
+    oppForm = null;
+    if (state.rivals) state.rivals.draft = null;   // until the window's own state says the same
+    send('rivDraftClear', {});
+    draw();
+  },
+  oppCreate() {
+    if (!oppForm || !oppFormReady(oppForm)) return;
+    editing = null;
+    send('rivCreate', { key: oppForm.key, title: oppForm.title.trim(), description: oppForm.description, price: String(oppForm.price).trim(), quantity: String(oppForm.quantity).trim(), stamp: oppForm.stamp });
+  },
+  oppRemoveAsk(target) {
+    oppRemoving = target.dataset.id;
+    draw();
+  },
+  oppRemove(target) {
+    oppRemoving = null;
+    send('rivRemove', { id: target.dataset.id });
+  },
+  oppOpenShop: target => send('openUrl', { url: 'https://www.eldorado.gg/users/' + encodeURIComponent(target.dataset.name) + '/shop' }),
   marketShown(target) {
     marketShown = target.dataset.value;
     draw();
@@ -2424,7 +2630,15 @@ document.addEventListener('click', event => {
 document.addEventListener('input', event => {
   const node = event.target;
   if (reqInput(node)) return;
-  if (node.dataset.filter) {
+  if (node.dataset.opp === 'name') {
+    editing = node;
+    oppName = node.value;
+    draw();
+  } else if (node.dataset.opp && oppForm) {
+    editing = node;
+    oppForm[node.dataset.opp] = node.value;
+    draw();
+  } else if (node.dataset.filter) {
     filter = node.value;
     draw();
   } else if (node.dataset.orderFilter) {
@@ -2603,6 +2817,9 @@ document.addEventListener('keydown', event => {
     editing = null;
     const [type, data] = editMessage(node, 'enter');
     send(type, data);
+  } else if (node.dataset.opp === 'name' && event.key === 'Enter') {
+    editing = null;
+    CLICKS.oppAdd();
   } else if (node.dataset.drag && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
     event.preventDefault();
     nudge(node, event.key === 'ArrowRight' ? 1 : -1);
