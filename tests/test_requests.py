@@ -523,6 +523,25 @@ class History(unittest.TestCase):
         self.assertEqual(row["mine"], {"state": "OfferLost"})
         self.assertEqual(row["winner"]["price"], 2.87)
 
+    def test_history_starts_from_kept_requests(self):
+        self.desk.data["requests"]["g"] = {"id": "g", "state": "Bought", "created": NOW - 7200, "read": NOW - 3600,
+                                          "category": "Power Leveling", "quote": {"price": 2.0},
+                                          "mine": {"state": "OfferLost"}, "winner": {"price": 1.8, "seller": "NightOwl"}}
+        self.desk.data["requests"]["h"] = {"id": "h", "state": "Bought", "created": NOW - 600, "quote": {},
+                                          "mine": {"state": "OfferWon", "offerId": "o-h", "price": 2.5}}
+        self.desk._save()
+        again = RequestDesk(self.api, self.path, clock=lambda: NOW)
+        self.assertEqual(again.history["offers"]["g"]["closed"], NOW - 3600)
+        week = again.report(0)["periods"]["7"]
+        self.assertEqual((week["seen"], week["won"], week["sold"]), (2, 1, 2.5))
+        self.assertEqual((week["losing"]["won"], week["losing"]["lost"]), (1, 1))
+        self.assertEqual(again.report(0)["lost"][0]["winner"]["seller"], "NightOwl")
+        again._save_history()
+        self.desk.data["requests"]["i"] = dict(self.desk.data["requests"]["h"], id="i")
+        self.desk._save()
+        third = RequestDesk(self.api, self.path, clock=lambda: NOW)       # seeded once, never again
+        self.assertNotIn("i", third.history["offers"])
+
     def test_counts_for_today_and_won_sales(self):
         self.raw["d"] = with_offer(dict(self.base, state="Bought"), "d", 2.0, "me1", "OfferWon")
         self.raw["e"] = raw_request("Stash Upgrade", [("Current level", "1"), ("Desired level", "10")])

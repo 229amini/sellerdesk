@@ -748,6 +748,8 @@ class RequestDesk:
         self.history = self._load_history()
         self._history_dirty = False
         self._report: dict = {}                        # tz -> (when, report)
+        if not os.path.exists(self.history_path) and self.data["requests"]:
+            self._seed_history()
 
     # --- storage ---
 
@@ -794,6 +796,21 @@ class RequestDesk:
                 if isinstance(saved.get(key), dict):
                     history[key] = saved[key]
         return history
+
+    def _seed_history(self) -> None:
+        """First start without a history file: the requests already kept (the last few days) fill it, so Stats and
+        "Why am I losing?" don't start empty. A closed one counts as closed when it was last read."""
+        with self._lock:
+            for row in sorted(self.data["requests"].values(), key=lambda r: r.get("created", 0)):
+                if not row.get("id"):
+                    continue
+                self._counted(row)
+                self._track(row)
+                entry = self.history["offers"].get(row["id"])
+                if entry and entry.get("closed"):
+                    entry["closed"] = min(row.get("read") or row.get("created") or entry["closed"], entry["closed"])
+        log.info("requests: history started from %d kept requests, %d with your offer",
+                 len(self.data["requests"]), len(self.history["offers"]))
 
     def _save_history(self) -> None:
         if not self._history_dirty:

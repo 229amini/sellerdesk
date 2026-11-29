@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.15.1
+
+- Stats and Why am I losing? now start from the requests your server already kept, the last few days, instead of from zero. This happens once, the first time the server runs 1.15.
+
 ## 1.15.0
 
 - **Why am I losing?** on the Requests tab. When a buyer picks another seller, Eldorado shows you the offer that won. Your server keeps it for 90 days and puts the winning price next to yours: your win rate, how much more expensive you usually are when you lose, the sellers who beat you most, and the last 100 lost requests.
