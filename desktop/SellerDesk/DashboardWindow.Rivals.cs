@@ -185,6 +185,13 @@ namespace SellerDesk
             var oldKind = from.EnvironmentValues[0];
             const string mark = "\u0001";
             var swapped = text.Replace(oldName, mark);
+            if (kind.Length > 0 && oldKind.Length > 0 && kind != oldKind)
+            {
+                // "Looting Mk. 3 Augment x1" must not become "Anvil IV Augment x1": drop the old kind's
+                // singular word that follows the name before the plural kind is swapped.
+                var single = oldKind.EndsWith("s") ? oldKind.Substring(0, oldKind.Length - 1) : oldKind;
+                swapped = swapped.Replace(mark + " " + single + " ", mark + " ");
+            }
             if (kind.Length > 0 && oldKind.Length > 0) swapped = swapped.Replace(oldKind, kind);
             return swapped.Replace(mark, name);
         }

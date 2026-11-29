@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.15.0
+
+- **Why am I losing?** on the Requests tab. When a buyer picks another seller, Eldorado shows you the offer that won. Your server keeps it for 90 days and puts the winning price next to yours: your win rate, how much more expensive you usually are when you lose, the sellers who beat you most, and the last 100 lost requests.
+- **Stats** counts requests seen, sent by itself, sent by you, skipped, failed, won and sold for today, 7 days and 90 days, with a table by kind of request.
+- New filters, each with one line above the cards on what it holds: Needs a price, Won, Lost, Failed, Blocked, Spam and hidden.
+- **Block buyer** on a card. Nothing goes to that buyer by itself. Unblock them in Edit prices and rules, step 4.
+- Write up to five versions of the message. They take turns, so a buyer who asks again gets other words. Tokens: `{buyer}`, `{request}`, `{from}`, `{to}`, `{price}`, `{delivery}`, `{game}`. **Send the offer only, with no message** keeps your versions for later.
+- **Full table** for level kinds: a price and delivery time for each exact request, like 1 to 75. Empty boxes follow your ranges.
+- **Ask the AI** changes many prices at once. Click **Copy my prices**, paste them into any AI chat with what you want changed, and paste the answer back. You see every change before it fills in, and nothing is kept until you press Save.
+- Add offer no longer leaves the old item kind in a new offer's title.
+- The server needs 1.15.0 too. Desktop apps before 1.15 still read the first message version.
+
 ## 1.14.0
 
 - New **Opportunities** tab (**Ideas** in a small window). Your server reads a list of shops every hour, estimates what each sold from its stock falls, and tells you which items to add and which prices to raise or lower.

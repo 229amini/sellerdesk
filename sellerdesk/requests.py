@@ -47,6 +47,14 @@ REFRESH_PER_PASS = 6
 OFFERS_EVERY = 600         # your own item offers, for pricing item requests
 MAX_PRICE = 10_000.0
 MAX_TEXT = 500
+MAX_MESSAGES = 5           # message versions, sent in turn
+MAX_PAIRS = 3000           # your own prices for exact level pairs ("1-75")
+HISTORY_DAYS = 90          # offers and counts kept for Stats and "Why am I losing?"
+HISTORY_CAP = 20_000
+BUCKET = 1800              # counts are kept per half hour, so "today" can start at any time zone's midnight
+REPORT_ROWS = 100          # lost requests listed in the report, newest first
+REPORT_SECONDS = 20        # the report is worked out again at most this often
+OFFERED = ("OfferSubmitted", "OfferWon", "OfferLost", "Accepted", "Pending")
 
 MODES = ("off", "simulate", "live")
 DELIVERY_TIMES = ("Minute20", "Hour1", "Hour2", "Hour3", "Hour5", "Hour8", "Hour12", "Day1", "Day2", "Day3",
@@ -131,6 +139,7 @@ def default_rules() -> dict:
         "skipDisputed": False,  # Eldorado counts disputes on the buyer's orders
         "maxPrice": 0.0,        # 0 = no limit
         "skipRepeat": False,
+        "skipMethods": [],      # completion methods you don't serve ("Duo")
     }
 
 
@@ -139,7 +148,9 @@ def default_settings() -> dict:
         "mode": "off",
         "delivery": "Minute20",
         "deliveryMode": "fixed",
-        "message": "",
+        "message": "",          # the first of `messages`, for desktop apps before 1.15
+        "messages": [],         # versions of the message sent with an offer, in turn
+        "offerOnly": False,     # send the offer with no message
         "minPrice": 1.0,
         "platforms": list(PLATFORMS),
         "blocked": [],
@@ -175,10 +186,26 @@ def clean_settings(raw, old: dict | None = None) -> dict:
         if raw["deliveryMode"] not in DELIVERY_MODES:
             raise ValueError("deliveryMode must be one of " + ", ".join(DELIVERY_MODES))
         out["deliveryMode"] = raw["deliveryMode"]
-    if "message" in raw:
+    out.setdefault("messages", [out["message"]] if out.get("message") else [])
+    out.setdefault("offerOnly", False)
+    if "messages" in raw:
+        given = raw["messages"]
+        if not isinstance(given, list) or len(given) > MAX_MESSAGES:
+            raise ValueError(f"messages must list up to {MAX_MESSAGES} texts")
+        if not all(isinstance(m, str) and len(m) <= MAX_TEXT for m in given):
+            raise ValueError(f"each message must be text under {MAX_TEXT} characters")
+        out["messages"] = [m.strip() for m in given if m.strip()]
+    elif "message" in raw:
+        # A desktop app before 1.15 knows one message: it replaces the first version.
         if not isinstance(raw["message"], str) or len(raw["message"]) > MAX_TEXT:
             raise ValueError(f"message must be text under {MAX_TEXT} characters")
-        out["message"] = raw["message"].strip()
+        first = raw["message"].strip()
+        out["messages"] = ([first] if first else []) + out["messages"][1:]
+    out["message"] = out["messages"][0] if out["messages"] else ""
+    if "offerOnly" in raw:
+        if not isinstance(raw["offerOnly"], bool):
+            raise ValueError("offerOnly must be true or false")
+        out["offerOnly"] = raw["offerOnly"]
     if "minPrice" in raw:
         out["minPrice"] = _price(raw["minPrice"], "minPrice")
     if "platforms" in raw:
@@ -231,6 +258,29 @@ def clean_settings(raw, old: dict | None = None) -> dict:
                     raise ValueError("upTo must be a whole level from 1")
                 clean_bands.append({"upTo": int(up_to), "each": _price(band.get("each"), "each")})
             rule["bands"] = sorted(clean_bands, key=lambda b: b["upTo"])
+        if "pairs" in given:
+            rule["pairs"] = clean_pairs(given["pairs"])
+    return out
+
+
+def clean_pairs(pairs) -> dict:
+    """Your own price for an exact request, "1-75": {price, delivery}. It wins over the ranges."""
+    if not isinstance(pairs, dict) or len(pairs) > MAX_PAIRS:
+        raise ValueError(f"pairs must map up to {MAX_PAIRS} level pairs to a price")
+    out = {}
+    for key, value in pairs.items():
+        match = re.fullmatch(r"(\d{1,5})-(\d{1,5})", str(key))
+        if not match or int(match.group(1)) >= int(match.group(2)):
+            raise ValueError("a pair is written from-to, like 1-75")
+        if not isinstance(value, dict):
+            raise ValueError("each pair needs a price")
+        price = _price(value.get("price"), "price")
+        if price <= 0:
+            raise ValueError("a pair's price must be above 0")
+        delivery = value.get("delivery") or ""
+        if delivery not in ("",) + DELIVERY_TIMES:
+            raise ValueError("delivery must be empty or one of " + ", ".join(DELIVERY_TIMES))
+        out[f"{int(match.group(1))}-{int(match.group(2))}"] = {"price": price, "delivery": delivery}
     return out
 
 
@@ -276,6 +326,16 @@ def clean_rules(raw, old: dict | None = None) -> dict:
         out["minPositive"] = float(value)
     if "maxPrice" in raw:
         out["maxPrice"] = _price(raw["maxPrice"], "maxPrice")
+    if "skipMethods" in raw:
+        methods = raw["skipMethods"]
+        if not isinstance(methods, list) or len(methods) > 20 or not all(isinstance(m, str) for m in methods):
+            raise ValueError("skipMethods must list up to 20 completion methods")
+        kept = []
+        for method in methods:
+            method = clean(method)[:40]
+            if method and method.casefold() not in {k.casefold() for k in kept}:
+                kept.append(method)
+        out["skipMethods"] = kept
     return out
 
 
@@ -456,6 +516,7 @@ def quote(request: dict, settings: dict, offers: list) -> dict:
     result = {"kind": kind, "price": None, "basis": "", "sure": False, "why": "", "items": [], "maybe": [],
               "size": 1, "steps": []}
     steps = result["steps"]
+    own_delivery = ""
     if kind == "levels":
         try:
             current = int(float(field(fields, "Current level")))
@@ -463,11 +524,17 @@ def quote(request: dict, settings: dict, offers: list) -> dict:
         except ValueError:
             result["why"] = "No levels in the request."
             return result
-        price = level_price(rule.get("bands") or [], current, desired)
-        if price is None:
-            result["why"] = f"No price for levels {current} to {desired}. Add them in Prices."
-            return result
-        steps.extend(level_steps(rule["bands"], current, desired))
+        pair = (rule.get("pairs") or {}).get(f"{current}-{desired}")
+        if pair:
+            price = pair["price"]
+            own_delivery = pair.get("delivery") or ""
+            steps.append(f"{current} → {desired}: your price in the full table ${price:g}")
+        else:
+            price = level_price(rule.get("bands") or [], current, desired)
+            if price is None:
+                result["why"] = f"No price for levels {current} to {desired}. Add them in Prices."
+                return result
+            steps.extend(level_steps(rule["bands"], current, desired))
         result.update(price=price, basis=f"levels {current} → {desired}", sure=True,
                       size=max(1, math.ceil((desired - current) / LEVELS_PER_STEP)))
     elif kind == "coins":
@@ -523,9 +590,10 @@ def quote(request: dict, settings: dict, offers: list) -> dict:
         steps.append(f"Raised to your lowest price ${floor:g}")
     price = money(max(result["price"], floor))
     result["price"] = price
-    result["delivery"] = delivery_for(request["category"], settings, result["size"])
+    result["delivery"] = own_delivery or delivery_for(request["category"], settings, result["size"])
     steps.append(f"Delivery {delivery_text(result['delivery'])}"
-                 + (f" ({result['size']} jobs of your time)" if result["size"] > 1 and settings.get("deliveryMode") == "auto"
+                 + (" (from the full table)" if own_delivery else
+                    f" ({result['size']} jobs of your time)" if result["size"] > 1 and settings.get("deliveryMode") == "auto"
                     and not rule.get("delivery") else ""))
     budget = budget_of(words)
     if budget is not None and price > budget:
@@ -548,6 +616,9 @@ def rule_reason(row: dict, settings: dict, others=()) -> str:
         return "You blocked this buyer."
     if row.get("platform") and row["platform"] not in settings.get("platforms", PLATFORMS):
         return f"{row['platform']} is not one of your platforms."
+    method = field(row.get("fields") or [], "Completion Method")
+    if method and method.casefold() in {m.casefold() for m in rules.get("skipMethods") or []}:
+        return f"You don't serve {method}."
     text = (row.get("text") or "").casefold()
     whole = rules.get("wholeWords", True)
     hit = next((w for w in rules.get("skipWords") or [] if _has_word(text, w, whole)), None)
@@ -603,6 +674,56 @@ def verdict(row: dict, settings: dict, live: bool = False) -> tuple[str, str]:
     return "send", ""
 
 
+# ---------- offers on a request ----------
+
+
+def offer_summary(raw: dict) -> dict:
+    """One offer as Eldorado lists it on a request: yours, or after the buyer bought, the one that won."""
+    price = ((raw.get("pricePerUnitInUSD") or (raw.get("pricing") or {}).get("pricePerUnit")
+              or raw.get("pricePerUnit") or {}).get("amount"))
+    seller = raw.get("sellerInfo") or {}
+    user = seller.get("user") or {}
+    record = seller.get("userOrderInfo") or {}
+    return {"id": raw.get("id"), "price": price,
+            "delivery": (raw.get("offerDetails") or {}).get("guaranteedDeliveryTime") or raw.get("guaranteedDeliveryTime"),
+            "userId": str(raw.get("userId") or user.get("id") or ""), "seller": clean(user.get("username"))[:60],
+            "reviews": record.get("ratingCount"), "score": record.get("feedbackScore")}
+
+
+def message_text(template: str, row: dict, price: float, delivery: str) -> str:
+    """A message version with its {tokens} filled in for this request."""
+    fields = row.get("fields") or []
+    values = {"buyer": row.get("buyer", ""), "nick": row.get("buyer", ""), "price": f"${money(price):g}",
+              "delivery": delivery_text(delivery), "request": row.get("text", ""), "game": row.get("game", ""),
+              "kind": row.get("category", ""), "from": field(fields, "Current level"), "to": field(fields, "Desired level")}
+    return re.sub(r"\{(\w+)\}", lambda m: values.get(m.group(1), m.group(0)), template or "").strip()[:MAX_TEXT]
+
+
+def _unmix(row: dict) -> None:
+    """Before 1.15 the offer that beat you was saved as yours: Eldorado lists only the winner on a request you
+    lost. Moves it to `winner`; your own price on those is unknown."""
+    mine = row.get("mine") or {}
+    offer = row.get("offer") or {}
+    if (mine.get("state") == "OfferLost" and offer.get("id") and mine.get("offerId") == offer.get("id")
+            and "winner" not in row):
+        row["winner"] = {"id": offer["id"], "price": offer.get("price"), "delivery": offer.get("delivery"), "seller": ""}
+        row["offer"] = None
+        row["mine"] = {k: v for k, v in mine.items() if k in ("state", "by", "at")}
+
+
+def _outcome(row: dict) -> str:
+    state = (row.get("mine") or {}).get("state", "")
+    if state == "OfferWon" or state == "Accepted":
+        return "won"
+    if state == "OfferLost":
+        return "lost"
+    if (row.get("mine") or {}).get("withdrawn"):
+        return "withdrawn"
+    if row.get("state") and row["state"] != "Active":
+        return "closed"
+    return "open"
+
+
 # ---------- the desk ----------
 
 
@@ -623,6 +744,10 @@ class RequestDesk:
         self._polls: list[tuple[float, float]] = []   # (when, seconds) of each pass in the last hour
         self._errors: list[float] = []
         self.data = self._load()
+        self.history_path = (path[:-5] if path.endswith(".json") else path) + "-history.json"
+        self.history = self._load_history()
+        self._history_dirty = False
+        self._report: dict = {}                        # tz -> (when, report)
 
     # --- storage ---
 
@@ -646,7 +771,100 @@ class RequestDesk:
             for key, cap in (("hidden", KEEP_MARKS), ("skipped", KEEP_MARKS), ("forgotten", FORGET)):
                 if isinstance(saved.get(key), list):
                     data[key] = [h for h in saved[key] if isinstance(h, str)][-cap:]
+            if isinstance(saved.get("me"), str):
+                data["me"] = saved["me"]
+            if isinstance(saved.get("rotation"), int):
+                data["rotation"] = saved["rotation"]
+        for row in data["requests"].values():
+            _unmix(row)
         return data
+
+    def _load_history(self) -> dict:
+        history = {"hours": {}, "offers": {}}
+        try:
+            with open(self.history_path, encoding="utf-8") as file:
+                saved = json.load(file)
+        except FileNotFoundError:
+            return history
+        except (OSError, ValueError) as error:
+            log.error("requests: could not read %s (%s); starting a new history", self.history_path, error)
+            return history
+        if isinstance(saved, dict):
+            for key in history:
+                if isinstance(saved.get(key), dict):
+                    history[key] = saved[key]
+        return history
+
+    def _save_history(self) -> None:
+        if not self._history_dirty:
+            return
+        oldest = self.clock() - HISTORY_DAYS * 86400
+        self.history["hours"] = {k: v for k, v in self.history["hours"].items() if int(k) * BUCKET >= oldest}
+        offers = sorted(self.history["offers"].values(), key=lambda e: e.get("created", 0), reverse=True)
+        self.history["offers"] = {e["id"]: e for e in offers[:HISTORY_CAP] if e.get("created", 0) >= oldest}
+        fresh = self.history_path + ".new"
+        with open(fresh, "w", encoding="utf-8") as file:
+            json.dump(self.history, file)
+            file.flush()
+            os.fsync(file.fileno())
+        os.replace(fresh, self.history_path)
+        self._history_dirty = False
+        self._report = {}
+
+    def _count(self, when: float, **counts) -> None:
+        """Adds to the half-hour counts Stats reads. Call under the lock."""
+        bucket = self.history["hours"].setdefault(str(int((when or self.clock()) // BUCKET)), {})
+        for key, n in counts.items():
+            if n:
+                bucket[key] = bucket.get(key, 0) + n
+        self._history_dirty = True
+
+    def _counted(self, row: dict) -> None:
+        """A request read for the first time: what happened to it, for Stats. Call under the lock."""
+        if row.get("spam"):
+            return
+        q = row.get("quote") or {}
+        self._count(row.get("created"), seen=1, review=int(q.get("kind") == "review"),
+                    noPrice=int(q.get("price") is None and q.get("kind") != "review"),
+                    rule=int(bool(row.get("ruleSkip"))))
+
+    def _track(self, row: dict) -> None:
+        """Keeps one line per request your account offered on, for 90 days: your price, how it ended, and the
+        offer that won when it wasn't yours. Call under the lock."""
+        mine = row.get("mine") or {}
+        entry = self.history["offers"].get(row["id"])
+        if entry is None and not (mine.get("offerId") or mine.get("state") in OFFERED):
+            return
+        if entry is None:
+            entry = self.history["offers"][row["id"]] = {"id": row["id"], "created": row.get("created") or self.clock()}
+        before = dict(entry)
+        q = row.get("quote") or {}
+        entry.update(game=row.get("game", ""), category=row.get("category", ""), buyer=row.get("buyer", ""),
+                     basis=(q.get("basis") or row.get("text", ""))[:80])
+        if mine.get("price") is not None:
+            entry.update(price=mine["price"], delivery=mine.get("delivery"))
+        if mine.get("by"):
+            entry["by"] = mine["by"]
+        if mine.get("at"):
+            entry["at"] = mine["at"]
+        outcome = _outcome(row)
+        if outcome != "open" and entry.get("outcome", "open") == "open":
+            entry["closed"] = self.clock()
+        entry["outcome"] = outcome
+        if row.get("winner") and outcome == "lost":
+            w = row["winner"]
+            entry["winner"] = {"price": w.get("price"), "delivery": w.get("delivery"), "seller": w.get("seller", ""),
+                               "reviews": w.get("reviews"), "score": w.get("score")}
+        if entry != before:
+            self._history_dirty = True
+
+    def _me(self) -> str:
+        """Your Eldorado user id, from your own item offers: it tells your offer on a request from the winner's."""
+        if not self.data.get("me"):
+            seller = next((o.seller_id for o in self._offers if getattr(o, "seller_id", "")), "")
+            if seller:
+                self.data["me"] = seller
+        return self.data.get("me", "")
 
     def _save(self) -> None:
         directory = os.path.dirname(self.path)
@@ -678,7 +896,55 @@ class RequestDesk:
 
     # --- reads for the dashboard ---
 
-    def snapshot(self) -> dict:
+    def report(self, tz_minutes: int = 0) -> dict:
+        """Stats and "Why am I losing?" for today (from midnight where you are), 7, 30 and 90 days."""
+        tz_minutes = max(-14 * 60, min(14 * 60, int(tz_minutes)))
+        now = self.clock()
+        cached = self._report.get(tz_minutes)
+        if cached and now - cached[0] < REPORT_SECONDS:
+            return cached[1]
+        with self._lock:
+            hours = dict(self.history["hours"])
+            offers = [dict(e) for e in self.history["offers"].values()]
+            failed_open = sum(1 for r in self.data["requests"].values() if (r.get("mine") or {}).get("error")
+                              and r.get("state") == "Active" and not (r.get("mine") or {}).get("offerId"))
+        midnight = now - (now + tz_minutes * 60) % 86400
+        starts = {"today": midnight, "7": now - 7 * 86400, "30": now - 30 * 86400, "90": now - 90 * 86400}
+        periods = {}
+        for name, start in starts.items():
+            counts = {}
+            for key, bucket in hours.items():
+                if int(key) * BUCKET >= start - BUCKET / 2:
+                    for k, n in bucket.items():
+                        counts[k] = counts.get(k, 0) + n
+            sent = [e for e in offers if (e.get("at") or e.get("created", 0)) >= start]
+            won = [e for e in sent if e.get("outcome") == "won"]
+            by_kind = {}
+            for e in sent:
+                kind = by_kind.setdefault((e.get("game", ""), e.get("category", "")), {"offers": 0, "won": 0, "sold": 0.0})
+                kind["offers"] += 1
+                if e.get("outcome") == "won":
+                    kind["won"] += 1
+                    kind["sold"] += e.get("price") or 0
+            closed = [e for e in offers if e.get("outcome") in ("won", "lost") and (e.get("closed") or e.get("created", 0)) >= start]
+            periods[name] = {
+                "seen": counts.get("seen", 0), "noPrice": counts.get("noPrice", 0), "review": counts.get("review", 0),
+                "rule": counts.get("rule", 0), "failed": counts.get("failed", 0),
+                "offers": len(sent), "auto": sum(1 for e in sent if e.get("by") == "auto"),
+                "byYou": sum(1 for e in sent if e.get("by") == "you"),
+                "won": len(won), "sold": round(sum(e.get("price") or 0 for e in won), 2),
+                "byKind": sorted(({"game": g, "kind": k, **v, "sold": round(v["sold"], 2)} for (g, k), v in by_kind.items()),
+                                 key=lambda x: -x["offers"]),
+                "losing": _losing(closed),
+            }
+        lost = sorted((e for e in offers if e.get("outcome") == "lost" and (e.get("closed") or 0) >= starts["90"]),
+                      key=lambda e: e.get("closed") or 0, reverse=True)[:REPORT_ROWS]
+        report = {"periods": periods, "lost": lost, "failedOpen": failed_open, "since": min(
+            [int(k) * BUCKET for k in hours] + [e.get("created", now) for e in offers] + [now])}
+        self._report[tz_minutes] = (now, report)
+        return report
+
+    def snapshot(self, tz_minutes: int | None = None) -> dict:
         with self._lock:
             data = copy.deepcopy(self.data)
         rows = sorted(data["requests"].values(), key=lambda r: r.get("created", 0), reverse=True)
@@ -700,9 +966,12 @@ class RequestDesk:
         }
         shown = {r["id"] for r in rows if self._is_open(r)}
         shown |= {r["id"] for r in [r for r in rows if r["id"] not in shown][:SHOW_CLOSED]}
-        return {"settings": data["settings"], "requests": [r for r in rows if r["id"] in shown], "stats": stats,
-                "checked": self.last_poll, "problem": self.problem or None, "health": self.health(),
-                "deliveryTimes": list(DELIVERY_TIMES), "kinds": list(KINDS)}
+        out = {"settings": data["settings"], "requests": [r for r in rows if r["id"] in shown], "stats": stats,
+               "checked": self.last_poll, "problem": self.problem or None, "health": self.health(),
+               "deliveryTimes": list(DELIVERY_TIMES), "kinds": list(KINDS)}
+        if tz_minutes is not None:
+            out["report"] = self.report(tz_minutes)
+        return out
 
     def health(self) -> dict:
         """How the desk itself is doing: how long a pass takes, how many passed and failed in the last hour,
@@ -741,10 +1010,15 @@ class RequestDesk:
         action, why = verdict(row, settings, live=True)
         outcome = "send" if action else "rule" if row["ruleSkip"] else "you"
         q = row["quote"]
+        versions = [] if settings.get("offerOnly") else settings.get("messages") or []
+        said = ""
+        if versions and q.get("price") is not None:
+            said = message_text(versions[0], dict(row, buyer=row.get("buyer") or "buyer123"), q["price"],
+                                q.get("delivery") or "")
         return {"id": row.get("id", ""), "category": row.get("category", ""), "game": row.get("game", ""),
                 "buyer": row.get("buyer", ""), "created": row.get("created", 0), "text": row.get("text", "")[:200],
                 "price": q.get("price"), "delivery": q.get("delivery"), "steps": q.get("steps") or [],
-                "basis": q.get("basis", ""), "outcome": outcome, "why": why}
+                "basis": q.get("basis", ""), "outcome": outcome, "why": why, "message": said}
 
     # --- settings ---
 
@@ -785,9 +1059,19 @@ class RequestDesk:
         buyer = (raw.get("buyerInfo") or {}).get("user") or {}
         record = (raw.get("buyerInfo") or {}).get("userOrderInfo") or {}
         mine = raw.get("sellerDetails") or {}
-        offers = raw.get("offers") or []
-        offer = offers[0] if offers else {}
-        price = ((offer.get("pricing") or {}).get("pricePerUnit") or offer.get("pricePerUnit") or {}).get("amount")
+        mine_state = clean(mine.get("boostingRequestSellerState"))
+        # Eldorado lists your own offer here, and on a request someone else won, only the winner's.
+        me = self._me()
+        own = winner = None
+        for item in raw.get("offers") or []:
+            if not isinstance(item, dict):
+                continue
+            summary = offer_summary(item)
+            yours = summary["userId"] == me if me and summary["userId"] else mine_state != "OfferLost"
+            if yours and own is None:
+                own = summary
+            elif not yours and winner is None:
+                winner = summary
         listed = listed or {}
         return {
             "id": request_id,
@@ -812,10 +1096,9 @@ class RequestDesk:
             "fields": fields,
             "platform": field(fields, "Platform"),
             "text": words_of(fields),
-            "mineState": clean(mine.get("boostingRequestSellerState")),
-            "offer": {"id": offer.get("id"), "price": price,
-                      "delivery": (offer.get("offerDetails") or {}).get("guaranteedDeliveryTime")
-                      or offer.get("guaranteedDeliveryTime")} if offer else None,
+            "mineState": mine_state,
+            "offer": {"id": own["id"], "price": own["price"], "delivery": own["delivery"]} if own else None,
+            "winner": winner,
             "read": self.clock(),
         }
 
@@ -828,6 +1111,8 @@ class RequestDesk:
                         delivery=fresh["offer"]["delivery"] or mine.get("delivery"))
         mine["state"] = fresh.pop("mineState") or mine.get("state", "")
         fresh["mine"] = mine
+        if not fresh.get("winner"):
+            fresh["winner"] = old.get("winner")
         settings = self.data["settings"]
         fresh["spam"] = bool(SPAM.search(fresh["text"]))
         fresh["blocked"] = fresh["buyer"].casefold() in {b.casefold() for b in settings["blocked"]}
@@ -836,6 +1121,7 @@ class RequestDesk:
         if "seenAfter" in old:
             fresh["seenAfter"] = old["seenAfter"]
         self.data["requests"][fresh["id"]] = fresh
+        self._track(fresh)
         return fresh
 
     # --- offers ---
@@ -848,11 +1134,25 @@ class RequestDesk:
             body["message"] = message
         return body
 
-    def message_for(self, row: dict, price: float, delivery: str) -> str:
-        template = self.data["settings"].get("message") or ""
-        values = {"buyer": row.get("buyer", ""), "price": f"${money(price):g}", "delivery": delivery_text(delivery),
-                  "request": row.get("text", ""), "game": row.get("game", "")}
-        return re.sub(r"\{(\w+)\}", lambda m: values.get(m.group(1), m.group(0)), template).strip()[:MAX_TEXT]
+    def message_for(self, row: dict, price: float, delivery: str, turn: bool = True) -> str:
+        """The next message version for this request, so buyers don't all get the same words and a buyer who
+        asks again gets another one. "" with Offer only, or with no message. Call under the lock."""
+        settings = self.data["settings"]
+        versions = settings.get("messages") or ([settings["message"]] if settings.get("message") else [])
+        if settings.get("offerOnly") or not versions:
+            return ""
+        turn_no = self.data.get("rotation", 0)
+        buyer = (row.get("buyer") or "").casefold()
+        used = [(r.get("mine") or {}).get("variant") for r in self.data["requests"].values()
+                if buyer and (r.get("buyer") or "").casefold() == buyer and r.get("id") != row.get("id")]
+        used = [u for u in used if isinstance(u, int)]
+        if used:
+            turn_no = max(turn_no, used[-1] + 1)
+        index = turn_no % len(versions)
+        if turn:
+            self.data["rotation"] = index + 1
+            row.setdefault("mine", {})["variant"] = index
+        return message_text(versions[index], row, price, delivery)
 
     def send(self, request_id: str, price, delivery: str | None = None, message: str | None = None,
              by: str = "you") -> dict:
@@ -886,7 +1186,9 @@ class RequestDesk:
         with self._lock:
             row = self._merge(fresh)
             row["mine"].update(price=money(price), delivery=delivery, by=by, at=self.clock(), error="")
+            self._track(row)
             self._save()
+            self._save_history()
             return copy.deepcopy(row)
 
     def withdraw(self, request_id: str) -> dict:
@@ -907,7 +1209,9 @@ class RequestDesk:
             row = self._merge(fresh)
             if not fresh.get("offer"):
                 row["mine"] = {"state": row["mine"].get("state", ""), "withdrawn": self.clock()}
+                self._track(row)
             self._save()
+            self._save_history()
             return copy.deepcopy(row)
 
     def _refused(self, request_id: str, error: MarketError) -> None:
@@ -1013,7 +1317,7 @@ class RequestDesk:
                     log.warning("requests: could not read %s: %s", raw["id"], error)
                 continue
             with self._lock:
-                self._merge(fresh)
+                self._counted(self._merge(fresh))
         return reads > 0
 
     def poll(self) -> None:
@@ -1033,6 +1337,7 @@ class RequestDesk:
                 continue
             with self._lock:
                 row = self._merge(fresh)
+                self._counted(row)
                 age = self.clock() - row.get("created", 0)
                 if row.get("created") and age < 300:   # a request that came in while the desk was running
                     row["seenAfter"] = round(max(0.0, age), 1)
@@ -1048,6 +1353,7 @@ class RequestDesk:
                 except (MarketError, ValueError) as error:
                     with self._lock:
                         self.data["requests"][raw["id"]]["mine"]["error"] = str(error)[:200]
+                        self._count(self.clock(), failed=1)
                     log.warning("requests: auto offer on %s failed: %s", raw["id"], error)
             changed = True
         self._backfill()
@@ -1085,6 +1391,7 @@ class RequestDesk:
             self._trim()
             if changed:
                 self._save()
+            self._save_history()
         self.last_poll = now_iso()
         self.problem = ""
 
@@ -1119,6 +1426,26 @@ class RequestDesk:
 
     def stop(self) -> None:
         self._stop.set()
+
+
+def _losing(closed: list) -> dict:
+    """Won against lost, and on the lost ones whose price you know: how often yours was above the winner's,
+    by how much (median), and who beat you most."""
+    won = sum(1 for e in closed if e.get("outcome") == "won")
+    lost = [e for e in closed if e.get("outcome") == "lost"]
+    priced = [e for e in lost if e.get("price") and (e.get("winner") or {}).get("price")]
+    over = [(e["price"] - e["winner"]["price"]) / e["winner"]["price"] * 100 for e in priced]
+    above = [o for o in over if o > 0.5]
+    rivals = {}
+    for e in lost:
+        seller = (e.get("winner") or {}).get("seller")
+        if seller:
+            rivals[seller] = rivals.get(seller, 0) + 1
+    top = sorted(rivals.items(), key=lambda kv: (-kv[1], kv[0].casefold()))[:3]
+    total = won + len(lost)
+    return {"won": won, "lost": len(lost), "winRate": round(won / total * 100) if total else None,
+            "priced": len(priced), "above": len(above), "over": _median(above),
+            "rivals": [{"seller": s, "wins": n} for s, n in top]}
 
 
 def _median(values: list) -> float | None:

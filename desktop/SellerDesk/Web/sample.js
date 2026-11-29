@@ -154,8 +154,19 @@
       const categories = Object.fromEntries(Object.entries(cats).map(([n, kind]) => [n, { kind, auto: n === 'Power Leveling', bands: n === 'Power Leveling' ? [{ upTo: 40, each: 0.03 }, { upTo: 75, each: 0.035 }] : [], perMillion: n === 'Coins Farm' ? 2.5 : 0, flat: 0, markup: 0, delivery: '' }]));
       const req = (id, category, ago, fields, extra) => Object.assign({ id, game: 'Arc Raiders', gameId: '319', category, buyer: 'buyer_' + id, buyerOrders: 12, created: t - ago * 60, state: 'Active', sellers: 770, viewers: 14, fields, platform: (fields.find(f => f[0] === 'Platform') || [])[1] || '', text: '', spam: false, blocked: false, hidden: false, mine: { state: 'WaitingForOffer' }, quote: { price: null, why: 'Read it and send your own price.', basis: '', sure: false } }, extra);
       return {
-        settings: { mode: 'simulate', delivery: 'Minute20', message: 'Hi {buyer}! I can do it for {price}, ready in {delivery}.', minPrice: 1, platforms: ['PC', 'PlayStation', 'Xbox'], blocked: ['lowballer99'], categories,
-          rules: { skipWords: ['refund'], needWords: [], wholeWords: true, skipSellers: true, minAccountDays: 0, minReviews: 0, minPositive: 0, skipDisputed: false, maxPrice: 0, skipRepeat: false } },
+        settings: { mode: 'simulate', delivery: 'Minute20', message: 'Hi {buyer}! I can do it for {price}, ready in {delivery}.', messages: ['Hi {buyer}! I can do it for {price}, ready in {delivery}.', 'Hey {buyer}, {from} → {to} for {price}. Starting right away.'], offerOnly: false, minPrice: 1, platforms: ['PC', 'PlayStation', 'Xbox'], blocked: ['lowballer99'], categories,
+          rules: { skipWords: ['refund'], needWords: [], wholeWords: true, skipSellers: true, minAccountDays: 0, minReviews: 0, minPositive: 0, skipDisputed: false, maxPrice: 0, skipRepeat: false, skipMethods: [] } },
+        report: (() => {
+          const period = (offers, won, sold, extra) => Object.assign({ seen: offers * 4, noPrice: Math.round(offers / 3), review: 2, rule: 3, failed: 1, offers, auto: Math.round(offers * 0.7), byYou: Math.round(offers * 0.3), won, sold,
+            byKind: [{ game: 'Arc Raiders', kind: 'Power Leveling', offers: Math.round(offers * 0.6), won: Math.round(won * 0.7), sold: Math.round(sold * 0.7 * 100) / 100 }, { game: 'Arc Raiders', kind: 'Custom Request', offers: Math.round(offers * 0.4), won: won - Math.round(won * 0.7), sold: Math.round(sold * 0.3 * 100) / 100 }],
+            losing: { won, lost: offers - won - 2, winRate: Math.round(won / (offers - 2) * 100), priced: 9, above: 6, over: 8.4, rivals: [{ seller: 'NightOwlBoost', wins: 5 }, { seller: 'SwiftPromise', wins: 3 }] } }, extra || {});
+          const lost = (id, kind, basis, price, wp, seller, delivery, hours) => ({ id, game: 'Arc Raiders', category: kind, basis, price, outcome: 'lost', closed: t - hours * 3600, winner: { price: wp, delivery, seller, reviews: 179 } });
+          return {
+            periods: { today: period(10, 2, 4.8), 7: period(34, 7, 18.4), 30: period(60, 12, 31.2), 90: period(90, 20, 52.7) },
+            lost: [lost('l1', 'Power Leveling', 'levels 1 → 75', 2.6, 2.4, 'NightOwlBoost', 'Hour1', 3), lost('l2', 'Custom Request', '12 × Tempest IV 1.1', 13.2, 13.9, 'SwiftPromise', 'Minute20', 20), lost('l3', 'Power Leveling', 'levels 20 → 60', null, 1.2, 'RankRush', 'Hour3', 50)],
+            failedOpen: 1, since: t - 40 * 86400,
+          };
+        })(),
         stats: { seen: 41, spam: 9, sent: 3, simulated: 6, won: 1, ruleSkipped: 2, seenAfter: 6.5, reaction: 8.2 },
         health: { passes: 342, passSeconds: 0.9, errors: 0, holding: false, pollSeconds: 10 },
         checked: new Date().toISOString(), problem: null,
@@ -171,6 +182,8 @@
           req('q7', 'Custom Request', 44, [['Platform', 'PlayStation'], ['Request description', 'SnapBid automates your boosting requests 24/7, snapbid.net']], { spam: true }),
           req('q10', 'Power Leveling', 20, [['Current level', '5'], ['Desired level', '40'], ['Platform', 'PC']], { buyerSeller: true, buyerScore: 99.6, ruleSkip: 'The buyer is a verified seller.', quote: { price: 1.05, basis: 'levels 5 → 40', sure: true, why: '', delivery: 'Minute20' } }),
           req('q8', 'Trials', 50, [['Request description', 'Need all trials done this week'], ['Platform', 'PC']], { quote: { kind: 'review', price: null, why: 'Read it and send your own price.', basis: '', sure: false } }),
+          req('q11', 'Power Leveling', 70, [['Current level', '1'], ['Desired level', '75'], ['Platform', 'PC'], ['Completion Method', 'Duo']], { state: 'Bought', quote: { price: 2.6, basis: 'levels 1 → 75', sure: true, why: '' }, mine: { state: 'OfferLost', offerId: 'o11', price: 2.6, delivery: 'Hour1', by: 'auto' }, winner: { seller: 'NightOwlBoost', price: 2.4, delivery: 'Hour1', reviews: 179 } }),
+          req('q12', 'Coins Farm', 6, [['Platform', 'PC'], ['Request description', '2 million coins']], { quote: { price: 5, basis: '2,000,000 coins', sure: true, why: '', delivery: 'Hour1' }, mine: { state: 'WaitingForOffer', error: 'Eldorado said: price too low for this request.' } }),
         ],
       };
     })() },

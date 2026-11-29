@@ -84,7 +84,9 @@ namespace SellerDesk
             Call("PUT", "/api/ledger/buyers/" + Uri.EscapeDataString(buyer), new Dictionary<string, object> { ["note"] = note });
 
         /// <summary>The request desk: requests your server read and priced, its settings and today's counts.</summary>
-        public Dictionary<string, object> Requests() => Call("GET", "/api/requests", null);
+        /// <summary>tz: minutes east of UTC here, so Stats' "today" starts at this PC's midnight.</summary>
+        public Dictionary<string, object> Requests() =>
+            Call("GET", "/api/requests?tz=" + ((int)TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalMinutes).ToString(CultureInfo.InvariantCulture), null);
 
         public Dictionary<string, object> SaveRequestSettings(Dictionary<string, object> settings) =>
             Call("PUT", "/api/requests/settings", settings);

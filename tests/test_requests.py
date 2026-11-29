@@ -449,5 +449,151 @@ class TryAndHealth(unittest.TestCase):
         self.assertEqual(self.desk.health()["errors"], 1)
 
 
+NOW = 4_070_908_800.0 + 60
+
+
+def with_offer(raw, rid, price, user, state, name="rival", reviews=10):
+    raw = dict(raw, sellerDetails={"boostingRequestSellerState": state})
+    raw["offers"] = [{"id": "o-" + rid + user, "userId": user, "pricePerUnitInUSD": {"amount": price},
+                      "offerDetails": {"guaranteedDeliveryTime": "Hour1"},
+                      "sellerInfo": {"user": {"id": user, "username": name}, "userOrderInfo": {"ratingCount": reviews}}}]
+    return raw
+
+
+class History(unittest.TestCase):
+    """Stats and "Why am I losing?": your offers kept for 90 days, the winner told apart from yours."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.path = os.path.join(self.dir.name, "requests.json")
+        self.api = FakeApi()
+        self.desk = RequestDesk(self.api, self.path, clock=lambda: NOW)
+        self.desk.data["me"] = "me1"
+        self.desk.set_settings({"categories": {"Power Leveling": {"bands": [{"upTo": 75, "each": 0.04}]}}})
+        self.base = raw_request("Power Leveling", [("Current level", "1"), ("Desired level", "51"), ("Platform", "PC")])
+        self.api.signed_read = self.read
+        self.raw = {}
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def read(self, path, query=None):
+        if path.endswith("/received"):
+            return {"results": [{"id": rid, "createdDate": r["createdDate"]} for rid, r in self.raw.items()]}
+        return self.raw[path.rsplit("/", 1)[-1]]
+
+    def test_the_winner_is_not_your_offer(self):
+        self.raw["a"] = with_offer(self.base, "a", 3.0, "me1", "OfferSubmitted", name="me")
+        self.desk.poll()
+        row = self.desk.data["requests"]["a"]
+        self.assertEqual(row["mine"]["price"], 3.0)
+        self.raw["a"] = with_offer(dict(self.base, state="Bought"), "a", 2.5, "rival1", "OfferLost", name="NightOwl")
+        self.desk.data["requests"]["a"]["read"] = 0
+        self.desk.poll()
+        row = self.desk.data["requests"]["a"]
+        self.assertEqual(row["mine"]["price"], 3.0)                    # yours, not the winner's
+        self.assertEqual(row["mine"]["offerId"], "o-ame1")
+        self.assertEqual((row["winner"]["price"], row["winner"]["seller"]), (2.5, "NightOwl"))
+        entry = self.desk.history["offers"]["a"]
+        self.assertEqual((entry["outcome"], entry["price"], entry["winner"]["price"]), ("lost", 3.0, 2.5))
+        losing = self.desk.report(210)["periods"]["7"]["losing"]
+        self.assertEqual((losing["won"], losing["lost"], losing["winRate"], losing["above"]), (0, 1, 0, 1))
+        self.assertEqual(losing["over"], 20.0)
+        self.assertEqual(losing["rivals"], [{"seller": "NightOwl", "wins": 1}])
+        again = RequestDesk(self.api, self.path, clock=lambda: NOW)    # the history file survives a restart
+        self.assertEqual(again.history["offers"]["a"]["outcome"], "lost")
+
+    def test_lost_without_knowing_you(self):
+        self.desk.data.pop("me")
+        self.raw["b"] = with_offer(dict(self.base, state="Bought"), "b", 1.9, "rival1", "OfferLost")
+        self.desk.poll()
+        row = self.desk.data["requests"]["b"]
+        self.assertIsNone(row["offer"])
+        self.assertNotIn("offerId", row["mine"])
+        self.assertEqual(row["winner"]["price"], 1.9)
+        self.assertEqual(self.desk.snapshot()["stats"]["sent"], 0)
+
+    def test_old_rows_are_unmixed_on_load(self):
+        self.desk.data["requests"]["c"] = {"id": "c", "state": "Bought", "created": NOW,
+                                          "mine": {"state": "OfferLost", "offerId": "x", "price": 2.87},
+                                          "offer": {"id": "x", "price": 2.87, "delivery": "Hour8"}}
+        self.desk._save()
+        again = RequestDesk(self.api, self.path, clock=lambda: NOW)
+        row = again.data["requests"]["c"]
+        self.assertEqual(row["mine"], {"state": "OfferLost"})
+        self.assertEqual(row["winner"]["price"], 2.87)
+
+    def test_counts_for_today_and_won_sales(self):
+        self.raw["d"] = with_offer(dict(self.base, state="Bought"), "d", 2.0, "me1", "OfferWon")
+        self.raw["e"] = raw_request("Stash Upgrade", [("Current level", "1"), ("Desired level", "10")])
+        self.raw["f"] = raw_request("Trials", [("Request description", "all trials")])
+        self.desk.poll()
+        today = self.desk.report(0)["periods"]["today"]
+        self.assertEqual((today["seen"], today["noPrice"], today["review"]), (3, 1, 1))
+        self.assertEqual((today["offers"], today["won"], today["sold"]), (1, 1, 2.0))
+        self.assertEqual(today["byKind"][0]["kind"], "Power Leveling")
+        snap = self.desk.snapshot(0)
+        self.assertIn("report", snap)
+        self.assertNotIn("report", self.desk.snapshot())
+
+
+class Messages(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.api = FakeApi()
+        self.desk = RequestDesk(self.api, os.path.join(self.dir.name, "r.json"), clock=lambda: NOW)
+        self.desk.set_settings({"categories": {"Power Leveling": {"bands": [{"upTo": 75, "each": 0.04}]}},
+                                "messages": ["A {nick} {from}-{to} {price}", "B {buyer}"]})
+        for rid in ("m1", "m2", "m3"):
+            self.api.requests[rid] = raw_request("Power Leveling", [("Current level", "1"), ("Desired level", "26")])
+        self.desk.poll()
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_versions_take_turns(self):
+        for rid in ("m1", "m2", "m3"):
+            self.desk.send(rid, 1.5, "Hour1")
+        said = [w[2]["details"]["message"] for w in self.api.writes]
+        self.assertEqual(said, ["A amy 1-26 $1.5", "B amy", "A amy 1-26 $1.5"])
+
+    def test_offer_only_sends_no_message(self):
+        self.desk.set_settings({"offerOnly": True})
+        self.desk.send("m1", 1.5, "Hour1")
+        self.assertNotIn("message", self.api.writes[0][2]["details"])
+
+    def test_one_message_from_an_older_app_replaces_the_first(self):
+        settings = clean_settings({"message": "new"}, self.desk.data["settings"])
+        self.assertEqual(settings["messages"], ["new", "B {buyer}"])
+        self.assertEqual(settings["message"], "new")
+        old = dict(default_settings(), message="kept")
+        old.pop("messages")
+        self.assertEqual(clean_settings({}, old)["messages"], ["kept"])
+
+    def test_try_shows_the_message(self):
+        out = self.desk.trial({}, {"category": "Power Leveling", "current": "1", "desired": "26"})
+        self.assertEqual(out["sample"]["message"], "A buyer123 1-26 $1")
+
+
+class TableAndMethods(unittest.TestCase):
+    def test_a_pair_in_the_full_table_wins(self):
+        settings = clean_settings({"categories": {"Power Leveling": {
+            "bands": [{"upTo": 75, "each": 0.04}], "pairs": {"1-75": {"price": 2.2, "delivery": "Hour3"}}}}})
+        q = quote(request("Power Leveling", [["Current level", "1"], ["Desired level", "75"]]), settings, [])
+        self.assertEqual((q["price"], q["delivery"], q["sure"]), (2.2, "Hour3", True))
+        q = quote(request("Power Leveling", [["Current level", "1"], ["Desired level", "74"]]), settings, [])
+        self.assertEqual(q["price"], 2.92)                             # other pairs still use the ranges
+        for bad in ({"75-1": {"price": 1}}, {"1-75": {"price": 0}}, {"1-75": {"price": 1, "delivery": "Week1"}}):
+            with self.assertRaises(ValueError):
+                clean_settings({"categories": {"Power Leveling": {"pairs": bad}}})
+
+    def test_a_method_you_dont_serve_is_skipped(self):
+        settings = clean_settings({"rules": {"skipMethods": ["Duo", "duo", " "]}})
+        self.assertEqual(settings["rules"]["skipMethods"], ["Duo"])
+        row = request("Power Leveling", [["Completion Method", "duo"]])
+        self.assertEqual(rule_reason(row, settings), "You don't serve duo.")
+        self.assertEqual(rule_reason(request("Power Leveling", [["Completion Method", "Solo"]]), settings), "")
+
+
 if __name__ == "__main__":
     unittest.main()

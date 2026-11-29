@@ -1845,7 +1845,12 @@ const CLICKS = {
 // in Live mode; this tab shows what came in, what each would cost, and lets you answer any one by hand.
 // Layout and setup follow Voltstrike's request bot: a state column, a feed of cards whose offer is changed in
 // place, and a quick setup of plain questions that starts from a price sheet instead of empty boxes.
-let reqShown = 'open';      // open | sent | skipped | all | spam
+let reqShown = 'open';      // a key of REQ_SHOWS
+let reqView = 'feed';       // feed | stats | losing
+let reqLosingDays = '30';   // 7 | 30 | 90
+let reqPairs = null;        // { cat, from } while a kind's full price table is open in Quick setup
+let reqAi = null;           // { text, copied, error, changes, next } while "Change many prices with AI" is open
+let reqMsgAt = 0;           // the message version a token button adds to
 let reqSetup = null;        // a working copy of the server's settings while Quick setup is open
 let reqStandard = {};       // per kind, the "Standard" sheet the presets scale: your sold prices, else your current ones
 let reqSetupError = '';
@@ -1858,9 +1863,26 @@ const reqNow = () => Date.now() / 1000;
 const reqOpen = r => r.state === 'Active' && !r.spam && !r.hidden && !r.skipped && !r.ruleSkip;
 const reqSkipped = r => !!(r.skipped || r.ruleSkip) && !r.spam && !r.hidden;   // by you, or by your rules
 const reqHow = new Set();   // cards showing how their price was worked out
-const reqSent = r => !!(r.mine && r.mine.offerId);
+const reqLost = r => !!(r.mine && r.mine.state === 'OfferLost');
+const reqSent = r => !!(r.mine && r.mine.offerId) && !reqLost(r);
 const reqWon = r => !!(r.mine && r.mine.state === 'OfferWon');
 const reqToAnswer = r => reqOpen(r) && !reqSent(r) && !reqWon(r);
+const reqNeedsPrice = r => reqToAnswer(r) && (r.quote || {}).price == null && (r.quote || {}).kind !== 'review';
+const reqFailed = r => !!(r.mine && r.mine.error) && !reqSent(r) && !reqWon(r) && !r.spam;
+const reqSimulated = r => !!(r.mine && r.mine.by === 'simulate') && !reqSent(r) && !reqWon(r) && !reqLost(r);
+// What each filter holds, said once above the cards, so a status never needs guessing.
+const REQ_SHOWS = [
+  ['open', 'To answer', reqToAnswer, 'New requests you haven’t answered. Send your price from the card, or let Live send it.'],
+  ['setup', 'Needs a price', reqNeedsPrice, 'No price of yours covers these. Add one in Edit prices, or type a price on the card.'],
+  ['sent', 'Sent', r => !r.spam && ((reqSent(r) && !reqWon(r)) || reqSimulated(r)), 'Your offer is out and the buyer hasn’t picked yet. In Simulate, what would have gone out.'],
+  ['won', 'Won', reqWon, 'The buyer bought your offer.'],
+  ['lost', 'Lost', reqLost, 'The buyer picked another seller. Each card shows the offer that won.'],
+  ['failed', 'Failed', reqFailed, 'Eldorado turned the offer down. It is never sent again by itself: send it from the card.'],
+  ['skipped', 'Skipped', r => reqSkipped(r) && !r.blocked, 'You skipped these, or one of your rules did. The card says which. You can still answer by hand.'],
+  ['blocked', 'Blocked', r => !!r.blocked && !r.spam && !r.hidden, 'Buyers you blocked. Nothing goes to them by itself. Unblock them in Edit prices, step 4.'],
+  ['spam', 'Spam and hidden', r => r.spam || r.hidden, 'Ads from other bots, and requests you hid.'],
+  ['all', 'All', r => !r.spam && !r.hidden, 'Every request from the past week, open and closed.'],
+];
 const reqCount = () => { const d = reqData(); return d ? d.requests.filter(reqToAnswer).length : null; };
 const DELIVERY_LABELS = { Minute20: '20 min', Hour1: '1 hour', Hour2: '2 hours', Hour3: '3 hours', Hour5: '5 hours', Hour8: '8 hours', Hour12: '12 hours', Day1: '1 day', Day2: '2 days', Day3: '3 days', Day5: '5 days', Day7: '7 days', Day10: '10 days', Day14: '14 days' };
 const deliveryLabel = code => DELIVERY_LABELS[code] || code || '';
@@ -1881,12 +1903,8 @@ function reqAge(r) {
 function reqList() {
   const d = reqData();
   if (!d) return [];
-  const rows = d.requests;
-  if (reqShown === 'open') return rows.filter(reqToAnswer);
-  if (reqShown === 'sent') return rows.filter(r => reqSent(r) || reqWon(r) || (r.mine && r.mine.by === 'simulate'));
-  if (reqShown === 'skipped') return rows.filter(reqSkipped);
-  if (reqShown === 'spam') return rows.filter(r => r.spam || r.hidden);
-  return rows.filter(r => !r.spam && !r.hidden);
+  const show = REQ_SHOWS.find(s => s[0] === reqShown) || REQ_SHOWS[0];
+  return d.requests.filter(show[2]);
 }
 
 const fieldOf = (r, label) => { const f = (r.fields || []).find(([k]) => k.toLowerCase() === label); return f ? f[1] : ''; };
@@ -1903,7 +1921,9 @@ function reqChips(r) {
   const mine = r.mine || {};
   const q = r.quote || {};
   if (reqWon(r)) return h('span', { class: 'pill up' }, 'Won');
+  if (reqLost(r)) return h('span', { class: 'pill warn' }, 'Lost');
   if (reqSent(r)) return h('span', { class: 'pill up' }, mine.by === 'auto' ? '✓ Sent by itself' : '✓ Offer sent');
+  if (reqFailed(r)) return h('span', { class: 'pill warn' }, 'Failed');
   if (r.spam) return h('span', { class: 'pill warn' }, 'Spam');
   if (r.state && r.state !== 'Active') return h('span', { class: 'pill quiet' }, r.state === 'Gone' ? 'Gone' : r.state === 'Bought' ? 'Bought' : 'Closed');
   if (r.skipped) return h('span', { class: 'pill quiet' }, 'Skipped');
@@ -1918,7 +1938,8 @@ function reqOfferChip(r) {
   const q = r.quote || {};
   const open = r.state === 'Active' && !r.spam;
   let label;
-  if (reqSent(r) || reqWon(r)) label = [h('small', {}, 'Your offer'), h('b', {}, dollars(Number(mine.price))), mine.delivery ? ' · ' + deliveryLabel(mine.delivery) : ''];
+  if ((reqSent(r) || reqWon(r) || reqLost(r)) && mine.price != null) label = [h('small', {}, 'Your offer'), h('b', {}, dollars(Number(mine.price))), mine.delivery ? ' · ' + deliveryLabel(mine.delivery) : ''];
+  else if (reqLost(r)) label = [h('small', {}, 'Your offer'), h('b', {}, '–')];
   else if (mine.by === 'simulate') label = [h('small', {}, 'Would send'), h('b', {}, dollars(Number(mine.price))), mine.delivery ? ' · ' + deliveryLabel(mine.delivery) : ''];
   else if (q.price != null) label = [h('small', {}, 'Your price'), h('b', {}, dollars(q.price)), q.delivery ? ' · ' + deliveryLabel(q.delivery) : ''];
   else label = [h('small', {}, 'Set a price')];
@@ -1982,6 +2003,7 @@ function reqCard(r) {
       (q.steps || []).length ? h('button', { type: 'button', class: 'link how-link', 'data-do': 'reqHow', 'data-id': r.id, 'aria-expanded': String(reqHow.has(r.id)) },
         reqHow.has(r.id) ? 'Hide the math' : 'How?') : null) : null,
     reqHow.has(r.id) && (q.steps || []).length ? howList(q.steps, 'h' + r.id) : null,
+    reqLost(r) && r.winner ? reqWinnerLine(r) : null,
     h('div', { class: 'req-buyer quiet' },
       h('span', { class: 'avatar', 'aria-hidden': 'true' }, (r.buyer || '?').slice(0, 1).toUpperCase()),
       h('b', {}, r.buyer), buyerNote(r.buyer) ? h('small', { class: 'buyer-tag' }, buyerNote(r.buyer)) : null,
@@ -2004,6 +2026,25 @@ function reqCard(r) {
         ? h('button', { type: 'button', class: 'line', 'data-do': 'reqSkip', 'data-id': r.id, 'data-skipped': String(!r.skipped) }, r.skipped ? 'Undo skip' : 'Skip') : null,
       r.blocked ? h('span', { class: 'quiet' }, 'Blocked') : h('button', { type: 'button', class: 'line danger', 'data-do': 'reqBlock', 'data-buyer': r.buyer }, 'Block buyer'),
       h('button', { type: 'button', class: 'line', 'data-do': 'reqHide', 'data-id': r.id, 'data-hidden': String(!r.hidden) }, r.hidden ? 'Show again' : 'Hide (spam)')));
+}
+
+// "+10%" red when you were dearer than the winner, green when cheaper.
+function overText(yours, theirs) {
+  if (!(yours > 0) || !(theirs > 0)) return null;
+  const pct = Math.round((yours - theirs) / theirs * 100);
+  return h('span', { class: pct > 0 ? 'down-text' : 'up-text' }, `${pct > 0 ? '+' : pct < 0 ? '−' : '±'}${Math.abs(pct)}%`);
+}
+
+// "Won by NightOwl at $2.50 · 1 hour, 179 reviews": the offer the buyer picked over yours.
+function reqWinnerLine(r) {
+  const w = r.winner;
+  const mine = Number((r.mine || {}).price);
+  return h('p', { class: 'req-winner' },
+    h('span', { class: 'quiet' }, 'Won by '), h('b', {}, w.seller || 'another seller'),
+    w.reviews != null ? h('span', { class: 'quiet' }, ` (${plural(w.reviews, 'review')})`) : null,
+    h('span', { class: 'quiet' }, ' at '), h('b', {}, w.price != null ? dollars(Number(w.price)) : '–'),
+    w.delivery ? h('span', { class: 'quiet' }, ` · ${deliveryLabel(w.delivery)}`) : null,
+    mine > 0 && w.price > 0 ? [h('span', { class: 'quiet' }, '. Yours was '), overText(mine, Number(w.price))] : null);
 }
 
 // "20 → 75: 55 × $0.04 = $2.20", one line per part of the price, as the server worked it out.
@@ -2032,7 +2073,7 @@ function reqHealth(d) {
 // ---------- the state column ----------
 
 function rulePriced(rule) {
-  if (rule.kind === 'levels') return (rule.bands || []).length > 0;
+  if (rule.kind === 'levels') return (rule.bands || []).length > 0 || Object.keys(rule.pairs || {}).length > 0;
   if (rule.kind === 'coins') return rule.perMillion > 0;
   if (rule.kind === 'flat') return rule.flat > 0;
   return rule.kind === 'items';
@@ -2137,7 +2178,8 @@ function rangePrice(ranges, a, b) {
 }
 
 function ruleReady(rule) {
-  if (rule.kind === 'levels') return rule.ranges.some(r => typed(r.to) && typed(r.total) && typedNumber(r.total) > 0);
+  if (rule.kind === 'levels') return rule.ranges.some(r => typed(r.to) && typed(r.total) && typedNumber(r.total) > 0)
+    || Object.values(rule.pairs || {}).some(p => typed(p.price) && typedNumber(p.price) > 0);
   if (rule.kind === 'coins') return typedNumber(rule.perMillion) > 0;
   if (rule.kind === 'flat') return typedNumber(rule.flat) > 0;
   return rule.kind === 'items';
@@ -2236,10 +2278,13 @@ const KIND_NOTE = { levels: 'Whole price for each range of levels', coins: 'Read
 function priceTile(name, rule) {
   const past = reqPastSales(name);
   const ready = ruleReady(rule);
+  const own = rule.kind === 'levels' ? Object.keys(rule.pairs || {}).length : 0;
   return h('div', { class: ready ? 'tile' : 'tile empty', 'data-key': 't' + name },
-    h('div', { class: 'tile-head' }, h('b', {}, name), ready ? null : h('small', { class: 'warn-text' }, 'No price yet')),
+    h('div', { class: 'tile-head' }, h('b', {}, name), ready || own ? null : h('small', { class: 'warn-text' }, 'No price yet')),
     h('small', { class: 'quiet' }, KIND_NOTE[rule.kind] || ''),
     ruleEditor(name, rule),
+    rule.kind === 'levels' ? h('button', { type: 'button', class: 'link', 'data-do': 'reqPairs', 'data-cat': name, 'aria-expanded': String(!!reqPairs && reqPairs.cat === name) },
+      reqPairs && reqPairs.cat === name ? 'Close the full table' : own ? `Full table · ${plural(own, 'own price')}` : 'Full table: every from → to') : null,
     past.length ? h('small', { class: 'quiet sold' }, 'You sold: ' + past.slice(0, 3).map(x => x.text).join(' · ')) : null,
     h('label', { class: 'one small' }, 'Delivery', choice({ 'data-rule': 'delivery', 'data-cat': name }, deliveryChoices('Your time, step 2'), rule.delivery || '')));
 }
@@ -2256,8 +2301,6 @@ function reqSetupPanel() {
   const ready = kinds.filter(([, rule]) => ruleReady(rule));
   const autoOn = kinds.filter(([, rule]) => rule.auto && ruleReady(rule));
   const example = setupExample();
-  const sample = (s.message || '').replace(/\{buyer\}/g, 'amy').replace(/\{price\}/g, example ? dollars(example.price) : '$2.40')
-    .replace(/\{delivery\}/g, deliveryLabel(example ? example.delivery : s.delivery)).replace(/\{game\}/g, 'Arc Raiders').replace(/\{request\}/g, example ? example.levels : '1 → 75');
   const mode = s.deliveryMode === 'auto' ? 'auto' : 'fixed';
   return h('div', { class: 'req-setup qs' },
     h('div', { class: 'head' },
@@ -2274,7 +2317,9 @@ function reqSetupPanel() {
         h('span', { class: 'adjust' }, h('small', { class: 'quiet' }, 'Adjust all'),
           h('button', { type: 'button', class: 'line', 'data-do': 'reqAdjust', 'data-value': '0.9' }, '−10%'),
           h('button', { type: 'button', class: 'line', 'data-do': 'reqAdjust', 'data-value': '1.1' }, '+10%'))),
-      h('div', { class: 'tiles' }, kinds.map(([name, rule]) => priceTile(name, rule)))),
+      h('div', { class: 'tiles' }, kinds.map(([name, rule]) => priceTile(name, rule))),
+      reqPairs && s.categories[reqPairs.cat] ? pairsPanel() : null,
+      aiPanel()),
 
     step(2, 'How fast do you deliver?', 'Eldorado asks every offer for a delivery promise.',
       h('div', { class: 'radios' },
@@ -2287,10 +2332,17 @@ function reqSetupPanel() {
       example ? h('p', { class: 'example' }, `${example.name} ${example.levels} would promise `, h('b', {}, deliveryLabel(example.delivery)), '.') : null,
       h('small', { class: 'quiet' }, 'One kind needs its own time? Set it on its price in step 1. You can also change the time on any single card.')),
 
-    step(3, 'What should it say to the buyer?', 'Sent with your offer. Keep it short and human. Leave it empty to send no message.',
-      h('textarea', { 'data-rule': 'message', 'data-cat': '', rows: 3, maxlength: 500, 'aria-label': 'Message sent with each offer', placeholder: 'Hi {buyer}! I can do {request} for {price}, ready in {delivery}.' }, s.message || ''),
-      h('div', { class: 'tokens' }, ['{buyer}', '{request}', '{price}', '{delivery}', '{game}'].map(t => h('button', { type: 'button', class: 'pill', 'data-do': 'reqToken', 'data-value': t, title: 'Add to the message' }, t))),
-      sample ? h('div', { class: 'buyer-sees' }, h('small', {}, 'Buyer sees'), h('p', {}, sample)) : null),
+    step(3, 'What should it say to the buyer?', 'Sent with your offer. Write a few versions and they take turns, so buyers don’t all get the same words and a buyer who asks again gets another one.',
+      h('label', { class: 'switch' }, h('input', { type: 'checkbox', 'data-rule': 'offerOnly', 'data-cat': '', checked: !!s.offerOnly }), 'Send the offer only, with no message'),
+      s.offerOnly ? h('small', { class: 'quiet' }, 'Your versions are kept. Untick to send them again.') : [
+        s.messages.map((m, i) => h('div', { class: 'msg-version', 'data-key': 'mv' + i },
+          h('div', { class: 'msg-head' }, h('small', { class: 'quiet' }, `Version ${i + 1}`),
+            s.messages.length > 1 ? h('button', { type: 'button', class: 'link', 'data-do': 'reqMsgDrop', 'data-i': i }, 'Remove') : null),
+          h('textarea', { 'data-msg': i, rows: 2, maxlength: 500, 'aria-label': `Message version ${i + 1}`, placeholder: 'Hi {buyer}! I can do {request} for {price}, ready in {delivery}.' }, m),
+          m.trim() ? h('div', { class: 'buyer-sees' }, h('small', {}, 'Buyer sees'), h('p', {}, sampleMessage(m, example))) : null)),
+        s.messages.length < 5 ? h('button', { type: 'button', class: 'link add-version', 'data-do': 'reqMsgAdd' }, '+ Add a version') : null,
+        h('div', { class: 'tokens' }, ['{buyer}', '{request}', '{from}', '{to}', '{price}', '{delivery}', '{game}'].map(t => h('button', { type: 'button', class: 'pill', 'data-do': 'reqToken', 'data-value': t, title: `Add to version ${reqMsgAt + 1}` }, t))),
+        h('small', { class: 'quiet' }, '{buyer} is the buyer’s name, {request} what they asked, {from} and {to} their levels. A token goes into the version you last typed in. Leave every version empty to send no message.')]),
 
     step(4, 'Which requests do you answer?', 'Requests outside these never get an offer by themselves.',
       h('div', { class: 'chips' }, h('small', { class: 'quiet' }, 'Platforms'),
@@ -2299,6 +2351,7 @@ function reqSetupPanel() {
       h('label', { class: 'one' }, 'Never offer over, $', h('input', { 'data-rules': 'maxPrice', value: num0(s.rules.maxPrice), inputmode: 'decimal', placeholder: 'No limit' })),
       s.blocked.length ? h('div', { class: 'chips' }, h('small', { class: 'quiet' }, 'Blocked buyers'),
         s.blocked.map(b => h('button', { type: 'button', class: 'pill', 'data-do': 'reqUnblock', 'data-buyer': b, title: 'Unblock' }, b, ' ×'))) : null,
+      methodsEditor(s.rules),
       rulesEditor(s.rules)),
 
     step(5, 'Which ones go out by themselves?', 'Only while Auto offers is Live, and only when the price is sure. A kind needs a price first.',
@@ -2346,6 +2399,179 @@ function rulesEditor(r) {
     h('small', { class: 'quiet' }, 'Split words with commas. With whole words, “elo” finds “my elo is 900” but not “elometer”. A buyer fact Eldorado does not give is never held against the buyer. Skipped requests wait under Skipped, and you can still answer them by hand.'));
 }
 
+// A message version as a buyer reads it, on the example request of step 1.
+function sampleMessage(text, example) {
+  const levels = example ? example.levels.split(' → ') : ['1', '75'];
+  const values = {
+    buyer: 'amy', nick: 'amy', price: example ? dollars(example.price) : '$2.40', delivery: deliveryLabel(example ? example.delivery : reqSetup.delivery),
+    game: 'Arc Raiders', request: example ? example.levels : '1 → 75', from: levels[0], to: levels[1], kind: example ? example.name : 'Power Leveling',
+  };
+  return text.replace(/\{(\w+)\}/g, (all, key) => (key in values ? values[key] : all));
+}
+
+// The completion methods buyers ask for ("Solo", "Duo"), seen on your requests. Unticking one skips its requests.
+function methodsEditor(rules) {
+  const skip = new Set((rules.skipMethods || []).map(m => m.toLowerCase()));
+  const seen = new Map();
+  for (const r of (reqData() || { requests: [] }).requests) {
+    const m = fieldOf(r, 'completion method').trim();
+    if (m && /^(solo|duo|trio|squad|party|self[- ]?play|piloted|account ?sharing|with booster|play with booster)$/i.test(m)) seen.set(m.toLowerCase(), m);
+  }
+  for (const m of rules.skipMethods || []) seen.set(m.toLowerCase(), m);
+  if (!seen.size) return null;
+  return h('div', { class: 'methods' },
+    h('div', { class: 'chips' }, h('small', { class: 'quiet' }, 'Completion methods you serve'),
+      [...seen.values()].sort().map(m => h('label', { class: 'chip' }, h('input', { type: 'checkbox', 'data-method': m, checked: !skip.has(m.toLowerCase()) }), m))),
+    h('small', { class: 'quiet' }, 'Untick one and its requests are skipped: no offer and no message. Your prices stay as they are.'));
+}
+
+// ---------- the full table ----------
+
+// The highest level each Arc Raiders form offers; another kind ends at its last range.
+const LEVEL_TOPS = { 'Power Leveling': 75, 'Stash Upgrade': 10, 'Workshop Leveling': 5 };
+const levelTop = (name, rule) => LEVEL_TOPS[name] || Math.max(0, ...rule.ranges.filter(r => typed(r.to)).map(r => Math.round(typedNumber(r.to))));
+
+// Every request from one level to every higher one, priced from the ranges. A price or time typed on a row wins
+// over the ranges for exactly that request.
+function pairsPanel() {
+  const { cat, from } = reqPairs;
+  const rule = reqSetup.categories[cat];
+  const top = levelTop(cat, rule);
+  const pairs = rule.pairs || (rule.pairs = {});
+  const rows = [];
+  for (let to = from + 1; to <= top; to++) rows.push(to);
+  const own = Object.keys(pairs).length;
+  return h('section', { class: 'pairs', 'data-key': 'pairs' + cat },
+    h('div', { class: 'pairs-head' },
+      h('div', {}, h('b', {}, `${cat}: full table`),
+        h('small', { class: 'quiet' }, own ? ` · ${plural(own, 'own price')}` : '')),
+      h('label', { class: 'inline' }, 'From level', choice({ 'data-pairs': 'from', 'aria-label': 'From level' }, Array.from({ length: Math.max(1, top - 1) }, (_, i) => [String(i + 1), String(i + 1)]), String(from))),
+      h('button', { type: 'button', class: 'link', 'data-do': 'reqPairs', 'data-cat': cat }, 'Close')),
+    h('p', { class: 'quiet' }, 'Each row is one request a buyer can send. Empty boxes follow your ranges; type a price or a time and it wins for that exact request only.'),
+    h('div', { class: 'pair-grid', role: 'table', 'aria-label': `${cat} from level ${from}` },
+      h('div', { class: 'pair-row head', role: 'row' }, h('span', {}, 'Request'), h('span', {}, 'From your ranges'), h('span', {}, 'Your price, $'), h('span', {}, 'Delivery'), h('span', {})),
+      rows.map(to => {
+        const key = `${from}-${to}`;
+        const mine = pairs[key] || {};
+        const base = rangePrice(rule.ranges, from, to);
+        const auto = deliveryFor(rule, Math.max(1, Math.ceil((to - from) / 25)));
+        const set = typed(mine.price) || mine.delivery;
+        return h('div', { class: set ? 'pair-row own' : 'pair-row', role: 'row', 'data-key': 'p' + key },
+          h('span', {}, `${from} → ${to}`),
+          h('span', { class: 'quiet' }, base == null ? 'no price' : `${dollars(Math.max(base, typedNumber(reqSetup.minPrice) || 0))} · ${deliveryLabel(auto)}`),
+          h('input', { 'data-pair': key, 'data-field': 'price', value: mine.price || '', inputmode: 'decimal', placeholder: base == null ? '' : cents(Math.max(base, typedNumber(reqSetup.minPrice) || 0)), 'aria-label': `Your price for ${from} to ${to}` }),
+          choice({ 'data-pair': key, 'data-field': 'delivery', 'aria-label': `Delivery for ${from} to ${to}` }, deliveryChoices('Automatic'), mine.delivery || ''),
+          set ? h('button', { type: 'button', class: 'link', 'data-do': 'reqPairClear', 'data-pair': key, 'aria-label': `Use the ranges for ${from} to ${to}` }, 'Reset') : h('span', {}));
+      })));
+}
+
+// ---------- change many prices with AI ----------
+
+const AI_HELP = `I sell game services on Eldorado. Below are my prices for buyer requests, as JSON. Change them the way I ask at the end, then reply with ONLY the whole JSON in the same shape: no comments and no other text.
+- "ranges" are whole prices in US dollars for going from level "from" to level "to". Keep them in order; each range starts where the one before ends.
+- "perMillion" is the price for 1,000,000 coins. "price" is one price for every request of that kind.
+- "markup" is a percent added to (or taken off, if negative) my own item offers, from -90 to 500.
+- "delivery" is "" (my usual time) or one of: DELIVERIES.
+- Use at most 2 decimals. Leave out nothing.`;
+
+function aiExport() {
+  const kinds = {};
+  for (const [name, rule] of pricedKinds(reqSetup)) {
+    const k = { kind: rule.kind };
+    if (rule.kind === 'levels') {
+      const starts = rangeStarts(rule.ranges);
+      k.ranges = rule.ranges.map((r, i) => ({ from: starts[i], to: typed(r.to) ? Math.round(typedNumber(r.to)) : null, price: typed(r.total) ? Number(cents(typedNumber(r.total))) : null })).filter(r => r.to);
+    } else if (rule.kind === 'coins') k.perMillion = typedNumber(rule.perMillion) || 0;
+    else if (rule.kind === 'flat') k.price = typedNumber(rule.flat) || 0;
+    else if (rule.kind === 'items') k.markup = typedNumber(rule.markup) || 0;
+    k.delivery = rule.delivery || '';
+    kinds[name] = k;
+  }
+  return { lowestPrice: typedNumber(reqSetup.minPrice) || 0, kinds };
+}
+
+// The answer pasted back: checked against what each kind takes, and the changes listed before anything is used.
+function aiCheck(text) {
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start < 0 || end < start) return { error: 'No prices found. Paste the whole answer, starting at the first {.' };
+  let data;
+  try { data = JSON.parse(text.slice(start, end + 1)); } catch (e) { return { error: 'The answer isn’t complete JSON. Ask the AI to send only the JSON, then paste it again.' }; }
+  if (!data || typeof data.kinds !== 'object') return { error: 'The answer has no "kinds". Ask the AI to keep the same shape.' };
+  const before = aiExport();
+  const changes = [];
+  const next = {};
+  const num = (v, what) => { const n = typedNumber(v); if (!Number.isFinite(n) || n < 0 || n > 10000) throw new Error(`${what} is not a price.`); return Math.round(n * 100) / 100; };
+  try {
+    for (const [name, k] of Object.entries(data.kinds)) {
+      const old = before.kinds[name];
+      if (!old || !k || typeof k !== 'object') continue;
+      const patch = {};
+      if (old.kind === 'levels' && Array.isArray(k.ranges)) {
+        const ranges = k.ranges.map(r => ({ to: Math.round(typedNumber(r.to)), price: num(r.price, `${name} ${r.from} → ${r.to}`) })).sort((a, b) => a.to - b.to);
+        let from = 1;
+        for (const r of ranges) {
+          if (!(r.to > from)) throw new Error(`${name}: a range has to end above level ${from}.`);
+          const was = old.ranges.find(o => o.to === r.to && o.from === from);
+          if (!was || was.price !== r.price) changes.push(`${name} ${from} → ${r.to}: ${was && was.price != null ? dollars(was.price) : 'new'} → ${dollars(r.price)}`);
+          from = r.to;
+        }
+        if (old.ranges.length !== ranges.length && !changes.some(c => c.startsWith(name))) changes.push(`${name}: ${plural(ranges.length, 'range')}`);
+        patch.ranges = ranges.map(r => ({ to: String(r.to), total: cents(r.price) }));
+      }
+      for (const [key, label] of [['perMillion', 'per million coins'], ['price', 'price']]) {
+        if (k[key] != null && old[key] != null) {
+          const v = num(k[key], `${name} ${label}`);
+          if (v !== old[key]) changes.push(`${name} ${label}: ${dollars(old[key])} → ${dollars(v)}`);
+          patch[key === 'price' ? 'flat' : key] = cents(v);
+        }
+      }
+      if (k.markup != null && old.markup != null) {
+        const v = Math.round(typedNumber(k.markup));
+        if (!(v >= -90 && v <= 500)) throw new Error(`${name}: the markup has to be between -90 and 500.`);
+        if (v !== old.markup) changes.push(`${name} markup: ${old.markup}% → ${v}%`);
+        patch.markup = String(v);
+      }
+      if (typeof k.delivery === 'string' && k.delivery !== old.delivery) {
+        if (k.delivery && !deliveryCodes().includes(k.delivery)) throw new Error(`${name}: “${k.delivery}” is not a delivery time Eldorado takes.`);
+        changes.push(`${name} delivery: ${old.delivery ? deliveryLabel(old.delivery) : 'your usual time'} → ${k.delivery ? deliveryLabel(k.delivery) : 'your usual time'}`);
+        patch.delivery = k.delivery;
+      }
+      next[name] = patch;
+    }
+    if (data.lowestPrice != null) {
+      const v = num(data.lowestPrice, 'The lowest price');
+      if (v !== before.lowestPrice) changes.push(`Lowest price: ${dollars(before.lowestPrice)} → ${dollars(v)}`);
+      next[''] = { minPrice: cents(v) };
+    }
+  } catch (e) {
+    return { error: e.message };
+  }
+  return { changes, next };
+}
+
+function aiPanel() {
+  if (!reqAi) return h('button', { type: 'button', class: 'line ai-open', 'data-do': 'reqAi' }, 'Change many prices at once with AI');
+  const n = (k, title, text, ...body) => h('div', { class: 'ai-step' }, h('span', { class: 'step-num', 'aria-hidden': 'true' }, String(k)),
+    h('div', {}, h('b', {}, title), h('p', { class: 'quiet' }, text), body));
+  return h('section', { class: 'ai-box', 'data-key': 'ai' },
+    h('div', { class: 'pairs-head' }, h('div', {}, h('b', {}, 'Change many prices at once with AI'),
+      h('small', { class: 'quiet' }, ' · ChatGPT or any AI. Nothing is saved until you click Save.')),
+    h('button', { type: 'button', class: 'link', 'data-do': 'reqAi' }, 'Close')),
+    n(1, 'Copy your prices', 'This copies your prices with the instructions the AI needs.',
+      h('button', { type: 'button', class: 'solid', 'data-do': 'reqAiCopy' }, reqAi.copied ? 'Copied ✓' : 'Copy my prices')),
+    n(2, 'Ask the AI', 'Paste it into the chat and add what you want under it, like “raise every level price 10%” or “make Power Leveling 1 → 75 cost $2.50”.'),
+    n(3, 'Paste the answer here', 'Then check it: you see every change before it is used.',
+      h('textarea', { 'data-ai': 'text', rows: 5, 'aria-label': 'The AI’s answer', placeholder: '{ "lowestPrice": 1, "kinds": { … } }' }, reqAi.text || ''),
+      h('div', { class: 'acts' }, h('button', { type: 'button', class: 'line', 'data-do': 'reqAiCheck', disabled: !(reqAi.text || '').trim() }, 'Check it'))),
+    reqAi.error ? h('p', { class: 'note bad', role: 'alert' }, reqAi.error) : null,
+    reqAi.changes ? h('div', { class: 'ai-changes' },
+      reqAi.changes.length ? [h('b', {}, `${plural(reqAi.changes.length, 'change')}`), h('ul', {}, reqAi.changes.map(c => h('li', {}, c))),
+        h('div', { class: 'acts' }, h('button', { type: 'button', class: 'solid', 'data-do': 'reqAiUse' }, 'Use these prices'),
+          h('small', { class: 'quiet' }, 'They fill in above. Save at the bottom keeps them.'))]
+        : h('p', { class: 'quiet' }, 'The answer changes nothing.')) : null);
+}
+
 // One request typed in by hand: what it would cost and why.
 function trySample(s) {
   const names = Object.keys(s.categories).filter(n => n !== 'Raids');
@@ -2374,7 +2600,8 @@ function trialRow(r, sample) {
       h('span', { class: cls }, label)),
     r.text && !sample ? h('small', { class: 'quiet clip' }, `“${r.text}”`) : null,
     r.why ? h('small', { class: r.outcome === 'rule' ? 'quiet' : 'warn-text' }, r.why) : null,
-    sample && (r.steps || []).length ? howList(r.steps, 'tsteps') : null);
+    sample && (r.steps || []).length ? howList(r.steps, 'tsteps') : null,
+    sample && r.message ? h('div', { class: 'buyer-sees' }, h('small', {}, 'Buyer123 would read'), h('p', {}, r.message)) : null);
 }
 
 function trialView(t) {
@@ -2408,11 +2635,22 @@ function setupSettings() {
         from = to;
       }
     }
-    const ok = rule.kind !== 'review' && ruleReady(rule);
+    const pairs = {};
+    for (const [key, p] of Object.entries(rule.pairs || {})) {
+      if (!typed(p.price) && !p.delivery) continue;
+      if (!typed(p.price) || num(p.price) <= 0) {
+        reqSetupError = `${name}: put a price on ${key.replace('-', ' → ')} in the full table, or reset it.`;
+        draw();
+        return null;
+      }
+      pairs[key] = { price: Math.round(num(p.price) * 100) / 100, delivery: p.delivery || '' };
+    }
+    const ok = rule.kind !== 'review' && (ruleReady(rule) || Object.keys(pairs).length > 0);
     categories[name] = {
       auto: !!rule.auto && ok, delivery: rule.delivery || '', perMillion: num(rule.perMillion) || 0, flat: num(rule.flat) || 0,
       markup: num(rule.markup) || 0, bands,
     };
+    if (rule.kind === 'levels') categories[name].pairs = pairs;
   }
   const r = s.rules;
   const whole = v => (typed(v) ? Math.max(0, Math.round(num(v))) : 0);
@@ -2422,9 +2660,13 @@ function setupSettings() {
     minAccountDays: Math.min(3650, whole(r.minAccountDays)), minReviews: whole(r.minReviews),
     minPositive: typed(r.minPositive) ? Math.min(100, Math.max(0, num(r.minPositive))) : 0,
     maxPrice: typed(r.maxPrice) ? Math.max(0, num(r.maxPrice)) : 0,
+    skipMethods: r.skipMethods || [],
   };
   reqSetupError = '';
-  return { delivery: s.delivery, deliveryMode: s.deliveryMode === 'auto' ? 'auto' : 'fixed', message: s.message || '', minPrice: num(s.minPrice) || 0, platforms: s.platforms, categories, rules };
+  return {
+    delivery: s.delivery, deliveryMode: s.deliveryMode === 'auto' ? 'auto' : 'fixed', messages: s.messages.map(m => m.trim()).filter(Boolean),
+    offerOnly: !!s.offerOnly, minPrice: num(s.minPrice) || 0, platforms: s.platforms, categories, rules,
+  };
 }
 
 function requestsPage() {
@@ -2438,16 +2680,137 @@ function requestsPage() {
   if (!d) return h('p', { class: 'empty' }, (state.requests && state.requests.note) || 'Reading requests from your server.');
   if (reqSetup) return h('div', { class: 'req-setup-page scroll' }, reqSetupPanel());
   const all = d.requests;
-  const counts = { open: all.filter(reqToAnswer).length, sent: all.filter(r => reqSent(r) || reqWon(r) || (r.mine && r.mine.by === 'simulate')).length, skipped: all.filter(reqSkipped).length, spam: all.filter(r => r.spam || r.hidden).length };
   const list = reqList();
+  const show = REQ_SHOWS.find(s => s[0] === reqShown) || REQ_SHOWS[0];
+  const body = reqView === 'stats' ? h('div', { class: 'scroll req-report' }, reqStatsView(d))
+    : reqView === 'losing' ? h('div', { class: 'scroll req-report' }, reqLosingView(d))
+      : [
+        h('div', { class: 'req-filters', role: 'tablist', 'aria-label': 'Show requests' }, REQ_SHOWS.map(([key, label, test]) => {
+          const n = all.filter(test).length;
+          if (!n && key !== reqShown && !['open', 'all'].includes(key)) return null;   // an empty status stays out of the way
+          return h('button', { type: 'button', role: 'tab', class: key === reqShown ? 'fchip on' : key === 'failed' || key === 'setup' ? 'fchip warn' : 'fchip', 'aria-selected': String(key === reqShown), 'data-do': 'reqShown', 'data-value': key },
+            label, key === 'all' ? null : h('span', { class: 'n' }, String(n)));
+        })),
+        h('p', { class: 'req-explain quiet' }, show[3]),
+        list.length ? h('div', { class: 'scroll reqs' }, list.map(reqCard))
+          : h('p', { class: 'empty' }, reqShown === 'open' ? 'Nothing waiting. New requests show up here within seconds.' : 'Nothing here.'),
+      ];
   return h('div', { class: 'work req-work' },
     h('aside', { class: 'req-side scroll', 'aria-label': 'Auto offers' }, reqStatus(d)),
-    h('div', { class: 'list' },
-      h('div', { class: 'bar' }, h('h2', { class: 'feed-title' }, 'Incoming requests'),
-        segment('Show requests', [['open', `To answer ${counts.open}`], ['sent', `Sent ${counts.sent}`], ['skipped', `Skipped ${counts.skipped}`], ['all', 'All'], ['spam', `Spam and hidden ${counts.spam}`]], reqShown, 'reqShown'),
-        h('span', { class: 'quiet' }, d.checked ? `Checked ${ago(Date.parse(d.checked))} ago` : 'First check is running')),
-      list.length ? h('div', { class: 'scroll reqs' }, list.map(reqCard))
-        : h('p', { class: 'empty' }, reqShown === 'open' ? 'Nothing waiting. New requests show up here within seconds.' : 'Nothing here.')));
+    h('div', { class: 'list req-main' },
+      h('div', { class: 'bar' },
+        segment('Requests view', [['feed', 'Requests'], ['stats', 'Stats'], ['losing', 'Why am I losing?']], reqView, 'reqView'),
+        reqStrip(d)),
+      body));
+}
+
+// The desk at a glance, in the bar over the feed: mode, how many kinds go out by themselves, the server, and
+// anything waiting on you.
+function reqStrip(d) {
+  const mode = d.settings.mode;
+  const auto = pricedKinds(d.settings).filter(([, rule]) => rule.auto && rulePriced(rule)).length;
+  const hl = d.health || {};
+  const bad = hl.errors > 0 || hl.holding;
+  const needs = d.requests.filter(reqNeedsPrice).length;
+  const failed = d.requests.filter(r => reqFailed(r) && r.state === 'Active').length;
+  const chip = (cls, text, title) => h('span', { class: 'schip ' + cls, title: title || '' }, text);
+  return h('div', { class: 'req-strip' },
+    chip(mode, (MODE_TEXT[mode] || MODE_TEXT.off)[0], (MODE_TEXT[mode] || MODE_TEXT.off)[1]),
+    chip(auto ? 'on' : '', `Auto: ${plural(auto, 'kind')}`, 'Kinds of request that go out by themselves in Live'),
+    chip(bad ? 'warn' : 'on', bad ? 'Server: trouble' : 'Server: working'),
+    needs ? chip('warn', `Needs a price: ${needs}`) : null,
+    failed ? chip('warn', `Failed: ${failed}`) : null,
+    h('span', { class: 'quiet checked' }, d.checked ? `Checked ${ago(Date.parse(d.checked))} ago` : 'First check is running'));
+}
+
+// ---------- stats ----------
+
+const pctText = v => (v == null ? '–' : `${v}%`);
+
+function untilMidnight() {
+  const now = new Date();
+  const end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const minutes = Math.max(0, Math.round((end - now) / 60000));
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+function reqStatsView(d) {
+  const rp = d.report;
+  if (!rp) return h('p', { class: 'empty' }, 'Stats need SellerDesk 1.15 on your server too.');
+  const waiting = d.requests.filter(r => reqToAnswer(r) && (r.quote || {}).price != null).length;
+  const line = (label, value, cls) => h('div', { class: 'srow' }, h('span', {}, label), h('b', { class: cls || '' }, value));
+  const card = (title, sub, p) => h('section', { class: 'stat-card' },
+    h('small', { class: 'k' }, title), h('small', { class: 'quiet' }, sub || ' '),   // keeps the big numbers in line
+    h('b', { class: 'big' }, String(p.offers)), h('small', { class: 'k' }, 'offers sent'),
+    h('div', { class: 'srows' },
+      line('Requests seen', String(p.seen)),
+      line('Sent by itself', String(p.auto)),
+      line('Sent by you', String(p.byYou)),
+      line('Needed a price', String(p.noPrice), p.noPrice ? 'warn-text' : ''),
+      line('Skipped by your rules', String(p.rule)),
+      line('Send failures', String(p.failed), p.failed ? 'warn-text' : ''),
+      line('Won', String(p.won), 'up-text'),
+      line('Win rate', pctText(p.losing.winRate)),
+      line('Sold', dollars(p.sold), 'up-text')));
+  const kinds = rp.periods['90'].byKind || [];
+  const since = rp.since && rp.since > reqNow() - 89 * 86400 ? new Date(rp.since * 1000) : null;
+  return [
+    h('div', { class: 'report-head' }, h('div', {},
+      h('h2', {}, 'Stats'),
+      h('p', { class: 'quiet' }, 'How your requests went: what came in, what went out, and what sold. Offers you sent on the site count too.')),
+      waiting ? h('button', { type: 'button', class: 'line', 'data-do': 'reqShowOpen' }, `${plural(waiting, 'request')} waiting for a click`) : null),
+    h('div', { class: 'stat-cards' },
+      card('Today', `Starts again at midnight, in ${untilMidnight()}`, rp.periods.today),
+      card('Last 7 days', '', rp.periods['7']),
+      card('Last 90 days', since ? `Counting since ${since.toLocaleDateString()}` : '', rp.periods['90'])),
+    kinds.length ? h('section', { class: 'report-table' },
+      h('h3', {}, 'By kind of request, last 90 days'),
+      h('table', { class: 'plain' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Kind'), h('th', {}, 'Game'), h('th', { class: 'num' }, 'Offers'), h('th', { class: 'num' }, 'Won'), h('th', { class: 'num' }, 'Win rate'), h('th', { class: 'num' }, 'Sold'))),
+        h('tbody', {}, kinds.map(k => h('tr', {},
+          h('td', {}, k.kind), h('td', { class: 'quiet' }, k.game), h('td', { class: 'num' }, String(k.offers)), h('td', { class: 'num' }, String(k.won)),
+          h('td', { class: 'num' }, k.offers ? `${Math.round(k.won / k.offers * 100)}%` : '–'), h('td', { class: 'num up-text' }, dollars(k.sold))))))) : null,
+  ];
+}
+
+// ---------- why am I losing? ----------
+
+// When a buyer picks someone else, Eldorado shows you the offer that won. Your server keeps those for 90 days
+// and puts the winner's price next to yours.
+function reqLosingView(d) {
+  const rp = d.report;
+  if (!rp) return h('p', { class: 'empty' }, '“Why am I losing?” needs SellerDesk 1.15 on your server too.');
+  const L = rp.periods[reqLosingDays].losing;
+  const start = reqNow() - Number(reqLosingDays) * 86400;
+  const rows = (rp.lost || []).filter(e => (e.closed || 0) >= start);
+  const big = (value, label) => h('div', {}, h('b', {}, value), h('small', {}, label));
+  let said;
+  if (!L.lost) said = L.won ? 'You haven’t lost one in this time. Nothing to fix here.' : 'No offer of yours has closed in this time yet.';
+  else if (!L.priced) said = 'Your own price shows on offers your server saw go out. The ones lost so far had none, so only the winners are listed.';
+  else if (L.above) said = `When you lose, you’re usually ${Math.round(L.over)}% more expensive than the winner (${L.above} of ${L.priced} lost offers were above the winning price).`;
+  else said = `When you lose, it isn’t the price: you were at or under the winner on all ${L.priced} lost offers with a known price. Reviews and delivery time decide those.`;
+  return [
+    h('div', { class: 'report-head' }, h('div', {},
+      h('h2', {}, 'Why am I losing?'),
+      h('p', { class: 'quiet' }, 'When a buyer picks another seller, Eldorado shows you the offer that won. Your server reads it after the request closes and puts the winning price next to yours. Only your own offers are used.')),
+      segment('Period', [['7', '7 days'], ['30', '30 days'], ['90', '90 days']], reqLosingDays, 'reqLosingDays')),
+    h('div', { class: 'big-numbers lose-numbers' },
+      big(pctText(L.winRate), 'win rate'), big(String(L.won), 'sold'), big(String(L.lost), 'lost to another seller')),
+    h('p', { class: 'insight' }, said),
+    L.rivals && L.rivals.length ? h('p', { class: 'quiet rivals' }, 'Beaten most by ', L.rivals.map((r, i) => [i ? ', ' : '', h('b', {}, r.seller), ` (${r.wins})`]), '.') : null,
+    rows.length ? h('section', { class: 'report-table' },
+      h('table', { class: 'plain lose' },
+        h('thead', {}, h('tr', {}, h('th', {}, 'Request'), h('th', { class: 'num' }, 'Your offer'), h('th', { class: 'num' }, 'Winning offer'), h('th', {}, 'Seller'))),
+        h('tbody', {}, rows.map(e => {
+          const w = e.winner || {};
+          return h('tr', { 'data-key': 'l' + e.id },
+            h('td', {}, h('span', {}, `${e.game} · ${e.category}`), e.basis ? h('small', { class: 'quiet' }, ` · ${e.basis.replace(/^levels /, '')}`) : null),
+            h('td', { class: 'num' }, e.price != null ? [dollars(Number(e.price)), ' ', overText(Number(e.price), Number(w.price))] : h('span', { class: 'quiet' }, '–')),
+            h('td', { class: 'num' }, w.price != null ? h('b', {}, dollars(Number(w.price))) : '–', w.delivery ? h('small', { class: 'quiet' }, ` · ${deliveryLabel(w.delivery)}`) : null),
+            h('td', {}, w.seller || h('span', { class: 'quiet' }, 'not known'), w.reviews != null ? h('small', { class: 'quiet' }, ` · ${plural(w.reviews, 'review')}`) : null));
+        })))) : null,
+    L.above ? h('div', { class: 'report-acts' }, h('button', { type: 'button', class: 'line', 'data-do': 'reqSetup' }, 'Edit prices and rules')) : null,
+  ];
 }
 
 function reqRuleOf(cat) { return cat ? reqSetup.categories[cat] : reqSetup; }
@@ -2481,12 +2844,22 @@ Object.assign(CLICKS, {
     else {
       reqSetup = JSON.parse(JSON.stringify(reqData().settings));
       reqSetup.deliveryMode = reqSetup.deliveryMode || 'fixed';
-      for (const [name, rule] of Object.entries(reqSetup.categories)) if (rule.kind === 'levels') rule.ranges = rangesOf(name, rule.bands);
+      reqSetup.messages = (reqSetup.messages && reqSetup.messages.length ? reqSetup.messages : [reqSetup.message || '']).slice(0, 5);
+      reqSetup.offerOnly = !!reqSetup.offerOnly;
+      reqMsgAt = 0;
+      reqPairs = null;
+      reqAi = null;
+      for (const [name, rule] of Object.entries(reqSetup.categories)) {
+        if (rule.kind !== 'levels') continue;
+        rule.ranges = rangesOf(name, rule.bands);
+        rule.pairs = Object.fromEntries(Object.entries(rule.pairs || {}).map(([k, p]) => [k, { price: String(p.price), delivery: p.delivery || '' }]));
+      }
       reqStandard = standardSheet(reqSetup);
       reqSetup.preset = '';
       const rules = Object.assign({ wholeWords: true }, reqSetup.rules || {});
       rules.skipWords = (rules.skipWords || []).join(', ');
       rules.needWords = (rules.needWords || []).join(', ');
+      rules.skipMethods = (rules.skipMethods || []).slice();
       reqSetup.rules = rules;
       const first = pricedKinds(reqSetup)[0];
       reqSetup.sample = { category: first ? first[0] : Object.keys(reqSetup.categories)[0], text: '', current: '', desired: '' };
@@ -2503,8 +2876,68 @@ Object.assign(CLICKS, {
     draw();
   },
   reqToken(target) {
-    const text = reqSetup.message || '';
-    reqSetup.message = (text && !/\s$/.test(text) ? text + ' ' : text) + target.dataset.value;
+    const i = Math.min(reqMsgAt, reqSetup.messages.length - 1);
+    const text = reqSetup.messages[i] || '';
+    reqSetup.messages[i] = (text && !/\s$/.test(text) ? text + ' ' : text) + target.dataset.value;
+    draw();
+  },
+  reqMsgAdd() {
+    reqSetup.messages.push('');
+    reqMsgAt = reqSetup.messages.length - 1;
+    draw();
+  },
+  reqMsgDrop(target) {
+    reqSetup.messages.splice(Number(target.dataset.i), 1);
+    reqMsgAt = 0;
+    draw();
+  },
+  reqView(target) {
+    reqView = target.dataset.value;
+    draw();
+  },
+  reqLosingDays(target) {
+    reqLosingDays = target.dataset.value;
+    draw();
+  },
+  reqShowOpen() {
+    reqView = 'feed';
+    reqShown = 'open';
+    draw();
+  },
+  reqPairs(target) {
+    const cat = target.dataset.cat;
+    reqPairs = reqPairs && reqPairs.cat === cat ? null : { cat, from: 1 };
+    draw();
+  },
+  reqPairClear(target) {
+    delete reqSetup.categories[reqPairs.cat].pairs[target.dataset.pair];
+    draw();
+  },
+  reqAi() {
+    reqAi = reqAi ? null : { text: '' };
+    draw();
+  },
+  reqAiCopy() {
+    const text = AI_HELP.replace('DELIVERIES', deliveryCodes().join(', ')) + '\n\nWhat I want: (write it here)\n\n' + JSON.stringify(aiExport(), null, 2);
+    if (host) send('reqCopy', { text });
+    else if (navigator.clipboard) navigator.clipboard.writeText(text).catch(() => {});
+    reqAi.copied = true;
+    draw();
+  },
+  reqAiCheck() {
+    const out = aiCheck(reqAi.text || '');
+    reqAi.error = out.error || '';
+    reqAi.changes = out.error ? null : out.changes;
+    reqAi.next = out.next || null;
+    draw();
+  },
+  reqAiUse() {
+    for (const [name, patch] of Object.entries(reqAi.next || {})) {
+      if (name === '') Object.assign(reqSetup, patch);
+      else if (reqSetup.categories[name]) Object.assign(reqSetup.categories[name], patch);
+    }
+    reqSetup.preset = '';
+    reqAi = null;
     draw();
   },
   reqSave() {
@@ -2596,6 +3029,45 @@ function reqInput(node) {
     }
     return true;
   }
+  if (node.dataset.msg !== undefined && reqSetup) {
+    editing = node;
+    reqMsgAt = Number(node.dataset.msg);
+    reqSetup.messages[reqMsgAt] = node.value;
+    draw();
+    return true;
+  }
+  if (node.dataset.method && reqSetup) {
+    const m = node.dataset.method;
+    const rest = (reqSetup.rules.skipMethods || []).filter(x => x.toLowerCase() !== m.toLowerCase());
+    reqSetup.rules.skipMethods = node.checked ? rest : rest.concat([m]);
+    draw();
+    return true;
+  }
+  if (node.dataset.pairs === 'from' && reqSetup && reqPairs) {
+    reqPairs.from = Number(node.value) || 1;
+    draw();
+    return true;
+  }
+  if (node.dataset.pair && reqSetup && reqPairs) {
+    const pairs = reqSetup.categories[reqPairs.cat].pairs;
+    const p = pairs[node.dataset.pair] || (pairs[node.dataset.pair] = { price: '', delivery: '' });
+    if (node.dataset.field === 'price') {
+      editing = node;
+      p.price = node.value.replace(',', '.').replace(/[^\d.]/g, '');
+      if (p.price !== node.value) node.value = p.price;
+    } else p.delivery = node.value;
+    if (!typed(p.price) && !p.delivery) delete pairs[node.dataset.pair];
+    draw();
+    return true;
+  }
+  if (node.dataset.ai && reqAi) {
+    editing = node;
+    reqAi.text = node.value;
+    reqAi.changes = null;
+    reqAi.error = '';
+    draw();
+    return true;
+  }
   if ((node.dataset.rules || node.dataset.sample) && reqSetup) {
     const into = node.dataset.rules ? reqSetup.rules : reqSetup.sample;
     const key = node.dataset.rules || node.dataset.sample;
@@ -2609,6 +3081,7 @@ function reqInput(node) {
     const key = node.dataset.rule;
     if (key === 'to' || key === 'total') rule.ranges[Number(node.dataset.i)][key] = node.value;
     else if (key === 'auto') rule.auto = node.checked;
+    else if (key === 'offerOnly') reqSetup.offerOnly = node.checked;
     else if (key === 'platform') reqSetup.platforms = node.checked ? reqSetup.platforms.concat([node.dataset.value]) : reqSetup.platforms.filter(p => p !== node.dataset.value);
     else rule[key] = node.value;
     if (['to', 'total', 'perMillion', 'flat', 'markup'].includes(key)) reqSetup.preset = '';

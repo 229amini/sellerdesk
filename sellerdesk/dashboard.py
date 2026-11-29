@@ -13,7 +13,7 @@ import re
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from .ledger import Conflict, NotFound
 from .market import MarketError, empty_snapshot
@@ -149,7 +149,9 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
                 elif desk is None:
                     self._error(404, "the request desk is turned off on the server")
                 else:
-                    self._json(200, desk.snapshot())
+                    # ?tz=<minutes east of UTC> adds Stats, with "today" starting at the caller's midnight.
+                    tz = parse_qs(urlsplit(self.path).query).get("tz", [""])[0]
+                    self._json(200, desk.snapshot(int(tz) if re.fullmatch(r"-?\d{1,4}", tz) else None))
             elif path == "/api/rivals":
                 if not self._shared():
                     return

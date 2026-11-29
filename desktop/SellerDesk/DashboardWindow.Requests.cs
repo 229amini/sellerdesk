@@ -108,6 +108,19 @@ namespace SellerDesk
                     var sample = message.TryGetValue("sample", out var rawSample) ? rawSample as Dictionary<string, object> : null;
                     RequestTry(trySettings, sample);
                     return true;
+                case "reqCopy":
+                    // "Change many prices with AI": your prices and the AI's instructions, for pasting into a chat.
+                    try
+                    {
+                        System.Windows.Clipboard.SetText(text("text"));
+                        requestsNote = "Copied. Paste it into the AI chat.";
+                    }
+                    catch (System.Runtime.InteropServices.ExternalException)
+                    {
+                        requestsNote = "Another app is holding the clipboard. Click Copy again.";
+                    }
+                    Later();
+                    return true;
                 case "reqTryClear":
                     requestsTrial = null;
                     requestsTrialNote = "";

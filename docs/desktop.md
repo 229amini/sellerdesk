@@ -110,7 +110,11 @@ Each card shows what the buyer asked for, your price and the delivery time. Clic
 
 Start in **Simulate**: your server prices every new request and sends nothing, and **Sent** shows what it would have sent. **Go Live** sends real offers by itself, only for the kinds of request you turned Auto on for.
 
-**Skip** moves a request you don't want out of **To answer** into **Skipped**, and Live leaves it alone. **Undo skip** brings it back. **Hide (spam)** does the same for spam. When a buyer buys a request from you or someone else, your server closes it and it drops out of To answer.
+**Skip** moves a request you don't want out of **To answer** into **Skipped**, and Live leaves it alone. **Undo skip** brings it back. **Hide (spam)** does the same for spam. When a buyer buys a request from you or someone else, your server closes it and it drops out of To answer. **Block buyer** on a card stops anything going to that buyer by itself.
+
+**Stats** counts what came in, what went out and what sold, for today, 7 days and 90 days. **Why am I losing?** lists the requests a buyer gave to another seller, with the winning offer next to yours, and says how much more expensive you usually were.
+
+In **Edit prices and rules**, a level kind can open a **Full table** with a price and delivery time for each exact request. **Ask the AI** copies your prices for any AI chat and reads its answer back; you see every change before it is used. Step 3 takes up to five message versions that take turns, or no message at all.
 
 ### Sales
 
