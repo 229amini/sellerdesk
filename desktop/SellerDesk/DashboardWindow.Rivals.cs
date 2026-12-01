@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -172,9 +173,47 @@ namespace SellerDesk
                 ["price"] = each > 0 ? OfferRow.FormatPrice(OfferRow.Fit(each)).TrimStart('$') : "",
                 ["quantity"] = "",
                 ["from"] = from?.Title ?? "",
+                ["picture"] = "",                              // a small preview, as a data: address
+                ["pictureNote"] = "Getting the item's picture",
             };
+            rivalsPicture = null;
             rivalsNote = "";
             Later();
+            FetchPicture(rivalsDraft, game, key);
+        }
+
+        private byte[] rivalsPicture;   // the full picture for the current draft, uploaded on Create
+
+        /// <summary>Eldorado wants a picture with every new offer, so the form gets the item's icon as soon as it opens.</summary>
+        private void FetchPicture(Dictionary<string, object> draft, string game, string key)
+        {
+            Task.Run(() =>
+            {
+                try
+                {
+                    if (market == null) throw new MarketError("Add your Eldorado key in Settings first.");
+                    var full = OfferArt.Make(market, game, key);
+                    var preview = "data:image/png;base64," + Convert.ToBase64String(OfferArt.Shrink(full, 128));
+                    Post(() =>
+                    {
+                        if (!ReferenceEquals(rivalsDraft, draft)) return;   // the form moved on
+                        rivalsPicture = full;
+                        draft["picture"] = preview;
+                        draft["pictureNote"] = "";
+                        Later();
+                    });
+                }
+                catch (Exception error) when (error is MarketError || error is IOException || error is InvalidOperationException)
+                {
+                    Config.Log($"rivals picture for {key}: {error.Message}");
+                    Post(() =>
+                    {
+                        if (!ReferenceEquals(rivalsDraft, draft)) return;
+                        draft["pictureNote"] = error.Message;
+                        Later();
+                    });
+                }
+            });
         }
 
         /// <summary>The template's own item name and kind replaced by the new ones, name first.</summary>
@@ -199,26 +238,38 @@ namespace SellerDesk
         /// <summary>The Create click on the filled-in form: one POST, never repeated, then a fresh read of your offers.</summary>
         private async void RivalCreate(string key, string title, string description, string price, string quantity, string stamp)
         {
-            if (rivalsBusy) return;
+            // Each step is logged: a Create click that did nothing once left no trace at all (2026-12-01).
+            Config.Log($"rivals create: clicked for {key}");
+            if (rivalsBusy)
+            {
+                Config.Log("rivals create: busy, ignored");
+                return;
+            }
             var draft = rivalsDraft;
             if (draft == null || (string)draft["stamp"] != stamp || (string)draft["key"] != key)
             {
-                RivalsTold("That form is out of date. Click Add offer again.");
+                CreateRefused("That form is out of date. Click Add offer again.");
                 return;
             }
             if (!double.TryParse(price, NumberStyles.Float, CultureInfo.InvariantCulture, out var each) || each <= 0)
             {
-                RivalsTold("Type a price above zero, like 0.45.");
+                CreateRefused("Type a price above zero, like 0.45.");
                 return;
             }
             if (!int.TryParse(quantity, NumberStyles.None, CultureInfo.InvariantCulture, out var stock) || stock <= 0)
             {
-                RivalsTold("Type how many you have, a whole number above zero.");
+                CreateRefused("Type how many you have, a whole number above zero.");
                 return;
             }
             if (title.Trim().Length == 0)
             {
-                RivalsTold("The offer needs a title.");
+                CreateRefused("The offer needs a title.");
+                return;
+            }
+            var picture = rivalsPicture;
+            if (picture == null)
+            {
+                CreateRefused("The picture isn't ready yet. Eldorado won't list an offer without one.");
                 return;
             }
             var offer = new NewOffer
@@ -239,13 +290,18 @@ namespace SellerDesk
                 var id = await Task.Run(() =>
                 {
                     var made = "";
-                    Market.OneTry(() => made = market.CreateItemOffer(offer));
+                    Market.OneTry(() =>
+                    {
+                        offer.Picture = market.UploadOfferPicture(picture);
+                        made = market.CreateItemOffer(offer);
+                    });
                     return made;
                 });
                 Config.Log($"rivals: created offer {id} for {key} at {offer.Price} x{offer.Quantity}");
                 rivalsDraft = null;
+                rivalsPicture = null;
                 rivalsNote = $"{draft["name"]} is listed at ${OfferRow.FormatPrice(offer.Price)} with {stock} in stock. " +
-                             "Add its picture on Eldorado. It shows on Offers after the next read.";
+                             "It shows on Offers after the next read.";
                 wake.Set();
             }
             catch (MarketError error)
@@ -253,8 +309,19 @@ namespace SellerDesk
                 Config.Log("rivals create: " + error.Message);
                 rivalsNote = "Eldorado didn't take it: " + error.Message;
             }
+            catch (Exception error)   // an unreadable reply: say so rather than take the window down
+            {
+                Config.Log("rivals create failed: " + error);
+                rivalsNote = "Something went wrong. Check Offers before you try again: it may have gone up. " + error.Message;
+            }
             rivalsBusy = false;
             Later();
+        }
+
+        private void CreateRefused(string note)
+        {
+            Config.Log("rivals create: " + note);
+            RivalsTold(note);
         }
 
         private bool RivalsTold(string note)

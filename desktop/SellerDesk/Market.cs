@@ -54,6 +54,13 @@ namespace SellerDesk
         public string Delivery;
         public double Price;
         public int Quantity;
+        public OfferPicture Picture;   // Eldorado refuses a new offer without one (seen 2026-12-01)
+    }
+
+    /// <summary>An uploaded picture: the three file names Eldorado made from it.</summary>
+    public sealed class OfferPicture
+    {
+        public string Small, Large, Original;
     }
 
     /// <summary>Where an offer stands against the other sellers of the same item.</summary>
@@ -327,8 +334,58 @@ namespace SellerDesk
                 quantity.ToString(CultureInfo.InvariantCulture));
 
         /// <summary>
-        /// Lists a new item offer and returns its id. Eldorado's seller API has no picture upload, so the offer
-        /// goes up without one; the seller adds it on the site. Never repeated by the caller: it may have landed.
+        /// Uploads one PNG as an offer picture. The seller swagger doesn't list this address, but it is the one
+        /// the site uses and it takes the seller key: multipart field "image", reply {"localPaths": [...]}.
+        /// </summary>
+        public OfferPicture UploadOfferPicture(byte[] png)
+        {
+            var boundary = "SellerDesk" + Guid.NewGuid().ToString("N");
+            byte[] body;
+            using (var stream = new MemoryStream())
+            {
+                void Put(string text)
+                {
+                    var bytes = Encoding.UTF8.GetBytes(text);
+                    stream.Write(bytes, 0, bytes.Length);
+                }
+                Put($"--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"offer.png\"\r\nContent-Type: image/png\r\n\r\n");
+                stream.Write(png, 0, png.Length);
+                Put($"\r\n--{boundary}--\r\n");
+                body = stream.ToArray();
+            }
+            var reply = json.Deserialize<Dictionary<string, object>>(
+                Call("POST", "/api/files/me/Offer", body, "multipart/form-data; boundary=" + boundary, true));
+            var names = (reply != null && reply.TryGetValue("localPaths", out var raw) && raw is IEnumerable list && !(raw is string)
+                    ? list.OfType<string>() : Enumerable.Empty<string>())
+                .Select(p => p.Substring(p.LastIndexOf('/') + 1)).ToList();
+            string Named(string size) => names.FirstOrDefault(n => n.Contains(size + "."));
+            var picture = new OfferPicture { Small = Named("Small"), Large = Named("Large"), Original = Named("Original") };
+            if (picture.Small == null || picture.Large == null || picture.Original == null)
+                throw new MarketError("Eldorado took the picture but didn't say where it put it.");
+            return picture;
+        }
+
+        private readonly Dictionary<string, Dictionary<string, object>> libraries = new Dictionary<string, Dictionary<string, object>>();
+
+        /// <summary>The catalog's picture file name for an item (such as Rubber_Duck.png), or "" when it has none.</summary>
+        public string ItemImageName(string gameId, string itemId)
+        {
+            Dictionary<string, object> library;
+            lock (libraries) libraries.TryGetValue(gameId, out library);
+            if (library == null)
+            {
+                library = Read($"/api/library/{Uri.EscapeDataString(gameId)}/CustomItem", new Dictionary<string, string>(), false);
+                lock (libraries) libraries[gameId] = library;
+            }
+            // Item types hold their items in childTradeEnvironments, any depth.
+            IEnumerable<Dictionary<string, object>> All(IEnumerable<Dictionary<string, object>> level) =>
+                level.SelectMany(e => new[] { e }.Concat(All(List(e, "childTradeEnvironments"))));
+            var item = All(List(library, "tradeEnvironments")).FirstOrDefault(e => Text(e, "id") == itemId);
+            return item == null ? "" : Text(item, "imageLocation");
+        }
+
+        /// <summary>
+        /// Lists a new item offer and returns its id. Never repeated by the caller: it may have landed.
         /// </summary>
         public string CreateItemOffer(NewOffer offer)
         {
@@ -344,6 +401,12 @@ namespace SellerDesk
                 ["details"] = new Dictionary<string, object>
                 {
                     ["offerTitle"] = offer.Title,
+                    ["mainOfferImage"] = offer.Picture == null ? null : new Dictionary<string, object>
+                    {
+                        ["smallImage"] = offer.Picture.Small,
+                        ["largeImage"] = offer.Picture.Large,
+                        ["originalSizeImage"] = offer.Picture.Original,
+                    },
                     ["description"] = offer.Description,
                     ["guaranteedDeliveryTime"] = offer.Delivery,
                     ["pricing"] = new Dictionary<string, object>
@@ -804,13 +867,16 @@ namespace SellerDesk
             }
         }
 
-        private string Call(string method, string path, string body, bool signed)
+        private string Call(string method, string path, string body, bool signed) =>
+            Call(method, path, body == null ? null : Encoding.UTF8.GetBytes(body), "application/json", signed);
+
+        private string Call(string method, string path, byte[] body, string contentType, bool signed)
         {
             for (var attempt = 1; ; attempt++)
             {
                 try
                 {
-                    return Once(method, path, body, signed);
+                    return Once(method, path, body, contentType, signed);
                 }
                 catch (MarketError error) when (signed && error.Status == 401 && attempt == 1)
                 {
@@ -835,7 +901,10 @@ namespace SellerDesk
             }
         }
 
-        private string Once(string method, string path, string body, bool signed)
+        private string Once(string method, string path, string body, bool signed) =>
+            Once(method, path, body == null ? null : Encoding.UTF8.GetBytes(body), "application/json", signed);
+
+        private string Once(string method, string path, byte[] body, string contentType, bool signed)
         {
             var request = (HttpWebRequest)WebRequest.Create(Base + path);
             request.Method = method;
@@ -848,8 +917,8 @@ namespace SellerDesk
             if (method != "GET" || body != null)
             {
                 if (method == "GET") AllowBody(request);
-                var bytes = Encoding.UTF8.GetBytes(body ?? "");
-                request.ContentType = "application/json";
+                var bytes = body ?? new byte[0];
+                request.ContentType = contentType;
                 request.ContentLength = bytes.Length;
                 if (bytes.Length > 0)
                     using (var stream = request.GetRequestStream()) stream.Write(bytes, 0, bytes.Length);

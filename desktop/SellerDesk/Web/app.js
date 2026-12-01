@@ -1468,14 +1468,27 @@ function oppShops(data) {
       h('button', { type: 'button', class: 'plain', 'data-do': 'oppRestore', 'data-name': s.name, title: 'Watch it again' }, s.name)])) : null);
 }
 
-const oppFormReady = f => f.title.trim().length > 0 && Number(f.price) > 0 && /^\d+$/.test(String(f.quantity).trim()) && Number(f.quantity) > 0;
+// Why Create can't go yet, or '' when it can. The button stays clickable so a click always gets an answer.
+const oppFormWaits = f =>
+  !f.title.trim() ? 'The offer needs a title.'
+    : !(Number(f.price) > 0) ? 'Type a price above zero, like 0.45.'
+      : !(/^\d+$/.test(String(f.quantity).trim()) && Number(f.quantity) > 0) ? 'Type how many you have in Stock, a whole number above zero.'
+        : !f.picture ? (f.pictureNote || 'The picture isn’t ready yet.')
+          : '';
+const oppFormReady = f => !oppFormWaits(f);
+let oppWaitNote = '';
 
 // One new offer, filled in from your own offer of the same kind. The Create click is the confirmation.
 function oppNew(f) {
   const busy = state.rivals.busy;
   const field = (label, node) => h('label', { class: 'field' }, h('span', {}, label), node);
+  const waits = oppFormWaits(f);
+  if (!waits) oppWaitNote = '';
   return h('section', { class: 'card opp-new' },
     h('header', {}, h('h3', {}, `New offer: ${f.name}`), h('span', {}, f.kind || '')),
+    h('div', { class: 'opp-pic' },
+      f.picture ? h('img', { src: f.picture, alt: `${f.name} picture`, width: 96, height: 96 }) : h('span', { class: 'opp-pic-wait' }),
+      h('p', { class: 'hint' }, f.picture ? 'The item’s icon from the ARC Raiders wiki. It goes up with the offer.' : (f.pictureNote || 'Getting the item’s picture'))),
     h('div', { class: 'opp-form' },
       field('Title', h('input', { 'data-opp': 'title', value: f.title, maxlength: 150, spellcheck: 'false' })),
       h('div', { class: 'opp-two' },
@@ -1483,10 +1496,11 @@ function oppNew(f) {
         field('Stock', h('input', { 'data-opp': 'quantity', value: f.quantity, inputmode: 'numeric', autocomplete: 'off', placeholder: 'How many you have' }))),
       field('Description', h('textarea', { 'data-opp': 'description', rows: 7, maxlength: 2000, spellcheck: 'false' }, f.description))),
     h('p', { class: 'hint' }, f.from ? `Copied from your offer “${f.from}”, with the item changed. ` : '',
-      `Delivery ${DELIVERY_LABELS[f.delivery] || f.delivery}, as on your other offers. Eldorado can’t take a picture from SellerDesk, so add one on the site after.`),
+      `Delivery ${DELIVERY_LABELS[f.delivery] || f.delivery}, as on your other offers.`),
     h('div', { class: 'opp-actions' },
-      h('button', { type: 'button', class: 'solid', 'data-do': 'oppCreate', disabled: busy || !oppFormReady(f) }, busy ? 'Creating' : 'Create offer on Eldorado'),
-      h('button', { type: 'button', class: 'tool', 'data-do': 'oppCancel', disabled: busy }, 'Cancel')));
+      h('button', { type: 'button', class: 'solid', 'data-do': 'oppCreate', disabled: busy, 'aria-disabled': waits ? 'true' : null }, busy ? 'Creating' : 'Create offer on Eldorado'),
+      h('button', { type: 'button', class: 'tool', 'data-do': 'oppCancel', disabled: busy }, 'Cancel'),
+      oppWaitNote ? h('span', { class: 'opp-wait', role: 'status' }, oppWaitNote) : null));
 }
 
 function rivalsPage() {
@@ -1587,7 +1601,12 @@ const CLICKS = {
     draw();
   },
   oppCreate() {
-    if (!oppForm || !oppFormReady(oppForm)) return;
+    if (!oppForm) return;
+    oppWaitNote = oppFormWaits(oppForm);
+    if (oppWaitNote) {
+      draw();
+      return;
+    }
     editing = null;
     send('rivCreate', { key: oppForm.key, title: oppForm.title.trim(), description: oppForm.description, price: String(oppForm.price).trim(), quantity: String(oppForm.quantity).trim(), stamp: oppForm.stamp });
   },

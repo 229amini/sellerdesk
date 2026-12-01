@@ -165,7 +165,7 @@ A share counts the money after Eldorado's fee, not the order total. Eldorado's o
 
 Your server reads a list of shops every hour and estimates what each one sold from its stock falls. This tab turns those sales into a to-do list. Below 1500 px wide the tab is called **Ideas**. It needs a shared server.
 
-- **Add** marks an item the watched shops sell and you don't. Click **Add offer** and SellerDesk fills in a new offer from one of your own offers of the same kind, with the item's name swapped into the title and description, and a price a little under what the item sold for. Type your stock, change anything you like, and click **Create offer on Eldorado**. Eldorado's seller API takes no pictures, so open the new offer on Eldorado and add one there.
+- **Add** marks an item the watched shops sell and you don't. Click **Add offer** and SellerDesk fills in a new offer from one of your own offers of the same kind, with the item's name swapped into the title and description, and a price a little under what the item sold for. Type your stock, change anything you like, and click **Create offer on Eldorado**. Eldorado won't list an offer without a picture, so the form fetches the item's icon from the ARC Raiders wiki, puts it on a dark square and uploads it with the offer. You see the picture in the form before you create anything.
 - **Raise** means you are far under the cheapest watched shop. At least two shops must list the item before SellerDesk suggests it.
 - **Lower** means the shops sell the item, you don't, and your price sits above what it sold for.
 - One click on **Set $x** sends the suggested price, the same way a price typed on Offers goes out.

@@ -2,6 +2,8 @@
 
 ## 1.16.0
 
+- **Add offer** works again. Since December 1, 2026 Eldorado refuses a new offer without a picture, so the form now gets the item's icon from the ARC Raiders wiki, shows it to you, and uploads it with the offer.
+- When Create can't go yet (no stock typed, no picture), the button says why instead of doing nothing.
 - An order's alarm now closes on every screen once the order is delivered or cancelled. Before, the Windows countdown stayed up past the deadline until you clicked Got it.
 - An answer on one device stops the alarm everywhere. Got it on Windows, ntfy or Telegram silences the others, and an alert server behind `WEBHOOK_URL` that offers `GET <url>/answers?since=` sends its answers back the same way.
 
