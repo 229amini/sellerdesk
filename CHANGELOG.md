@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.15.2
+
+- Your offers load again. On December 1, 2026 Eldorado removed the address SellerDesk used to list your offers, so every screen showed "Eldorado couldn't do that (status 404)". SellerDesk now uses the address that replaced it.
+
 ## 1.15.1
 
 - Stats and Why am I losing? now start from the requests your server already kept, the last few days, instead of from zero. This happens once, the first time the server runs 1.15.

@@ -196,7 +196,8 @@ namespace SellerDesk
             var offers = new List<Offer>();
             for (var page = 1; ; page++)
             {
-                var reply = Read(Mine + "/me/search", new Dictionary<string, string>
+                // Eldorado dropped "/me/offers/me/search" (404) on 2026-12-01; "/me/offers" pages the same way.
+                var reply = Read(Mine, new Dictionary<string, string>
                 {
                     ["pageIndex"] = page.ToString(),
                     ["pageSize"] = PageSize.ToString(),

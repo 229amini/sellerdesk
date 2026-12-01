@@ -497,7 +497,8 @@ class MarketApi:
         offers = []
         page = 1
         while True:
-            reply = self._read(MINE + "/me/search", {"pageIndex": str(page), "pageSize": str(PAGE_SIZE)}, True)
+            # Eldorado dropped `/me/offers/me/search` (404) on 2026-12-01; `/me/offers` pages the same way.
+            reply = self._read(MINE, {"pageIndex": str(page), "pageSize": str(PAGE_SIZE)}, True)
             rows = rows_of(reply)
             offers.extend(to_offer(row) for row in rows)
             if not rows or page >= min(whole(reply, "totalPages"), MAX_PAGES):

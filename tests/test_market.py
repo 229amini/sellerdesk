@@ -225,7 +225,7 @@ class Transport(unittest.TestCase):
         currency = page([{"id": "c1", "gameId": "g", "category": "Currency", "unitSystem": "Unit1000000",
                           "pricePerUnit": {"amount": 2, "currency": "USD"}, "gameSeoAlias": "rust-coins"}])
         market, transport = api({"/api/authentication/seller/token": [TOKEN],
-                                 "/api/v1/item-management/me/offers/me/search": [mine],
+                                 "/api/v1/item-management/me/offers": [mine],
                                  "/api/v1/currency-management/me/offers": [currency]})
         offers = market.offers()
         self.assertEqual([o.id for o in offers], ["o1", "c1"])
@@ -239,9 +239,9 @@ class Transport(unittest.TestCase):
     def test_walks_stop_on_empty_pages(self):
         # A reply that claims 999 pages but holds no rows must not loop.
         market, transport = api({"/api/authentication/seller/token": [TOKEN],
-                                 "/api/v1/item-management/me/offers/me/search": lambda q: page([], pages=999)})
+                                 "/api/v1/item-management/me/offers": lambda q: page([], pages=999)})
         self.assertEqual(market.offers(), [])
-        self.assertEqual(sum(1 for call in transport.calls if call[1].endswith("/me/search")), 1)
+        self.assertEqual(sum(1 for call in transport.calls if call[1] == "/api/v1/item-management/me/offers"), 1)
 
     def test_currency_walk_has_a_page_cap(self):
         coin = Offer(id="me", title="Coins", game_id="g", category="Currency", environment_id="", environment_values=[],
