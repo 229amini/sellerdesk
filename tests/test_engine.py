@@ -144,6 +144,20 @@ class Alarms(Harness):
         self.advance(1200 * 0.8 - 120)  # 20% of the window left: critical
         self.assertEqual(self.channel.titles[-1], "Deadline close")
 
+    def test_an_answer_on_one_channel_reaches_the_others_once(self):
+        phone, desk = Recorder(), Recorder()
+        relayed = {phone: [], desk: []}
+        for channel in (phone, desk):
+            channel.acked = relayed[channel].append
+        self.engine = self.build(phone, desk)
+        self.api.paid = [order(self.clock)]
+        self.engine.tick()
+        phone.acks = {"o1"}
+        self.advance(60)
+        desk.acks = {"o1"}      # the relay coming back: already answered, nothing more
+        self.advance(60)
+        self.assertEqual(relayed, {phone: [], desk: ["o1"]})
+
     def test_stage_change_fires_at_once_and_says_so(self):
         self.api.paid = [order(self.clock)]
         self.engine.tick()

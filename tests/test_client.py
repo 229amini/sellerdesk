@@ -164,6 +164,36 @@ class WebhookChannel(unittest.TestCase):
         Webhook("http://hub", "key", transport=lambda *a, **k: calls.append(k.get("json_body"))).closed("o1")
         self.assertEqual(calls, [{"key": "o1", "resolved": True}])
 
+    def test_an_answer_here_stops_the_ring_there(self):
+        wire = Wire()
+        Webhook("http://hub/v1/events", "key", transport=wire).acked("o1")
+        self.assertEqual(wire.calls[0][2]["json_body"], {"key": "o1", "answered": True})
+
+    def test_reads_answers_given_on_the_alert_server(self):
+        reply = json.dumps({"answers": [{"key": "o1", "state": "snoozed", "at": 5e9}, {"key": None, "at": 1}]})
+        wire = Wire(reply, json.dumps({"answers": []}))
+        channel = Webhook("http://hub/v1/events/", "key", transport=wire)
+        self.assertEqual(channel.poll_acks(), {"o1"})
+        self.assertEqual(channel.poll_acks(), set())
+        self.assertTrue(wire.calls[0][1].startswith("http://hub/v1/events/answers?since="))
+        self.assertEqual(wire.calls[1][1], "http://hub/v1/events/answers?since=5000000000.0")
+
+    def test_a_server_without_answers_is_asked_once(self):
+        wire = Wire(HttpError(404, "http://hub/v1/events/answers", "not found"))
+        channel = Webhook("http://hub/v1/events", "key", transport=wire)
+        self.assertEqual((channel.poll_acks(), channel.poll_acks()), (set(), set()))
+        self.assertEqual(len(wire.calls), 1)
+
+
+class NtfyClosing(unittest.TestCase):
+    def test_a_closed_or_answered_order_is_announced_on_the_ack_topic(self):
+        wire = Wire()
+        channel = Ntfy("http://ntfy", "https://public", "topic", "tk", transport=wire)
+        channel.closed("o1")
+        channel.acked("o2")
+        self.assertEqual([c[2]["json_body"] for c in wire.calls],
+                         [{"topic": "topic-ack", "message": "o1"}, {"topic": "topic-ack", "message": "o2"}])
+
 
 if __name__ == "__main__":
     unittest.main()

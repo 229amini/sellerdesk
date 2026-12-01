@@ -73,7 +73,9 @@ An order alert looks like this. `key` is the order id, and `ring` is `true` when
  "deadline": 1793976194.0, "window": 1200, "level": 5, "style": "call", "ring": false}
 ```
 
-When the order closes, SellerDesk posts `{"key": "...", "resolved": true}`.
+When the order closes, SellerDesk posts `{"key": "...", "resolved": true}`. When you answer the alarm somewhere else (Got it on Windows, ntfy or Telegram), it posts `{"key": "...", "answered": true}`, so your server can stop ringing.
+
+Answers can also flow the other way. If your server answers `GET <WEBHOOK_URL>/answers?since=<unix seconds>` with `{"answers": [{"key": "...", "at": 1793976194.0}]}`, SellerDesk reads it on every poll and treats each key as Got it. A 404 there switches the check off until the next restart.
 
 ## Write your own channel
 

@@ -12,7 +12,7 @@ import urllib.parse
 from dataclasses import dataclass
 
 from .config import Settings
-from .net import request
+from .net import HttpError, request
 
 ACK_LABEL = "Got it"
 OPEN_LABEL = "Open"
@@ -46,6 +46,9 @@ class Channel:
     def closed(self, order_id: str) -> None:
         """The order left the open list, whoever delivered it."""
 
+    def acked(self, order_id: str) -> None:
+        """Someone answered the order's alarm on another channel, so this one can stop ringing it too."""
+
 
 class Ntfy(Channel):
     """Push to the ntfy app. The "Got it" button publishes the order id to <topic>-ack."""
@@ -76,6 +79,16 @@ class Ntfy(Channel):
         if actions:
             message["actions"] = actions
         self.transport("POST", self.url, headers=self.auth, json_body=message)
+
+    def _answer(self, order_id):
+        # The Windows app listens on the ack topic and takes an order id there as "answered", whoever sent it.
+        self.transport("POST", self.url, headers=self.auth, json_body={"topic": self.ack_topic, "message": order_id})
+
+    def closed(self, order_id):
+        self._answer(order_id)      # delivered or cancelled: the countdown on screen must go away
+
+    def acked(self, order_id):
+        self._answer(order_id)
 
     def poll_acks(self):
         raw = self.transport("GET", f"{self.url}/{self.ack_topic}/json?poll=1&since={self.since}",
@@ -179,6 +192,8 @@ class Webhook(Channel):
         self.url = url
         self.headers = {"Authorization": f"Bearer {token}"} if token else {}
         self.transport = transport
+        self.answered_since = time.time()   # Unix seconds; same clock as the alert server, within a few seconds
+        self.reads_answers = True           # False once the server says it has no answers endpoint
 
     def send(self, alert):
         if alert.level < 3 or alert.headline == "Deliver soon":
@@ -197,6 +212,29 @@ class Webhook(Channel):
 
     def closed(self, order_id):
         self.transport("POST", self.url, headers=self.headers, json_body={"key": order_id, "resolved": True})
+
+    def acked(self, order_id):
+        self.transport("POST", self.url, headers=self.headers, json_body={"key": order_id, "answered": True})
+
+    def poll_acks(self):
+        """Orders answered on the alert server's own apps: GET <events url>/answers?since=<its clock>.
+
+        Answers from before SellerDesk started don't count. A server without the endpoint (404/405) is asked
+        once and then left alone.
+        """
+        if not self.reads_answers:
+            return set()
+        try:
+            raw = self.transport("GET", f"{self.url.rstrip('/')}/answers?since={self.answered_since}",
+                                 headers=self.headers)
+        except HttpError as error:
+            if error.status in (404, 405):
+                self.reads_answers = False
+                return set()
+            raise
+        answers = json.loads(raw or "{}").get("answers") or []
+        self.answered_since = max([self.answered_since] + [float(a.get("at") or 0) for a in answers])
+        return {str(a["key"]) for a in answers if a.get("key")}
 
 
 def build_channels(settings: Settings) -> list[Channel]:

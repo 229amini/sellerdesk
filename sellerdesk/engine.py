@@ -154,15 +154,23 @@ class Engine:
         for channel in self.channels:
             try:
                 for order_id in channel.poll_acks():
-                    self._ack(order_id)
+                    self._ack(order_id, channel)
             except Exception as error:
                 log.warning("%s ack poll failed: %s", channel.name, error)
 
-    def _ack(self, order_id):
+    def _ack(self, order_id, origin=None):
         alarm = self.state["alarms"].get(order_id)
         if alarm and alarm.get("acked_stage") is None:
             alarm["acked_stage"] = alarm["stage"]
             log.info("order %s acknowledged", order_id)
+            # Answered on one device: every other place still ringing it stops too.
+            for channel in self.channels:
+                if channel is origin:
+                    continue
+                try:
+                    channel.acked(order_id)
+                except Exception as error:
+                    log.warning("%s ack relay failed: %s", channel.name, error)
 
     def _watch_orders(self, orders: list[Order], now: float):
         settings, alarms = self.settings, self.state["alarms"]

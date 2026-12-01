@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.16.0
+
+- An order's alarm now closes on every screen once the order is delivered or cancelled. Before, the Windows countdown stayed up past the deadline until you clicked Got it.
+- An answer on one device stops the alarm everywhere. Got it on Windows, ntfy or Telegram silences the others, and an alert server behind `WEBHOOK_URL` that offers `GET <url>/answers?since=` sends its answers back the same way.
+
 ## 1.15.2
 
 - Your offers load again. On December 1, 2026 Eldorado removed the address SellerDesk used to list your offers, so every screen showed "Eldorado couldn't do that (status 404)". SellerDesk now uses the address that replaced it.
