@@ -192,7 +192,9 @@
       ledger: {
         revision: 4,
         people: [{ id: 'p1', name: 'Reza', note: 'Pays by card', archived: false }, { id: 'p2', name: 'Sara', note: '', archived: false }],
-        orders: { o5: { title: 'Arc Cell', placed: new Date(now - 3600000).toISOString(), quantity: 5, total: 1.1, currency: 'USD', category: 'CustomItem', net: 0.93, netExact: true, shares: [{ person: 'p1', units: 3 }, { person: 'p2', units: 2 }] } },
+        orders: { o5: { title: 'Arc Cell', placed: new Date(now - 3600000).toISOString(), quantity: 5, total: 1.1, currency: 'USD', category: 'CustomItem', net: 0.93, netExact: true, shares: [{ person: 'p1', units: 3 }, { person: 'p2', units: 2 }] },
+          o6: { title: 'Rusted Gear', placed: new Date(now - 12 * 864e5).toISOString(), quantity: 5, total: 2.4, currency: 'USD', category: 'CustomItem', net: 2.04, netExact: true, shares: [{ person: 'p1', units: 2 }, { person: 'p2', units: 3 }] },
+          o7: { title: 'Copper Coil', placed: new Date(now - 20 * 864e5).toISOString(), quantity: 2, total: 4, currency: 'USD', category: 'CustomItem', net: 3.4, netExact: false, shares: [{ person: 'p1', units: 2 }] } },
         payments: [{ id: 'y1', person: 'p1', amount: 0.2, date: '2026-11-08', note: 'Card' }],
         feeRates: { Items: 0.15, Currency: 0.05 },
         costs: { 1: { cost: 0.04, title: 'Copper Coil' }, 2: { cost: 0.06, title: 'Rusted Gear' }, 4: { cost: 1.5, title: 'Arc Cell' }, 9: { cost: 0.004, title: 'Coins' } },
@@ -243,7 +245,7 @@
       if (data.shares.length) book.orders[o.id] = { title: o.title, placed: new Date(o.placed).toISOString(), quantity: o.quantity, total: o.amount, currency: 'USD', category: 'CustomItem', net: +(o.amount * 0.85).toFixed(2), netExact: false, shares: data.shares };
       else delete book.orders[o.id];
     }
-    if (type === 'addPayment') book.payments.push({ id: 'y' + Date.now(), person: data.person, amount: +data.amount, date: data.date, note: data.note });
+    if (type === 'addPayment') book.payments.push({ id: 'y' + Date.now(), person: data.person, amount: +data.amount, date: data.date, note: data.note, ...(data.from ? { from: data.from, until: data.until } : {}) });
     if (type === 'setCost') { if (data.cost.trim()) book.costs[data.offer] = { cost: +data.cost, title: data.title }; else delete book.costs[data.offer]; }
     if (type === 'buyerNote') { if (data.note.trim()) book.buyers[data.buyer.toLowerCase()] = { name: data.buyer, note: data.note.trim() }; else delete book.buyers[data.buyer.toLowerCase()]; }
     const watch = state.rivals.data;

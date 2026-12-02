@@ -1260,6 +1260,63 @@ function personList(p) {
       })))) : h('p', { class: 'hint' }, 'Nothing assigned to them yet.'));
 }
 
+// Settling goes by this PC's calendar days (yyyy-MM-dd), the same days the Excel export uses.
+const localDay = stamp => {
+  const d = new Date(stamp);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const nextDay = day => { const [y, m, d] = day.split('-').map(Number); return localDay(new Date(y, m - 1, d + 1)); };
+
+// What a person earned on the picked days, and which earlier settlements already cover any of them. With no
+// days typed, the range starts the day after their last settlement (or at their first order) and ends today.
+function settleRange(p) {
+  const l = ledger();
+  const settled = l.payments.filter(x => x.person === p.id && x.from && x.until);
+  const last = settled.reduce((a, x) => (!a || x.until > a.until ? x : a), null);
+  const rows = Object.values(l.orders).map(o => {
+    const units = roundUnits(o.shares.filter(s => s.person === p.id).reduce((a, s) => a + s.units, 0));
+    // Unrounded, like the server's balance, so settling everything leaves exactly zero.
+    return { day: localDay(Date.parse(o.placed)), units, part: o.net * units / Math.max(1, o.quantity), exact: o.netExact };
+  }).filter(r => r.units > 0);
+  const today = localDay(Date.now());
+  const first = rows.reduce((a, r) => (r.day < a ? r.day : a), today);
+  const from = finDraft.from || (last ? nextDay(last.until) : first);
+  const until = finDraft.until || today;
+  const inside = rows.filter(r => r.day >= from && r.day <= until);
+  return {
+    from, until, last,
+    orders: inside.length,
+    units: roundUnits(inside.reduce((a, r) => a + r.units, 0)),
+    amount: Math.round(inside.reduce((a, r) => a + r.part, 0) * 100) / 100,
+    estimates: inside.filter(r => !r.exact).length,
+    overlap: settled.filter(x => x.from <= until && x.until >= from).sort((a, b) => (a.from > b.from ? 1 : -1)),
+  };
+}
+
+function settleSection(p) {
+  const r = settleRange(p);
+  const backwards = r.from > r.until;
+  // Settled through today and no days typed: the next range starts tomorrow, which isn't a mistake.
+  const caughtUp = backwards && !finDraft.from && !finDraft.until;
+  const facts = caughtUp ? 'Nothing new since the last settlement.' : backwards ? 'From is after To.'
+    : r.orders ? `${plural(r.orders, 'order')}, ${plural(Number(fmtUnits(r.units)), 'unit')}: ${dollars(r.amount)}${r.estimates ? `. ${plural(r.estimates, 'order')} still estimated until Eldorado clears ${r.estimates === 1 ? 'it' : 'them'}` : ''}.`
+      : 'No orders of theirs on these days.';
+  const warn = r.overlap.length
+    ? `Already settled: ${r.overlap.map(x => `${x.from} to ${x.until} (${dollars(x.amount)}, paid ${x.date})`).join('; ')}.`
+    : r.last ? `Last settled up to ${r.last.until}.` : '';
+  return [
+    h('h3', { class: 'sub' }, 'Settle by dates'),
+    h('div', { class: 'payform' },
+      h('label', {}, 'From', h('input', { 'data-fin': 'from', type: 'date', value: r.from, 'aria-label': 'Orders from' })),
+      h('label', {}, 'To', h('input', { 'data-fin': 'until', type: 'date', value: r.until, 'aria-label': 'Orders to' }))),
+    h('p', { class: backwards && !caughtUp ? 'note bad' : 'note' }, facts),
+    h('p', { class: r.overlap.length ? 'note bad' : 'note quiet' }, warn),
+    h('div', { class: 'acts' },
+      h('button', { type: 'button', class: 'solid', 'data-do': 'settle', disabled: backwards || r.amount <= 0 || state.finance.busy }, `Settle ${dollars(r.amount)}`),
+      h('button', { type: 'button', class: 'line', 'data-do': 'exportPerson' }, 'Export to Excel')),
+  ];
+}
+
 function personPanel(p) {
   const b = balanceOf(p.id);
   const l = ledger();
@@ -1273,20 +1330,18 @@ function personPanel(p) {
       h('div', {}, h('small', {}, 'Earned'), h('b', {}, dollars(b.earned))),
       h('div', {}, h('small', {}, 'Paid'), h('b', {}, dollars(b.paid))),
       h('div', { class: b.balance > 0.004 ? 'due' : '' }, h('small', {}, b.balance > 0.004 ? 'You owe' : b.balance < -0.004 ? 'Paid ahead' : 'Settled'), h('b', {}, dollars(Math.abs(b.balance))))),
-    h('h3', { class: 'sub' }, 'Record a payment'),
+    settleSection(p),
+    h('p', { class: 'note', role: 'status' }, state.finance.note),
+    h('h3', { class: 'sub' }, 'Other payment'),
     h('div', { class: 'payform' },
       h('input', { 'data-fin': 'amount', value: finDraft.amount, placeholder: b.balance > 0 ? b.balance.toFixed(2) : 'Amount', inputmode: 'decimal', 'aria-label': 'Amount paid' }),
-      h('input', { 'data-fin': 'date', type: 'date', value: finDraft.date || new Date().toISOString().slice(0, 10), 'aria-label': 'Date' }),
+      h('input', { 'data-fin': 'date', type: 'date', value: finDraft.date || localDay(Date.now()), 'aria-label': 'Date' }),
       h('input', { 'data-fin': 'payNote', value: finDraft.payNote, placeholder: 'Note, like card or crypto', 'aria-label': 'Note' }),
-      h('button', { type: 'button', class: 'solid', 'data-do': 'addPayment', disabled: state.finance.busy }, 'Add')),
-    h('p', { class: 'note', role: 'status' }, state.finance.note),
-    h('h3', { class: 'sub' }, 'Work list for settling'),
-    h('div', { class: 'payform' },
-      h('label', {}, 'From', h('input', { 'data-fin': 'from', type: 'date', value: finDraft.from })),
-      h('label', {}, 'To', h('input', { 'data-fin': 'until', type: 'date', value: finDraft.until })),
-      h('button', { type: 'button', class: 'line', 'data-do': 'exportPerson' }, 'Export to Excel')),
+      h('button', { type: 'button', class: 'line', 'data-do': 'addPayment', disabled: state.finance.busy }, 'Add')),
     pays.length ? [h('h3', { class: 'sub' }, 'Payments'), h('table', { class: 'mini' }, h('tbody', {}, pays.map(x => h('tr', { 'data-key': x.id },
-      h('td', { class: 'quiet' }, x.date), h('td', {}, x.note), h('td', { class: 'n' }, dollars(x.amount)),
+      h('td', { class: 'quiet' }, x.date),
+      h('td', {}, x.from ? [`Orders ${x.from} to ${x.until}`, x.note ? h('small', { class: 'quiet' }, ' ' + x.note) : null] : x.note),
+      h('td', { class: 'n' }, dollars(x.amount)),
       h('td', { class: 'n' }, h('button', { type: 'button', class: 'x', 'data-do': 'deletePayment', 'data-value': x.id, 'aria-label': 'Remove payment' }, cross()))))))] : null,
     editing2
       ? h('div', { class: 'payform' },
@@ -1689,7 +1744,7 @@ const CLICKS = {
     if (!(financePick && financePick.kind === 'person' && financePick.id === target.dataset.value)) financeFix = null;
     financePick = { kind: 'person', id: target.dataset.value };
     finDraft.editName = finDraft.editNote = null;
-    finDraft.amount = finDraft.payNote = '';
+    finDraft.amount = finDraft.payNote = finDraft.from = finDraft.until = '';
     draw();
   },
   newPerson() {
@@ -1766,11 +1821,25 @@ const CLICKS = {
   },
   addPayment() {
     const b = balanceOf(financePick.id);
-    send('addPayment', { person: financePick.id, amount: finDraft.amount || (b.balance > 0 ? b.balance.toFixed(2) : ''), date: finDraft.date || new Date().toISOString().slice(0, 10), note: finDraft.payNote });
+    send('addPayment', { person: financePick.id, amount: finDraft.amount || (b.balance > 0 ? b.balance.toFixed(2) : ''), date: finDraft.date || localDay(Date.now()), note: finDraft.payNote });
     finDraft.amount = finDraft.payNote = '';
   },
+  // Pays what the picked days earned and records those days, so the next range starts after them.
+  settle() {
+    const p = people(true).find(x => x.id === financePick.id);
+    if (!p) return;
+    const r = settleRange(p);
+    if (r.from > r.until || r.amount <= 0) return;
+    finDraft.from = finDraft.until = '';   // before send: the page may redraw inside it
+    send('addPayment', { person: p.id, amount: r.amount.toFixed(2), date: localDay(Date.now()), note: '', from: r.from, until: r.until });
+  },
   deletePayment: target => send('deletePayment', { payment: target.dataset.value }),
-  exportPerson: () => send('exportFinance', { person: financePick.id, from: finDraft.from, until: finDraft.until }),
+  exportPerson() {
+    const p = people(true).find(x => x.id === financePick.id);
+    if (!p) return;
+    const r = settleRange(p);
+    send('exportFinance', { person: p.id, from: r.from, until: r.until });
+  },
   exportAll: () => send('exportFinance', { person: '', from: finDraft.from, until: finDraft.until }),
   editPerson() {
     const p = people(true).find(x => x.id === financePick.id);
@@ -3155,6 +3224,7 @@ document.addEventListener('input', event => {
       draw();
     } else {
       finDraft[node.dataset.fin] = node.value;
+      if (node.dataset.fin === 'from' || node.dataset.fin === 'until') draw();   // the amount to settle follows the days
     }
   } else if (node.dataset.bundle || node.dataset.cost || node.dataset.buyerNote !== undefined) {
     editing = node;

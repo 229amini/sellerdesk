@@ -78,10 +78,18 @@ namespace SellerDesk
                     if (!double.TryParse(text("amount"), NumberStyles.Float, CultureInfo.InvariantCulture, out var amount) || amount == 0)
                         return Told("Enter the amount you paid, like 25 or 12.50.");
                     var day = text("date").Length > 0 ? text("date") : DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-                    Change(() => hub.AddPayment(new Dictionary<string, object>
+                    var paid = new Dictionary<string, object>
                     {
                         ["person"] = text("person"), ["amount"] = Math.Round(amount, 2), ["date"] = day, ["note"] = text("note").Trim(),
-                    }), "Payment recorded");
+                    };
+                    // A settlement also names the order days it pays for (the server keeps them for the next one).
+                    var settles = text("from").Length > 0 && text("until").Length > 0;
+                    if (settles)
+                    {
+                        paid["from"] = text("from");
+                        paid["until"] = text("until");
+                    }
+                    Change(() => hub.AddPayment(paid), settles ? "Settled" : "Payment recorded");
                     return true;
                 case "deletePayment":
                     Change(() => hub.DeletePayment(text("payment")), "Payment removed");
@@ -245,15 +253,17 @@ namespace SellerDesk
                 foreach (var entry in ledgerOrders.OrderBy(e => Str(e.Value, "placed")))
                 {
                     var o = entry.Value;
-                    var placed = Moment(Str(o, "placed"));
+                    // Days are this PC's calendar days, the same ones the Finance page settles by.
+                    var placed = Moment(Str(o, "placed"))?.ToLocalTime();
                     if (placed == null || placed < from || placed >= until) continue;
                     foreach (var share in Items(o, "shares").Where(s => Str(s, "person") == id))
                     {
                         var mine = Num(share, "units");
                         var quantity = Math.Max(1, (int)Num(o, "quantity"));
-                        var part = Math.Round(Num(o, "net") * mine / quantity, 2);
+                        var exact = Num(o, "net") * mine / quantity;
+                        var part = Math.Round(exact, 2);
                         units += mine;
-                        earned += part;
+                        earned += exact;   // the total rounds once, like the server's balance and the Settle button
                         sheet.Rows.Add(new object[]
                         {
                             placed.Value, Str(o, "title"), orders.TryGetValue(entry.Key, out var known) ? known.Buyer : "",

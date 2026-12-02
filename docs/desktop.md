@@ -146,8 +146,8 @@ Finance needs the shared server. It records whose stock each sale was, so you ca
 3. **Per person** shows one column per person with the orders they have from the last 90 days, each with its picture and units. Click an order to fix who it belongs to.
 
 Click a person's card at the top to see all of their orders in the main part of the page, with the date, units and their share of the money. Click an order there and the split opens right under it, so units given to the wrong person can be moved with **All**, **Rest**, **Half** or **−** and **+**, then **Save**. Payments and the Excel export stay in the panel on the right.
-4. Click a person's card at the top to see what they earned, what you paid, and what you still owe. Record each payment there.
-5. **Export to Excel** writes their work list for the dates you pick: each order with their units and share, then their payments and balance. **Export everyone** writes one sheet per person and a summary.
+4. Click a person's card at the top to see what they earned, what you paid, and what you still owe. Under **Settle by dates**, pick the days: the panel shows their orders and share for those days, and **Settle** records that amount as a payment. The next range starts the day after their last settlement, and the panel warns you when the days you pick were already settled. **Other payment** is for anything else, like an advance.
+5. **Export to Excel** writes their work list for the same days: each order with their units and share, then their payments and balance. **Export everyone** writes one sheet per person and a summary.
 
 A share counts the money after Eldorado's fee, not the order total. Eldorado's order API carries no fee, so your server reads the fee from Eldorado's sales export once an order clears, about 5 days after the sale. Until then it estimates the fee from your recent sales and marks the amount **est**.
 

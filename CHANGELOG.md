@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.17.0
+
+- **Settle by dates** in Finance. Pick the days and the person's panel shows their orders and share for those days; **Settle** records that amount as a payment, so you no longer type it. The next range starts the day after the last settlement, and days that were already settled get a warning. Needs the updated server to remember the days.
+- Finance and the Excel export count days by your PC's calendar, so an order placed after midnight your time lands on the right day.
+- The Excel total and the person's balance now round the same way, so settling everything leaves exactly zero.
+
 ## 1.16.0
 
 - **Add offer** works again. Since December 1, 2026 Eldorado refuses a new offer without a picture, so the form now gets the item's icon from the ARC Raiders wiki, shows it to you, and uploads it with the offer.

@@ -93,6 +93,19 @@ class LedgerTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.ledger.add_payment({"person": "ghost", "amount": 5, "date": "2026-11-01"})
         payment, _ = self.ledger.add_payment({"person": self.ann["id"], "amount": -2.5, "date": "2026-11-01"})
+        self.assertNotIn("from", payment)
+        self.ledger.delete_payment(payment["id"])
+        with self.assertRaises(NotFound):
+            self.ledger.delete_payment(payment["id"])
+
+    def test_settlement_keeps_its_days(self):
+        base = {"person": self.ann["id"], "amount": 12.5, "date": "2026-11-16"}
+        for bad in ({"from": "2026-11-01"}, {"from": "2026-11-15", "until": "2026-11-01"}, {"from": "1/11/2026", "until": "2026-11-15"}):
+            with self.assertRaises(ValueError):
+                self.ledger.add_payment({**base, **bad})
+        payment, _ = self.ledger.add_payment({**base, "from": "2026-11-01", "until": "2026-11-15"})
+        self.assertEqual((payment["from"], payment["until"]), ("2026-11-01", "2026-11-15"))
+        self.assertEqual(self.ledger.snapshot()["payments"][-1]["until"], "2026-11-15")
         self.ledger.delete_payment(payment["id"])
         with self.assertRaises(NotFound):
             self.ledger.delete_payment(payment["id"])

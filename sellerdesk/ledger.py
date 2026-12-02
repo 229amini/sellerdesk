@@ -137,6 +137,17 @@ def _string(value, name: str, required=False) -> str:
     return value
 
 
+def _day(value: str, name: str) -> str:
+    """A calendar day as yyyy-MM-dd; returned as given, so it still compares as text."""
+    try:
+        if len(value) != 10:
+            raise ValueError
+        date.fromisoformat(value)
+    except ValueError:
+        raise ValueError(f"{name} must be yyyy-MM-dd") from None
+    return value
+
+
 def parse_moment(value: str) -> datetime:
     """ISO date or date-time. A time without a zone is taken as UTC."""
     text = value.strip()
@@ -487,14 +498,16 @@ class Ledger:
         amount = _number(body.get("amount"), "amount")
         if amount == 0:
             raise ValueError("amount can't be zero")
-        day = _string(body.get("date"), "date", required=True)
-        try:
-            if len(day) != 10:
-                raise ValueError
-            date.fromisoformat(day)
-        except ValueError:
-            raise ValueError("date must be yyyy-MM-dd") from None
+        day = _day(_string(body.get("date"), "date", required=True), "date")
         payment = {"id": "", "person": person, "amount": amount, "date": day, "note": _string(body.get("note"), "note")}
+        # A settlement names the order days it pays for, so the next one can start the day after.
+        start, end = _string(body.get("from"), "from"), _string(body.get("until"), "until")
+        if start or end:
+            if not (start and end):
+                raise ValueError("a settlement needs both from and until")
+            if _day(start, "from") > _day(end, "until"):
+                raise ValueError("from must not be after until")
+            payment["from"], payment["until"] = start, end
 
         def edit(data):
             if person not in {p["id"] for p in data["people"]}:
