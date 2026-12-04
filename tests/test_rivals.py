@@ -188,6 +188,13 @@ class Watch(unittest.TestCase):
         again = RivalWatch(self.api, self.path, lambda: [], 60, now=self.clock, sleep=lambda s: None)
         self.assertEqual([s["id"] for s in again.snapshot()["sellers"]], ["rival"])
 
+    def test_a_file_from_before_stars_loads(self):
+        with open(self.path, "w", encoding="utf-8") as file:
+            file.write('{"sellers": {"old": {"id": "old", "name": "OLD", "by": "you", "removed": false, "ratings": 5, "score": null, "offers": 0, "lastOnline": null}}, "checked": null}')
+        again = RivalWatch(self.api, self.path, lambda: [], 60, now=self.clock, sleep=lambda s: None)
+        snap = again.snapshot()
+        self.assertEqual((snap["starChecked"], snap["sellers"][0]["starred"]), (None, False))
+
     def test_old_days_are_dropped(self):
         self.add_shop("rival")
         self.api.shops["rival"] = [row("o1", "rival", 50, 0.5)]

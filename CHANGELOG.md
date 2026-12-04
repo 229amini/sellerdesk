@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.18.1
+
+- The server starts again with a shop list saved by 1.17.0 or older. 1.18.0 stopped at startup on such a file.
+
 ## 1.18.0
 
 - **Star a shop** on Opportunities, Shops. Your server reads a starred shop every 10 minutes instead of every hour, and a click on it lists what it sold in the last 7 days, best earner first. Each bundle gets its own row under its title.

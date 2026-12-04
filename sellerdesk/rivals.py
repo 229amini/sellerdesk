@@ -152,7 +152,7 @@ class RivalWatch:
             return data
         if isinstance(saved, dict):
             for key, value in data.items():
-                if isinstance(saved.get(key), type(value)) or (value is None and key in saved):
+                if key in saved and (isinstance(saved[key], type(value)) or value is None):
                     data[key] = saved[key]
         return data
 

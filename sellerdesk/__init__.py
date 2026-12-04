@@ -1,3 +1,3 @@
 """SellerDesk: order alarms for Eldorado.gg sellers."""
 
-__version__ = "1.18.0"
+__version__ = "1.18.1"
