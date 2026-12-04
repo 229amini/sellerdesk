@@ -745,6 +745,21 @@ button.link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .opp-add { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
 .opp-add .filter { flex: 0 1 360px; height: 40px; }
 .opp-gone { margin-top: 8px; }
+.opp-shop { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.opp-shop b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.star { flex: none; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted); font-size: 17px; line-height: 1; cursor: pointer; }
+.star:hover { background: var(--tint); color: var(--accent); }
+.star.on { color: var(--accent); }
+.items tbody tr.link.open td { background: var(--raised); }
+.items tbody tr.opp-sold-row td { padding: 0 0 12px; background: var(--raised); }
+.opp-sold { margin: 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--panel); }
+.opp-sold table { width: 100%; table-layout: auto; }
+.opp-sold th:first-child { width: 55%; }
+.opp-sold .named b { white-space: normal; }
+.items .opp-sold tbody tr td, .items .opp-sold tbody tr:hover td { background: none; }
+.opp-sold td.n, .opp-sold th.n { padding-right: 12px; }
+.opp-sold thead th { position: static; background: none; }
+.opp-sold .plain { margin-top: 8px; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; }
 .opp-gone .plain { padding: 0; border: 0; background: none; font: inherit; text-decoration: underline; cursor: pointer; }
 .opp-note { margin: 0 0 6px; }
 .tool.danger { color: var(--down); }

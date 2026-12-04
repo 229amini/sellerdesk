@@ -61,6 +61,7 @@ class Settings:
 
     rivals_enabled: bool = True
     rivals_pass_minutes: int = 60     # how often every watched shop is read
+    rivals_star_minutes: int = 10     # how often a starred shop is read
     rivals_file: str = "/data/rivals.json"
 
     @classmethod
@@ -112,5 +113,6 @@ class Settings:
             requests_file=get("REQUESTS_FILE") or os.path.join(os.path.dirname(state_file), "requests.json"),
             rivals_enabled=_bool(get("RIVALS_ENABLED", "true")),
             rivals_pass_minutes=max(5, int(get("RIVALS_PASS_MINUTES", "60"))),
+            rivals_star_minutes=max(2, int(get("RIVALS_STAR_MINUTES", "10"))),
             rivals_file=get("RIVALS_FILE") or os.path.join(os.path.dirname(state_file), "rivals.json"),
         )

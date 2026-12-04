@@ -9,7 +9,7 @@ using System.Threading.Tasks;
 namespace SellerDesk
 {
     /// <summary>
-    /// The Opportunities tab: the shops your server watches every hour, and what their stock says about items
+    /// The Opportunities tab: the shops your server watches every hour (starred ones every few minutes), and what their stock says about items
     /// to add or reprice. The server reads and works it out; this window shows it and sends your price clicks
     /// through the same path as a price typed on the Offers tab.
     /// </summary>
@@ -79,7 +79,14 @@ namespace SellerDesk
                 case "rivAdd":
                     var name = text("name").Trim();
                     if (name.Length == 0) return RivalsTold("Type a seller's username or paste their profile link.");
-                    RivalChange(() => hub.AddRival(name), "Added. Its first read comes with the next hourly pass.");
+                    RivalChange(() => hub.AddRival(name), "Added and starred. Its first read comes within a few minutes.");
+                    return true;
+                case "rivStar":
+                    var starId = text("id");
+                    var on = text("on") == "1";
+                    RivalChange(() => hub.StarRival(starId, on), on
+                        ? "Starred. It is read every few minutes now, and its sales show after two reads."
+                        : "Unstarred. It goes back to the hourly read.");
                     return true;
                 case "rivRemove":
                     var id = text("id");

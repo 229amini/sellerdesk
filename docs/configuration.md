@@ -53,6 +53,7 @@ Going offline doesn't cancel or deliver the order that triggered it.
 | `MARKET_FILE` | `market.json` next to `STATE_FILE` | Where the market hub keeps what it has seen |
 | `RIVALS_ENABLED` | `true` | Set to `false` to stop reading the shops on the Opportunities list |
 | `RIVALS_PASS_MINUTES` | `60` | Time between reads of every watched shop. 5 at least |
+| `RIVALS_STAR_MINUTES` | `10` | Time between reads of a starred shop. 2 at least |
 | `RIVALS_FILE` | `rivals.json` next to `STATE_FILE` | Where the watched shops and their stock history are kept |
 | `LEDGER_FILE` | `ledger.json` next to `STATE_FILE` | Where the finance ledger is kept |
 

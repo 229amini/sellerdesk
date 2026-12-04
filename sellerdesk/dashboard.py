@@ -205,7 +205,7 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
                 self._ledger(lambda body: ledger.add_payment(body))
                 return
             elif path == "/api/rivals/sellers":
-                self._rivals(lambda body: rivals.add(str(body.get("name") or "")))
+                self._rivals(lambda body: rivals.add(str(body.get("name") or ""), body.get("starred") is not False))
                 return
             elif path == "/api/requests/try":
                 self._desk(lambda body: desk.trial(body.get("settings") or {}, body.get("sample")))
@@ -229,7 +229,10 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
             buyer = re.fullmatch(r"/api/ledger/buyers/([^/]+)", self._path)
             hidden = re.fullmatch(r"/api/requests/([\w-]+)/hidden", self._path)
             skipped = re.fullmatch(r"/api/requests/([\w-]+)/skipped", self._path)
-            if self._path == "/api/requests/settings":
+            starred = re.fullmatch(r"/api/rivals/sellers/([^/]+)/starred", self._path)
+            if starred:
+                self._rivals(lambda body: rivals.star(unquote(starred.group(1)), body.get("starred") is not False))
+            elif self._path == "/api/requests/settings":
                 self._desk(lambda body: desk.set_settings(body))
             elif hidden:
                 self._desk(lambda body: (desk.hide(hidden.group(1), body.get("hidden") is not False), {"ok": True})[1])

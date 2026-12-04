@@ -9,6 +9,10 @@ order buyers see it, read every few hours. A shop once added stays on the list w
 remove it; a removed shop is never added back on its own. Your own shop is read too, as the control and for
 your own sales per item.
 
+A starred shop is read every few minutes instead of every hour, and its fake-stock offers count too: between
+two close reads a small fall is a sale, while a rise or a jump is the seller retyping the number. Its sales are
+also kept per offer, so the app can show what that shop sells most. Shops you add yourself start starred.
+
 It has its own token-free call gate (public reads only), so it never slows the alarm loop or the market hub.
 """
 
@@ -40,6 +44,8 @@ TOP_PER_KIND = 20
 TOP_PAGES = 3
 MAX_SELLERS = 300  # the top read stops adding here; shops you add yourself always go in
 FAKE_STOCK = 5000
+STAR_FALL = 200     # a starred fake-stock offer falling more than this between two close reads was retyped
+SHOP_TOP = 30       # items per starred shop in the report
 KEEP_DAYS = 14
 WINDOW_DAYS = 7
 TEHRAN = timezone(timedelta(hours=3, minutes=30))
@@ -57,7 +63,7 @@ OUTLIER_SHARE = 0.1  # a price under a tenth of the middle one is a misread bund
 
 def new_data() -> dict:
     return {"sellers": {}, "stock": {}, "names": {}, "days": {}, "self": "", "checked": None,
-            "topChecked": None, "passes": 0, "problem": None}
+            "topChecked": None, "starChecked": None, "passes": 0, "problem": None}
 
 
 def offer_price(each: float, size: int) -> float:
@@ -87,6 +93,9 @@ def read_row(row: dict) -> dict:
     name = text(values[-1], "value") if values else title
     return {
         "id": text(offer, "id"),
+        "title": title,
+        # A bundle carries only its item type, so its own title is the only thing that tells two apart.
+        "named": len(values) > 1,
         "key": (text(values[-1], "id") if values else "") or text(offer, "standardizedProductKey") or title,
         "kind": text(values[0], "value") if len(values) > 1 else "",
         "name": name,
@@ -114,11 +123,14 @@ def advise(row: dict) -> tuple[str, float | None]:
 
 class RivalWatch:
     def __init__(self, api, path: str, ours=lambda: [], pass_minutes: int = 60, now=lambda: datetime.now(timezone.utc),
-                 sleep=time.sleep):
+                 sleep=time.sleep, star_minutes: int = 10):
         self.api = api
         self.path = path
         self.ours = ours
         self.pass_seconds = max(5, int(pass_minutes)) * 60
+        self.star_seconds = max(2, int(star_minutes)) * 60
+        self._next_star: datetime | None = None   # None: due now
+        self._poke = threading.Event()
         self._now = now
         self._sleep = sleep
         self._lock = threading.Lock()
@@ -168,12 +180,13 @@ class RivalWatch:
         seller = sellers.get(uid)
         if seller is None:
             seller = sellers[uid] = {"id": uid, "name": name, "by": by, "added": iso(self._now()), "removed": False,
-                                     "ratings": 0, "score": None, "offers": 0, "lastOnline": None}
+                                     "starred": False, "ratings": 0, "score": None, "offers": 0, "lastOnline": None}
         seller["name"] = name or seller["name"]
         return seller
 
-    def add(self, value: str) -> dict:
-        """Adds a shop by username or profile link. Raises ValueError for a name Eldorado doesn't know."""
+    def add(self, value: str, starred: bool = True) -> dict:
+        """Adds a shop by username or profile link, starred unless told otherwise. Raises ValueError for a name
+        Eldorado doesn't know."""
         name = parse_name(value)
         try:
             profile = self.api.user_by_name(name)
@@ -191,8 +204,28 @@ class RivalWatch:
             if seller["removed"]:
                 seller["removed"] = False
                 seller["by"] = "you"
+            if starred:
+                seller["starred"] = True
+                self._next_star = None
             result = dict(seller)
         self._save()
+        if starred:
+            self._poke.set()
+        return result
+
+    def star(self, uid: str, starred: bool) -> dict:
+        """Stars or unstars a shop on the list. A starred shop is read every few minutes."""
+        with self._lock:
+            seller = self._data["sellers"].get(uid)
+            if seller is None or seller.get("removed"):
+                raise KeyError(uid)
+            seller["starred"] = bool(starred)
+            if starred:
+                self._next_star = None
+            result = dict(seller)
+        self._save()
+        if starred:
+            self._poke.set()
         return result
 
     def remove(self, uid: str) -> dict:
@@ -201,6 +234,7 @@ class RivalWatch:
             if seller is None:
                 raise KeyError(uid)
             seller["removed"] = True
+            seller["starred"] = False
             self._data["stock"].pop(uid, None)
         self._save()
         return {"ok": True}
@@ -255,16 +289,23 @@ class RivalWatch:
             seller["offers"] = len(rows)
             before = self._data["stock"].get(uid) or {}
             target = record["mine" if mine else "items"]
+            starred = bool(seller.get("starred")) and not mine
+            shop = None if mine else record.setdefault("shops", {}).setdefault(uid, {})
             stock = {}
             for row in rows:
                 stock[row["id"]] = [row["qty"], row["price"], row["key"], row["size"]]
                 self._data["names"][row["key"]] = [row["kind"], row["name"], row["picture"]]
+                own = row["key"] if row["named"] else "t:" + row["title"].strip().casefold()
+                if not row["named"]:
+                    self._data["names"][own] = [row["kind"], row["title"].strip(), row["picture"]]
                 old = before.get(row["id"])
                 if not old:
                     continue
                 qty0, price0, _, size0 = old
                 fell = qty0 - row["qty"]
-                if fell <= 0 or fell > BIGGEST_FALL or qty0 > FAKE_STOCK or price0 <= 0:
+                if fell <= 0 or fell > BIGGEST_FALL or price0 <= 0:
+                    continue
+                if qty0 > FAKE_STOCK and not (starred and fell <= STAR_FALL):
                     continue
                 units, usd = fell * size0, fell * price0
                 counted["units"] += units
@@ -272,6 +313,11 @@ class RivalWatch:
                 sums = target.setdefault(row["key"], [0, 0.0])
                 sums[0] += units
                 sums[1] = round(sums[1] + usd, 6)
+                if shop is not None:
+                    mine_sums = shop.setdefault(own, [0, 0, 0.0])   # offer units, items, dollars
+                    mine_sums[0] += fell
+                    mine_sums[1] += units
+                    mine_sums[2] = round(mine_sums[2] + usd, 6)
             self._data["stock"][uid] = stock
 
     def _learn_self(self) -> None:
@@ -281,17 +327,14 @@ class RivalWatch:
                     self._data["self"] = offer.seller_id
                 return
 
-    def watch_pass(self) -> None:
-        """Reads every shop on the list once. One shop's failure doesn't stop the pass."""
-        self._learn_self()
-        with self._lock:
-            ids = [uid for uid, s in self._data["sellers"].items() if not s.get("removed") and s.get("by") != "self"]
-            if self._data["self"]:
-                ids.append(self._data["self"])
+    def _read(self, ids: list[str], between=None) -> int | None:
+        """Reads these shops once; None when stopped. One shop's failure doesn't stop the rest."""
         failed = 0
         for uid in ids:
             if self._stop.is_set():
-                return
+                return None
+            if between:
+                between()
             try:
                 rows, info = self._offers_of(uid)
             except MarketError as error:
@@ -302,6 +345,40 @@ class RivalWatch:
                 continue
             self._take(uid, rows, info)
             self._sleep(SELLER_GAP_SECONDS)
+        return failed
+
+    def _starred(self) -> list[str]:
+        with self._lock:
+            return [uid for uid, s in self._data["sellers"].items()
+                    if s.get("starred") and not s.get("removed") and uid != self._data["self"]]
+
+    def star_due(self) -> bool:
+        return bool(self._starred()) and (self._next_star is None or self._now() >= self._next_star)
+
+    def star_pass(self) -> None:
+        """Reads the starred shops once."""
+        self._next_star = self._now() + timedelta(seconds=self.star_seconds)
+        ids = self._starred()
+        failed = self._read(ids)
+        if failed is None:
+            return
+        with self._lock:
+            self._data["starChecked"] = iso(self._now())
+            if failed:
+                self._data["problem"] = f"{failed} of {len(ids)} starred shops could not be read."
+
+    def watch_pass(self) -> None:
+        """Reads every unstarred shop on the list once, and the starred ones whenever they fall due meanwhile:
+        a full pass over a few hundred shops takes the best part of an hour."""
+        self._learn_self()
+        with self._lock:
+            ids = [uid for uid, s in self._data["sellers"].items()
+                   if not s.get("removed") and s.get("by") != "self" and not s.get("starred")]
+            if self._data["self"]:
+                ids.append(self._data["self"])
+        failed = self._read(ids, between=lambda: self.star_pass() if self.star_due() else None)
+        if failed is None:
+            return
         with self._lock:
             self._trim()
             self._data["checked"] = iso(self._now())
@@ -373,9 +450,13 @@ class RivalWatch:
                     seen, on, units, usd = seen + c["seen"], on + c["on"], units + c["units"], usd + c["usd"]
                     hours = [a + b for a, b in zip(hours, c["hours"])]
             busiest = [h for h, n in sorted(enumerate(hours), key=lambda hn: -hn[1]) if n][:4] if on < seen else []
-            sellers.append({**seller, "seen": seen, "online": round(100 * on / seen) if seen else None,
-                            "busiest": busiest, "units": units, "usd": round(usd, 2)})
-        sellers.sort(key=lambda s: (s["removed"], -s["usd"], -(s["ratings"] or 0)))
+            entry = {**seller, "starred": bool(seller.get("starred")), "seen": seen,
+                     "online": round(100 * on / seen) if seen else None, "busiest": busiest, "units": units,
+                     "usd": round(usd, 2)}
+            if entry["starred"]:
+                entry["items"] = self._shop_items(data, uid, days)
+            sellers.append(entry)
+        sellers.sort(key=lambda s: (s["removed"], not s["starred"], -s["usd"], -(s["ratings"] or 0)))
 
         sold: dict[str, list] = {}
         mine_sold: dict[str, list] = {}
@@ -433,8 +514,32 @@ class RivalWatch:
             rows.append(row)
         rows.sort(key=lambda r: (-r["usd"], -r["units"], r["name"]))
         return {"sellers": sellers, "items": rows, "days": len(days), "checked": data["checked"],
-                "topChecked": data["topChecked"], "passes": data["passes"], "problem": data["problem"],
-                "running": running, "self": me}
+                "topChecked": data["topChecked"], "starChecked": data["starChecked"], "passes": data["passes"],
+                "problem": data["problem"], "running": running, "self": me,
+                "starMinutes": self.star_seconds // 60, "passMinutes": self.pass_seconds // 60}
+
+    @staticmethod
+    def _shop_items(data: dict, uid: str, days: list[str]) -> list[dict]:
+        """What one shop sold in these days, best earner first: one row per item, or per bundle title."""
+        sums: dict[str, list] = {}
+        for day in days:
+            for key, (offers, units, usd) in (data["days"][day].get("shops") or {}).get(uid, {}).items():
+                total = sums.setdefault(key, [0, 0, 0.0])
+                total[0] += offers
+                total[1] += units
+                total[2] += usd
+        listed: dict[str, float] = {}
+        for qty, price, key, size in (data["stock"].get(uid) or {}).values():
+            if price > 0:
+                listed[key] = min(listed.get(key, price), price)
+        rows = []
+        for key, (offers, units, usd) in sums.items():
+            kind, name, picture = data["names"].get(key) or ["", "", ""]
+            rows.append({"key": key, "kind": kind, "name": name or key, "picture": picture, "offers": offers,
+                         "units": units, "usd": round(usd, 2), "each": round(usd / offers, 4) if offers else None,
+                         "bundle": key.startswith("t:")})
+        rows.sort(key=lambda r: (-r["usd"], -r["offers"], r["name"]))
+        return rows[:SHOP_TOP]
 
     # --- the loop ---
 
@@ -468,18 +573,29 @@ class RivalWatch:
 
     def run(self) -> None:
         self._stop.wait(60)  # let the market hub's first pass find your offers and your shop id
+        next_pass = 0.0
         while not self._stop.is_set():
-            started = time.monotonic()
-            if self._top_due():
-                self._guarded("top", self.top_pass)
-            self._guarded("pass", self.watch_pass)
-            self._stop.wait(max(60.0, self.pass_seconds - (time.monotonic() - started)))
+            if time.monotonic() >= next_pass:
+                started = time.monotonic()
+                if self._top_due():
+                    self._guarded("top", self.top_pass)
+                self._guarded("pass", self.watch_pass)
+                next_pass = started + self.pass_seconds
+            if self.star_due():
+                self._guarded("star", self.star_pass)
+            wait = next_pass - time.monotonic()
+            if self._next_star is not None and self._starred():
+                wait = min(wait, (self._next_star - self._now()).total_seconds())
+            self._poke.wait(max(30.0, wait))
+            self._poke.clear()
 
     def start(self) -> threading.Thread:
         thread = threading.Thread(target=self.run, daemon=True, name="rival watch")
         thread.start()
-        log.info("rival watch: shops every %d min, top shops every %d h", self.pass_seconds // 60, TOP_EVERY_HOURS)
+        log.info("rival watch: shops every %d min, starred every %d min, top shops every %d h",
+                 self.pass_seconds // 60, self.star_seconds // 60, TOP_EVERY_HOURS)
         return thread
 
     def stop(self) -> None:
         self._stop.set()
+        self._poke.set()

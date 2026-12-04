@@ -174,6 +174,8 @@ Your server reads a list of shops every hour and estimates what each one sold fr
 
 Sales show after the server has read a shop twice, so give a new list a day or two. Offers that claim more than 5,000 in stock are left out of the estimate, because that stock is fake.
 
+Click the star next to a shop to follow it closely. A starred shop is read every 10 minutes (`RIVALS_STAR_MINUTES`), its fake-stock offers count when they fall by 200 or less between two reads, and a click on its row lists what it sold in the last 7 days, bundles included. Shops you add by name start starred.
+
 ### How the market estimate works
 
 Eldorado publishes no sales numbers per item. So every 30 minutes SellerDesk reads the first 1,500 public offers of each listing you sell in, and counts each time another seller's stock falls.

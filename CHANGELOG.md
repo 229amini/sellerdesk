@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.18.0
+
+- **Star a shop** on Opportunities, Shops. Your server reads a starred shop every 10 minutes instead of every hour, and a click on it lists what it sold in the last 7 days, best earner first. Each bundle gets its own row under its title.
+- A starred shop's offers with placeholder stock (above 5,000) count too. Between two reads 10 minutes apart, a fall of up to 200 counts as sales; a bigger fall or a rise means the seller retyped the number. Unstarred shops still skip those offers.
+- Shops you add by name start starred. `RIVALS_STAR_MINUTES` sets the starred read interval.
+- Needs the updated server.
+
 ## 1.17.0
 
 - **Settle by dates** in Finance. Pick the days and the person's panel shows their orders and share for those days; **Settle** records that amount as a payment, so you no longer type it. The next range starts the day after the last settlement, and days that were already settled get a warning. Needs the updated server to remember the days.

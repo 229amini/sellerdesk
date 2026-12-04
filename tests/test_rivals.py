@@ -65,9 +65,9 @@ class Watch(unittest.TestCase):
     def tearDown(self):
         self.dir.cleanup()
 
-    def add_shop(self, uid):
+    def add_shop(self, uid, starred=False):
         self.api.profiles[uid.upper()] = {"id": uid, "username": uid.upper()}
-        return self.watch.add(uid.upper())
+        return self.watch.add(uid.upper(), starred)
 
     def test_names_and_links(self):
         self.assertEqual(parse_name("https://www.eldorado.gg/users/RaidSupply/shop?x=1"), "RaidSupply")
@@ -212,6 +212,75 @@ class Watch(unittest.TestCase):
         snap = self.watch.snapshot()
         self.assertIn("1 of 2", snap["problem"])
         self.assertEqual({s["id"]: s["offers"] for s in snap["sellers"]}["good"], 1)
+
+    def reads_of(self, uid):
+        return len([c for c in self.api.calls if c.get("userId") == uid])
+
+    def test_added_by_hand_starts_starred_and_star_can_flip(self):
+        self.api.profiles["FAV"] = {"id": "fav", "username": "FAV"}
+        self.assertTrue(self.watch.add("FAV")["starred"])
+        self.assertFalse(self.watch.star("fav", False)["starred"])
+        self.assertTrue(self.watch.star("fav", True)["starred"])
+        with self.assertRaises(KeyError):
+            self.watch.star("ghost", True)
+        self.watch.remove("fav")
+        self.assertFalse(self.watch.snapshot()["sellers"][0]["starred"])
+        with self.assertRaises(KeyError):
+            self.watch.star("fav", True)  # a removed shop comes back through Watch shop, not the star
+
+    def test_starred_shops_are_read_on_their_own_clock(self):
+        self.add_shop("fav", starred=True)
+        self.add_shop("plain")
+        self.assertTrue(self.watch.star_due())
+        self.watch.watch_pass()  # the starred shop falls due during the hourly pass
+        self.assertEqual((self.reads_of("fav"), self.reads_of("plain")), (1, 1))
+        self.watch.watch_pass()  # not due again yet; the hourly pass leaves it alone
+        self.assertEqual((self.reads_of("fav"), self.reads_of("plain")), (1, 2))
+        self.assertFalse(self.watch.star_due())
+        self.clock.now = NOW + timedelta(minutes=10)
+        self.assertTrue(self.watch.star_due())
+        self.watch.star_pass()
+        self.assertEqual((self.reads_of("fav"), self.reads_of("plain")), (2, 2))
+        self.assertIsNotNone(self.watch.snapshot()["starChecked"])
+
+    def test_starred_shop_counts_small_falls_of_fake_stock(self):
+        self.add_shop("fav", starred=True)
+        self.add_shop("plain")
+        fake = 3_456_345
+        self.api.shops["fav"] = [row("f1", "fav", fake, 0.14, item="Survivor", item_id="40-1")]
+        self.api.shops["plain"] = [row("p1", "plain", fake, 0.14, item="Survivor", item_id="40-1")]
+        self.watch.star_pass()
+        self.watch.watch_pass()
+        for step, qty in enumerate([fake - 3, fake - 3 - 500, fake + 9_000, fake + 8_999], start=1):
+            self.clock.now = NOW + timedelta(minutes=10 * step)
+            self.api.shops["fav"][0]["offer"]["quantity"] = qty
+            self.api.shops["plain"][0]["offer"]["quantity"] = qty
+            self.watch.star_pass()
+            self.watch._next_star = None
+        self.watch.watch_pass()
+        sellers = {s["id"]: s for s in self.watch.snapshot()["sellers"]}
+        # 3 sold, 500 at once is a retype, a rise is a restock, then 1 more sold
+        self.assertEqual(sellers["fav"]["units"], 4)
+        self.assertEqual(sellers["plain"]["units"], 0)
+
+    def test_starred_shop_lists_what_it_sold_with_bundles_by_title(self):
+        self.add_shop("fav", starred=True)
+        self.add_shop("plain")
+        bundle = {"offer": {"id": "b1", "offerTitle": "PvP Bundle 10 Survivor 10 Medium Shield", "quantity": 900_000,
+                            "pricePerUnitInUSD": {"amount": 2.99, "currency": "USD"},
+                            "tradeEnvironmentValues": [{"value": "Bundles", "id": "99"}]},
+                  "user": {"id": "fav", "username": "FAV"}}
+        self.api.shops["fav"] = [row("s1", "fav", 50, 0.14, item="Survivor", item_id="40-1"), bundle]
+        self.watch.star_pass()
+        self.clock.now = NOW + timedelta(minutes=10)
+        self.api.shops["fav"][0]["offer"]["quantity"] = 30
+        self.api.shops["fav"][1]["offer"]["quantity"] = 899_998
+        self.watch.star_pass()
+        sellers = {s["id"]: s for s in self.watch.snapshot()["sellers"]}
+        self.assertNotIn("items", sellers["plain"])
+        self.assertEqual(self.watch.snapshot()["sellers"][0]["id"], "fav")  # starred shops come first
+        got = [(i["name"], i["offers"], i["usd"], i["bundle"]) for i in sellers["fav"]["items"]]
+        self.assertEqual(got, [("PvP Bundle 10 Survivor 10 Medium Shield", 2, 5.98, True), ("Survivor", 20, 2.8, False)])
 
 
 if __name__ == "__main__":

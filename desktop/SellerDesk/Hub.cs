@@ -122,6 +122,9 @@ namespace SellerDesk
         public Dictionary<string, object> AddRival(string name) =>
             Call("POST", "/api/rivals/sellers", new Dictionary<string, object> { ["name"] = name });
 
+        public Dictionary<string, object> StarRival(string id, bool starred) =>
+            Call("PUT", "/api/rivals/sellers/" + Uri.EscapeDataString(id) + "/starred", new Dictionary<string, object> { ["starred"] = starred });
+
         public Dictionary<string, object> RemoveRival(string id) =>
             Call("DELETE", "/api/rivals/sellers/" + Uri.EscapeDataString(id), null);
 

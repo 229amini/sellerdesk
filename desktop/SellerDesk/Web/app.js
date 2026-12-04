@@ -1414,6 +1414,7 @@ const OPP_ACTIONS = { add: ['Add', 'up'], raise: ['Raise', 'up'], lower: ['Lower
 let oppShown = 'todo';      // todo | add | raise | lower | all | shops
 let oppName = '';           // the username or link being typed on the Shops view
 let oppRemoving = null;     // the shop whose Remove waits for its second click
+let oppOpen = null;         // the starred shop whose sales list is open
 let oppSending = null;      // the offer whose suggested price was just clicked, until its row settles
 let oppForm = null;         // the new offer being filled in, copied once from the window's draft
 
@@ -1491,14 +1492,54 @@ function oppTable(data) {
       }))) : h('p', { class: 'hint' }, blank));
 }
 
+// What one starred shop sold, best earner first. A bundle is its own row, under its title.
+function oppShopSales(s, starMinutes) {
+  const items = s.items || [];
+  return h('tr', { class: 'opp-sold-row', 'data-key': 'sold:' + s.id }, h('td', { colspan: 8 },
+    h('div', { class: 'opp-sold' },
+      items.length ? h('table', {},
+        h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'What it sold'),
+          [['Sold', 'Offer units sold, last 7 days'], ['Earned', 'What those sales took, last 7 days'], ['Each', 'Average price of one offer unit']]
+            .map(([t, tip]) => h('th', { scope: 'col', class: 'n', title: tip }, t)))),
+        h('tbody', {}, items.map(i => h('tr', {},
+          h('td', {}, h('div', { class: 'it' }, i.picture ? h('img', { class: 'thumb', src: i.picture, alt: '', draggable: 'false' }) : h('span', { class: 'thumb none' }),
+            h('div', { class: 'named' }, h('b', {}, i.name), h('small', {}, i.bundle ? 'Bundle' : (i.kind || ''))))),
+          h('td', { class: 'n' }, i.offers.toLocaleString('en-US')),
+          h('td', { class: 'n' }, dollars(i.usd)),
+          h('td', { class: 'n' }, i.each !== null ? offerPriceText(i.each) : ''))))
+      ) : h('p', { class: 'hint' }, s.seen > 1 ? 'No sales seen yet.' : `Sales show after two reads, about ${starMinutes * 2} minutes.`),
+      h('button', { type: 'button', class: 'plain', 'data-do': 'oppOpenShop', 'data-name': s.name }, 'Open the shop on Eldorado'))));
+}
+
 function oppShops(data) {
   const list = data.sellers.filter(s => !s.removed);
   const gone = data.sellers.filter(s => s.removed);
   const by = s => s.by === 'top' ? 'Top shop' : 'You';
   const hours = s => s.busiest && s.busiest.length ? s.busiest.map(x => String(x).padStart(2, '0')).join(', ') : s.online === 100 ? 'Always' : '';
+  const starMinutes = data.starMinutes || 10;
+  const star = s => h('button', { type: 'button', class: 'star' + (s.starred ? ' on' : ''), 'data-do': 'oppStar', 'data-id': s.id, 'data-on': s.starred ? '0' : '1',
+    'aria-pressed': s.starred ? 'true' : 'false', 'aria-label': `Star ${s.name}`, disabled: state.rivals.busy,
+    title: s.starred ? `Starred: read every ${starMinutes} minutes. Click to unstar.` : `Star it: read every ${starMinutes} minutes and see what it sells most.` }, s.starred ? '\u2605' : '\u2606');
+  const rows = [];
+  for (const s of list) {
+    const open = s.starred && oppOpen === s.id;
+    rows.push(h('tr', { 'data-key': s.id, class: 'link' + (open ? ' open' : ''), 'data-do': s.starred ? 'oppShopSales' : 'oppOpenShop', 'data-id': s.id, 'data-name': s.name,
+      title: s.starred ? 'What it sells most' : 'Open the shop on Eldorado' },
+      h('td', {}, h('div', { class: 'opp-shop' }, star(s), h('b', {}, s.name))),
+      h('td', { class: 'n quiet' }, by(s)),
+      h('td', { class: 'n' }, s.ratings ? s.ratings.toLocaleString('en-US') : h('span', { class: 'quiet' }, s.seen ? '0' : 'Not read'), s.score !== null && s.score !== undefined ? h('small', { class: 'quiet' }, ` ${s.score}%`) : null),
+      h('td', { class: 'n' }, s.online === null || s.online === undefined ? h('span', { class: 'quiet' }, 'Not read') : s.online + '%'),
+      h('td', { class: 'n quiet' }, hours(s)),
+      h('td', { class: 'n' }, s.offers || h('span', { class: 'quiet' }, '0')),
+      h('td', { class: 'n' }, s.usd ? dollars(s.usd) : h('span', { class: 'quiet' }, s.seen > 1 ? 'None seen' : '')),
+      h('td', { class: 'go' }, oppRemoving === s.id
+        ? h('button', { type: 'button', class: 'tool danger', 'data-do': 'oppRemove', 'data-id': s.id }, 'Remove?')
+        : h('button', { type: 'button', class: 'tool', 'data-do': 'oppRemoveAsk', 'data-id': s.id, 'aria-label': `Remove ${s.name}` }, 'Remove'))));
+    if (open) rows.push(oppShopSales(s, starMinutes));
+  }
   return h('section', { class: 'card items opp-shops' },
     h('header', {}, h('h3', {}, 'Shops you watch'),
-      h('span', {}, 'Read every hour. The top shops of each item type join by themselves; a shop you remove stays out.')),
+      h('span', {}, `Read every hour, starred shops every ${starMinutes} minutes. Click a starred shop to see what it sells most.`)),
     h('div', { class: 'opp-add' },
       h('input', { class: 'filter', 'data-opp': 'name', value: oppName, placeholder: 'Username or profile link', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Shop to watch' }),
       h('button', { type: 'button', class: 'solid', 'data-do': 'oppAdd', disabled: state.rivals.busy || !oppName.trim() }, 'Watch shop')),
@@ -1508,17 +1549,7 @@ function oppShops(data) {
         [['Added by'], ['Ratings'], ['Online', 'Share of hourly reads the shop was listed, last 7 days'], ['Busiest hours', 'Tehran time'], ['Offers'], ['Sold', 'Estimated, last 7 days']]
           .map(([t, tip]) => h('th', { scope: 'col', class: 'n', title: tip || null }, t)),
         h('th', { scope: 'col' }, ''))),
-      h('tbody', {}, list.map(s => h('tr', { 'data-key': s.id, class: 'link', 'data-do': 'oppOpenShop', 'data-name': s.name },
-        h('td', {}, h('b', {}, s.name)),
-        h('td', { class: 'n quiet' }, by(s)),
-        h('td', { class: 'n' }, s.ratings ? s.ratings.toLocaleString('en-US') : h('span', { class: 'quiet' }, s.seen ? '0' : 'Not read'), s.score !== null && s.score !== undefined ? h('small', { class: 'quiet' }, ` ${s.score}%`) : null),
-        h('td', { class: 'n' }, s.online === null || s.online === undefined ? h('span', { class: 'quiet' }, 'Not read') : s.online + '%'),
-        h('td', { class: 'n quiet' }, hours(s)),
-        h('td', { class: 'n' }, s.offers || h('span', { class: 'quiet' }, '0')),
-        h('td', { class: 'n' }, s.usd ? dollars(s.usd) : h('span', { class: 'quiet' }, s.seen > 1 ? 'None seen' : '')),
-        h('td', { class: 'go' }, oppRemoving === s.id
-          ? h('button', { type: 'button', class: 'tool danger', 'data-do': 'oppRemove', 'data-id': s.id }, 'Remove?')
-          : h('button', { type: 'button', class: 'tool', 'data-do': 'oppRemoveAsk', 'data-id': s.id, 'aria-label': `Remove ${s.name}` }, 'Remove')))))),
+      h('tbody', {}, rows)),
     gone.length ? h('p', { class: 'hint opp-gone' }, 'Removed: ', gone.map((s, n) => [n ? ', ' : '',
       h('button', { type: 'button', class: 'plain', 'data-do': 'oppRestore', 'data-name': s.name, title: 'Watch it again' }, s.name)])) : null);
 }
@@ -1672,6 +1703,11 @@ const CLICKS = {
   oppRemove(target) {
     oppRemoving = null;
     send('rivRemove', { id: target.dataset.id });
+  },
+  oppStar: target => send('rivStar', { id: target.dataset.id, on: target.dataset.on }),
+  oppShopSales(target) {
+    oppOpen = oppOpen === target.dataset.id ? null : target.dataset.id;
+    draw();
   },
   oppOpenShop: target => send('openUrl', { url: 'https://www.eldorado.gg/users/' + encodeURIComponent(target.dataset.name) + '/shop' }),
   marketShown(target) {

@@ -127,10 +127,16 @@
       pairs: [{ a: 'Copper Coil', b: 'Plasma Core', buyers: 3 }, { a: 'Arc Cell', b: 'Night Visor', buyers: 2 }],
     },
     rivals: { ready: true, note: '', busy: false, data: {
-      days: 7, passes: 30, checked: new Date(Date.now() - 12 * 60000).toISOString(), topChecked: null, running: false, problem: null, self: 'me',
+      days: 7, passes: 30, starMinutes: 10, passMinutes: 60, checked: new Date(Date.now() - 12 * 60000).toISOString(), topChecked: null, running: false, problem: null, self: 'me',
       sellers: [
-        { id: 's1', name: 'NorthVault', by: 'you', removed: false, ratings: 3182, score: 100, offers: 393, seen: 168, online: 60, busiest: [19, 20, 21, 22], units: 823, usd: 601.99 },
-        { id: 's2', name: 'LootLane', by: 'you', removed: false, ratings: 557, score: 99.8, offers: 197, seen: 168, online: 55, busiest: [5, 6, 2, 3], units: 795, usd: 157.11 },
+        { id: 's1', name: 'NorthVault', by: 'you', removed: false, starred: true, ratings: 3182, score: 100, offers: 393, seen: 1008, online: 60, busiest: [19, 20, 21, 22], units: 823, usd: 601.99,
+          items: [
+            { key: 't:pvp bundle 10 survivor 10 medium shield', kind: 'Bundles', name: 'PvP Bundle 10 Survivor 10 Medium Shield', picture: '', offers: 41, units: 410, usd: 122.59, each: 2.99, bundle: true },
+            { key: '40-1', kind: 'Augments', name: 'Looting Mk. 3 (Survivor)', picture: '', offers: 512, units: 512, usd: 71.68, each: 0.14, bundle: false },
+            { key: '40-2', kind: 'Shields', name: 'Medium Shield', picture: '', offers: 448, units: 448, usd: 58.24, each: 0.13, bundle: false },
+            { key: '40-3', kind: 'Quick Use', name: 'Shield Recharger', picture: '', offers: 30, units: 1500, usd: 54, each: 1.8, bundle: false },
+          ] },
+        { id: 's2', name: 'LootLane', by: 'you', removed: false, starred: true, items: [], ratings: 557, score: 99.8, offers: 197, seen: 168, online: 55, busiest: [5, 6, 2, 3], units: 795, usd: 157.11 },
         { id: 's3', name: 'RaidSupply', by: 'top', removed: false, ratings: 4789, score: 100, offers: 286, seen: 168, online: 100, busiest: [], units: 120, usd: 98.4 },
         { id: 's4', name: 'NewShop', by: 'top', removed: false, ratings: 0, score: null, offers: 0, seen: 0, online: null, busiest: [], units: 0, usd: 0 },
         { id: 's5', name: 'MegaStore', by: 'you', removed: true, ratings: 192245, score: 99.6, offers: 434, seen: 0, online: null, busiest: [], units: 0, usd: 0 },
@@ -250,7 +256,8 @@
     if (type === 'buyerNote') { if (data.note.trim()) book.buyers[data.buyer.toLowerCase()] = { name: data.buyer, note: data.note.trim() }; else delete book.buyers[data.buyer.toLowerCase()]; }
     const watch = state.rivals.data;
     if (type === 'rivPrice') { const x = find(data.id); x.livePrice = +data.price; x.priceDraft = (+data.price).toFixed(2); state.rivals.note = `${x.title}: sending.`; }
-    if (type === 'rivAdd') { const old = watch.sellers.find(x => x.name.toLowerCase() === data.name.toLowerCase()); if (old) old.removed = false; else watch.sellers.push({ id: 'n' + Date.now(), name: data.name, by: 'you', removed: false, ratings: 0, score: null, offers: 0, seen: 0, online: null, busiest: [], units: 0, usd: 0 }); state.rivals.note = 'Added. Its first read comes with the next hourly pass.'; }
+    if (type === 'rivAdd') { const old = watch.sellers.find(x => x.name.toLowerCase() === data.name.toLowerCase()); if (old) old.removed = false; else watch.sellers.push({ id: 'n' + Date.now(), name: data.name, by: 'you', removed: false, starred: true, items: [], ratings: 0, score: null, offers: 0, seen: 0, online: null, busiest: [], units: 0, usd: 0 }); state.rivals.note = 'Added and starred. Its first read comes within a few minutes.'; }
+    if (type === 'rivStar') { const x = watch.sellers.find(y => y.id === data.id); x.starred = data.on === '1'; x.items = x.items || []; state.rivals.note = x.starred ? 'Starred. It is read every few minutes now, and its sales show after two reads.' : 'Unstarred. It goes back to the hourly read.'; }
     if (type === 'rivRemove') { watch.sellers.find(x => x.id === data.id).removed = true; state.rivals.note = 'Removed. It won’t be added back on its own.'; }
     if (type === 'rivDraft') { state.rivals.draft = { stamp: String(Date.now()), key: data.key, game: '319', name: data.name, kind: data.kind, title: `${data.name} x1 | Sample ${data.kind} | Fast Delivery`, description: `You get: 1 × ${data.name} (${data.kind}).\nDelivery: usually within 20 minutes while we're online.`, delivery: 'Minute20', price: data.price ? (+data.price).toFixed(2) : '', quantity: '', from: 'Medium Gun Parts x1 | Sample Materials | Fast Delivery', picture: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="#090b1b"/><circle cx="48" cy="50" r="26" fill="#e8c547"/></svg>'), pictureNote: '' }; state.rivals.note = ''; }
     if (type === 'rivDraftClear') state.rivals.draft = null;
