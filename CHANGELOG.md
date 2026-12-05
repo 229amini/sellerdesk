@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.18.2
+
+- A phone that was offline no longer gets every missed repeat at once when it reconnects. ntfy now delivers a repeat only to phones online at that moment, while the first alert of each stage still waits for you.
+- Each order keeps a single ntfy notification: a new alert for the same order replaces the old one, and the notification goes away when the order is delivered, cancelled or answered. Needs ntfy 2.15 or newer on the phone and server; older versions keep working as before.
+- Needs the updated server.
+
 ## 1.18.1
 
 - The server starts again with a shop list saved by 1.17.0 or older. 1.18.0 stopped at startup on such a file.

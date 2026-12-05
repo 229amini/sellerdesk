@@ -7,6 +7,7 @@ and returns the order ids they acknowledged. docs/channels.md walks through an e
 from __future__ import annotations
 
 import json
+import re
 import time
 import urllib.parse
 from dataclasses import dataclass
@@ -51,10 +52,16 @@ class Channel:
 
 
 class Ntfy(Channel):
-    """Push to the ntfy app. The "Got it" button publishes the order id to <topic>-ack."""
+    """Push to the ntfy app. The "Got it" button publishes the order id to <topic>-ack.
+
+    A phone that was offline gets the server's stored messages when it comes back. So repeats are sent with
+    `Cache: no` (only phones online right then get them), each order's alerts share one ntfy sequence id so
+    they replace each other on the phone, and a closed or answered order's notification is deleted.
+    """
 
     name = "ntfy"
     TAGS = {"order": ["rotating_light"], "dispute": ["warning"], "notice": ["bell"], "system": ["robot"]}
+    SEQUENCE = re.compile(r"[-_A-Za-z0-9]{1,64}")    # what ntfy accepts as a sequence id
 
     def __init__(self, url, public_url, topic, token, transport=request):
         self.url, self.public_url, self.topic = url, public_url, topic
@@ -78,11 +85,26 @@ class Ntfy(Channel):
             actions.append({"action": "view", "label": OPEN_LABEL, "url": alert.url})
         if actions:
             message["actions"] = actions
-        self.transport("POST", self.url, headers=self.auth, json_body=message)
+        sequence = self._sequence(alert.ack_id)
+        if sequence:
+            message["sequence_id"] = sequence
+        headers = dict(self.auth)
+        if alert.repeat:
+            headers["X-Cache"] = "no"
+        self.transport("POST", self.url, headers=headers, json_body=message)
+
+    def _sequence(self, ack_id):
+        return ack_id if ack_id and self.SEQUENCE.fullmatch(ack_id) else None
 
     def _answer(self, order_id):
         # The Windows app listens on the ack topic and takes an order id there as "answered", whoever sent it.
         self.transport("POST", self.url, headers=self.auth, json_body={"topic": self.ack_topic, "message": order_id})
+        sequence = self._sequence(order_id)
+        if sequence:    # take the order's notification off the phone, now or when it next connects
+            try:
+                self.transport("DELETE", f"{self.url.rstrip('/')}/{self.topic}/{sequence}", headers=self.auth)
+            except HttpError:
+                pass    # an older ntfy server has no delete; the ack above is what counts
 
     def closed(self, order_id):
         self._answer(order_id)      # delivered or cancelled: the countdown on screen must go away

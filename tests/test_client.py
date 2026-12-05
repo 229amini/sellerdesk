@@ -191,8 +191,50 @@ class NtfyClosing(unittest.TestCase):
         channel = Ntfy("http://ntfy", "https://public", "topic", "tk", transport=wire)
         channel.closed("o1")
         channel.acked("o2")
-        self.assertEqual([c[2]["json_body"] for c in wire.calls],
-                         [{"topic": "topic-ack", "message": "o1"}, {"topic": "topic-ack", "message": "o2"}])
+        posts = [c[2]["json_body"] for c in wire.calls if c[0] == "POST"]
+        self.assertEqual(posts, [{"topic": "topic-ack", "message": "o1"}, {"topic": "topic-ack", "message": "o2"}])
+
+    def test_a_closed_or_answered_order_leaves_the_phone(self):
+        wire = Wire()
+        channel = Ntfy("http://ntfy/", "https://public", "topic", "tk", transport=wire)
+        channel.closed("o1")
+        channel.acked("o2")
+        deletes = [c[1] for c in wire.calls if c[0] == "DELETE"]
+        self.assertEqual(deletes, ["http://ntfy/topic/o1", "http://ntfy/topic/o2"])
+
+    def test_a_server_without_delete_still_gets_the_ack(self):
+        wire = Wire("", HttpError(404, "u", ""))
+        Ntfy("http://ntfy", "https://public", "topic", "tk", transport=wire).closed("o1")
+        self.assertEqual(wire.calls[0][2]["json_body"], {"topic": "topic-ack", "message": "o1"})
+
+    def test_an_id_ntfy_cannot_take_is_not_used_as_a_sequence(self):
+        wire = Wire()
+        channel = Ntfy("http://ntfy", "https://public", "topic", "tk", transport=wire)
+        channel.send(Alert("order", 5, "New order", "Gold", None, "a/b c"))
+        channel.closed("a/b c")
+        self.assertNotIn("sequence_id", wire.calls[0][2]["json_body"])
+        self.assertEqual([c[0] for c in wire.calls], ["POST", "POST"])
+
+
+class NtfyOffline(unittest.TestCase):
+    """A phone offline for an hour must not get sixty copies of the same alarm when it comes back."""
+
+    def test_repeats_are_not_stored_for_offline_phones(self):
+        wire = Wire()
+        channel = Ntfy("http://ntfy", "https://public", "topic", "tk", transport=wire)
+        channel.send(ALERT)
+        channel.send(Alert("order", 5, "New order", "Gold", None, "o1", repeat=True))
+        first, repeat = (c[2]["headers"] for c in wire.calls)
+        self.assertNotIn("X-Cache", first)
+        self.assertEqual((repeat["X-Cache"], repeat["Authorization"]), ("no", "Bearer tk"))
+
+    def test_one_order_keeps_one_notification(self):
+        wire = Wire()
+        channel = Ntfy("http://ntfy", "https://public", "topic", "tk", transport=wire)
+        channel.send(ALERT)
+        channel.send(Alert("notice", 3, "News", "text"))
+        self.assertEqual(wire.calls[0][2]["json_body"]["sequence_id"], "o1")
+        self.assertNotIn("sequence_id", wire.calls[1][2]["json_body"])
 
 
 if __name__ == "__main__":
