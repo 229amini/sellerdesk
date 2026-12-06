@@ -2127,7 +2127,7 @@ const reqDraft = {};        // request id -> { price, delivery }
 
 const reqData = () => (state.requests && state.requests.data) || null;
 const reqNow = () => Date.now() / 1000;
-const reqOpen = r => r.state === 'Active' && !r.spam && !r.hidden && !r.skipped && !r.ruleSkip;
+const reqOpen = r => r.state === 'Active' && !r.spam && !r.hidden && !r.skipped && !r.ruleSkip && !r.blocked;   // blocked ones live under Blocked only
 const reqSkipped = r => !!(r.skipped || r.ruleSkip) && !r.spam && !r.hidden;   // by you, or by your rules
 const reqHow = new Set();   // cards showing how their price was worked out
 const reqLost = r => !!(r.mine && r.mine.state === 'OfferLost');

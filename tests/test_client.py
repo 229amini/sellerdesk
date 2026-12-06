@@ -55,6 +55,13 @@ class Client(unittest.TestCase):
         client.orders("Disputed")
         self.assertEqual(sum("token" in call[1] for call in wire.calls), 1)
 
+    def test_orders_page_past_fifty(self):
+        first = json.dumps({"results": [RAW_ORDER] * 50, "nextPageCursor": "c2"})
+        second = json.dumps({"results": [dict(RAW_ORDER, id="last")], "nextPageCursor": None})
+        wire = Wire(TOKEN, first, second)
+        self.assertEqual(len(self.client(wire).orders("Paid")), 51)
+        self.assertIn("cursorValue=c2", wire.calls[-1][1])
+
     def test_retries_once_on_401(self):
         wire = Wire(TOKEN, HttpError(401, "u", ""), TOKEN, json.dumps({"results": [RAW_ORDER]}))
         self.assertEqual(len(self.client(wire).orders("Paid")), 1)

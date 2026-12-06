@@ -490,13 +490,32 @@ namespace SellerDesk
         /// <summary>Orders that still need you, which a walk of recent orders may have passed.</summary>
         public List<SoldOrder> OpenOrders() => OrdersIn("Paid").Concat(OrdersIn("Disputed")).ToList();
 
-        private List<SoldOrder> OrdersIn(string state) =>
-            List(Read(Sold + "/seller/orders", new Dictionary<string, string>
+        /// <summary>Every order in this state, page after page: past one page, the rest would never show.</summary>
+        private List<SoldOrder> OrdersIn(string state)
+        {
+            var orders = new List<SoldOrder>();
+            var cursor = "";
+            for (var page = 0; page < 6; page++)
             {
-                ["displayFilter"] = "DisplaySellingOrders",
-                ["orderState"] = state,
-                ["pageSize"] = PageSize.ToString(),
-            }, true), "results").Select(ToOrder).ToList();
+                var query = new Dictionary<string, string>
+                {
+                    ["displayFilter"] = "DisplaySellingOrders",
+                    ["orderState"] = state,
+                    ["pageSize"] = PageSize.ToString(),
+                };
+                if (cursor.Length > 0)
+                {
+                    query["pageDirection"] = "Next";
+                    query["cursorValue"] = cursor;
+                }
+                var reply = Read(Sold + "/seller/orders", query, true);
+                var rows = List(reply, "results").Select(ToOrder).ToList();
+                orders.AddRange(rows);
+                cursor = Text(reply, "nextPageCursor");
+                if (rows.Count == 0 || cursor.Length == 0) break;
+            }
+            return orders;
+        }
 
         /// <summary>Newest first, back to the given day. The sales export can't tell offers apart, so this can.</summary>
         public List<SoldOrder> RecentOrders(DateTime since)
@@ -877,7 +896,10 @@ namespace SellerDesk
         {
             get
             {
-                lock (holdLock) return holdUntil;
+                DateTime own;
+                lock (holdLock) own = holdUntil;
+                var shared = SharedHold();
+                return shared > own ? shared : own;
             }
         }
 
@@ -914,12 +936,44 @@ namespace SellerDesk
                 var now = DateTime.UtcNow;
                 DateTime held;
                 lock (holdLock) held = holdUntil;
+                var shared = SharedHold();
+                if (shared > held) held = shared;
                 var ready = nextCall > held ? nextCall : held;
                 if (ready < now) ready = now;
                 nextCall = ready.AddMilliseconds(CallGapMs);
                 wait = ready - now;
             }
             if (wait > TimeSpan.Zero) Thread.Sleep(wait);
+        }
+
+        // The alarm process runs its own market watch, with its own Market. Eldorado limits by address, so a
+        // hold one process is told about must hold the other too: it is left in a small file both read.
+        private static string HoldPath => Path.Combine(Config.Home, "eldorado-hold.txt");
+
+        private static DateTime SharedHold()
+        {
+            try
+            {
+                return File.Exists(HoldPath) && long.TryParse(File.ReadAllText(HoldPath), NumberStyles.Integer, CultureInfo.InvariantCulture, out var ticks)
+                    ? new DateTime(ticks, DateTimeKind.Utc) : DateTime.MinValue;
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException || error is ArgumentOutOfRangeException)
+            {
+                return DateTime.MinValue;
+            }
+        }
+
+        private static void ShareHold(DateTime until)
+        {
+            try
+            {
+                if (until <= SharedHold()) return;
+                Directory.CreateDirectory(Config.Home);
+                File.WriteAllText(HoldPath, until.Ticks.ToString(CultureInfo.InvariantCulture));
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+            }
         }
 
         /// <summary>Eldorado's reply as a dictionary; a reply that isn't the JSON object expected is a MarketError.</summary>
@@ -972,6 +1026,7 @@ namespace SellerDesk
                     var seconds = int.TryParse(response.Headers["Retry-After"], out var told) ? told : DefaultHoldSeconds;
                     var until = DateTime.UtcNow.AddSeconds(seconds);
                     lock (holdLock) if (until > holdUntil) holdUntil = until;   // a shorter answer never cuts a longer hold
+                    ShareHold(until);
                     Config.Log($"eldorado 429 on {method} {path}: holding {seconds} s");
                 }
                 using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))

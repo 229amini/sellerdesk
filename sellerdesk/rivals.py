@@ -389,6 +389,14 @@ class RivalWatch:
         oldest = (self._now() - timedelta(days=KEEP_DAYS)).strftime("%Y-%m-%d")
         for day in [d for d in self._data["days"] if d < oldest]:
             del self._data["days"][day]
+        # Names only for keys still listed or still in the kept days: retyped bundle titles would grow it forever.
+        used = {entry[2] for stock in self._data["stock"].values() for entry in stock.values() if len(entry) > 2}
+        for record in self._data["days"].values():
+            used.update(record.get("items") or {})
+            used.update(record.get("mine") or {})
+            for keys in (record.get("shops") or {}).values():
+                used.update(keys)
+        self._data["names"] = {key: name for key, name in self._data["names"].items() if key in used}
 
     def top_pass(self) -> None:
         """Adds the first TOP_PER_KIND shops of each item type, in the order buyers see them."""

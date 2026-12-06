@@ -198,7 +198,7 @@ namespace SellerDesk
                 try
                 {
                     process.Kill();
-                    process.WaitForExit(3000);
+                    process.WaitForExit(10000);
                 }
                 catch (Exception error) when (error is InvalidOperationException || error is System.ComponentModel.Win32Exception)
                 {

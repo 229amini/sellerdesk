@@ -109,6 +109,14 @@ class Watch(unittest.TestCase):
                          (4, 75, 10, 120, 99.8))
         self.assertGreater(9_000_000, FAKE_STOCK)
 
+    def test_names_of_retitled_bundles_do_not_pile_up(self):
+        self.add_shop("rival")
+        for n in range(5):   # the seller retypes the bundle title every pass, nothing sells
+            self.api.shops["rival"] = [row("o1", "rival", 10, 1.0, item="Bundle", item_id="", title=f"PvP Bundle v{n}")]
+            self.watch.watch_pass()
+        names = self.watch._data["names"]
+        self.assertEqual(len(names), 1)   # only the title still listed; without pruning, all five
+
     def test_bundles_count_items_not_offer_units(self):
         self.add_shop("rival")
         self.api.shops["rival"] = [row("o1", "rival", 10, 1.0, item="Assorted Seeds", item_id="30-1",

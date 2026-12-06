@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.19.2
+
+- More than 50 orders waiting at once now all show and all ring. The app and the server used to read only the first page of paid and disputed orders.
+- When Eldorado asks for fewer requests, the alarm's market watch and the dashboard now both wait. Each used to keep its own wait, so one could keep calling while the other was held.
+- After an update, the new alarm waits for the old one to close instead of quitting. Rarely, an update used to leave no alarm running until the next sign-in.
+- Requests from a buyer you blocked show only under Blocked, never in To answer.
+- Server: the list of item names behind Opportunities no longer grows forever when shops retype their bundle titles.
+
 ## 1.19.1
 
 - Sales, 90 days works again. Eldorado now refuses a 90-day range for cleared money, so the app reads it in 30-day pieces. Before, the 90-day view showed an error.

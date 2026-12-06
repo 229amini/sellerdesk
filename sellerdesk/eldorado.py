@@ -162,10 +162,20 @@ class EldoradoClient:
             self._authenticate()
             return self._transport(method, url, headers={"Authorization": f"Bearer {self._token}"})
 
-    def orders(self, state: str) -> list[Order]:
-        reply = json.loads(self._call("GET", "/api/v1/orders/me/seller/orders",
-                                      {"orderState": state, "pageSize": 50}) or "{}")
-        return [Order.from_api(raw, self.base_url) for raw in reply.get("results") or []]
+    def orders(self, state: str, pages: int = 6) -> list[Order]:
+        """Every order in this state, page after page: past 50 paid orders, the rest would get no alarm."""
+        found, cursor = [], ""
+        for _ in range(pages):
+            params = {"orderState": state, "pageSize": 50}
+            if cursor:
+                params.update(pageDirection="Next", cursorValue=cursor)
+            reply = json.loads(self._call("GET", "/api/v1/orders/me/seller/orders", params) or "{}")
+            rows = reply.get("results") or []
+            found.extend(Order.from_api(raw, self.base_url) for raw in rows)
+            cursor = reply.get("nextPageCursor") or ""
+            if not rows or not cursor:
+                break
+        return found
 
     def find_requests(self, request_ids, pages: int = 4) -> dict[str, str]:
         """Pages read and unread notifications for the given requests (one status per call)."""

@@ -103,8 +103,7 @@ namespace SellerDesk
 
         private static void Alarm(bool welcome)
         {
-            instance = new Mutex(false, @"Local\SellerDesk", out var createdNew);
-            if (!createdNew) return;
+            if (!Claim(@"Local\SellerDesk")) return;
             Run(window =>
             {
                 var config = Config.Load();
@@ -131,10 +130,28 @@ namespace SellerDesk
             });
         }
 
+        /// <summary>
+        /// One alarm and one dashboard per user. An update kills the old ones and starts the new ones at once, and
+        /// a killed process can hold its mutex a moment longer, so the new one waits up to 15 s for it before it
+        /// decides another copy is really running. It used to quit at once and leave no alarm at all.
+        /// </summary>
+        private static bool Claim(string name)
+        {
+            instance = new Mutex(true, name, out var createdNew);
+            if (createdNew) return true;
+            try
+            {
+                return instance.WaitOne(TimeSpan.FromSeconds(15));
+            }
+            catch (AbandonedMutexException)
+            {
+                return true;   // the old copy died holding it, which hands it over
+            }
+        }
+
         private static void Dashboard()
         {
-            instance = new Mutex(false, @"Local\SellerDeskDashboard", out var createdNew);
-            if (!createdNew) return;
+            if (!Claim(@"Local\SellerDeskDashboard")) return;
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             Watch(app);
             app.Startup += (_, __) =>
