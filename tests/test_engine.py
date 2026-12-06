@@ -391,3 +391,19 @@ class RequestOrders(Harness):
         self.api.find_requests = lambda ids: (_ for _ in ()).throw(OSError("down"))
         self.engine.tick()
         self.assertNotIn("q4", self.engine.state["requests"])
+
+
+class StateFile(unittest.TestCase):
+    def test_a_damaged_state_file_is_set_aside(self):
+        import os
+        import tempfile
+        from sellerdesk.engine import load_state, save_state
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "state.json")
+            with open(path, "w", encoding="utf-8") as file:
+                file.write('{"half": ')
+            self.assertEqual(load_state(path), {})
+            self.assertFalse(os.path.exists(path))
+            self.assertTrue(any(name.startswith("state.json.bad-") for name in os.listdir(folder)))
+            save_state(path, {"a": 1})
+            self.assertEqual(load_state(path), {"a": 1})

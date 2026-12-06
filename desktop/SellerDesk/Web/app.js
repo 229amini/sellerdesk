@@ -90,6 +90,8 @@ function morph(old, next) {
   for (const { name } of [...old.attributes]) if (!next.hasAttribute(name)) old.removeAttribute(name);
   for (const { name, value } of [...next.attributes]) if (old.getAttribute(name) !== value) old.setAttribute(name, value);
   if ((old.nodeName === 'INPUT' || old.nodeName === 'TEXTAREA') && old !== editing && old.value !== next.value) old.value = next.value;
+  // A reused tick box takes the new item's tick, not the one the last item had.
+  if (old.nodeName === 'INPUT' && (old.type === 'checkbox' || old.type === 'radio') && old.checked !== next.checked) old.checked = next.checked;
   if (flipped) flip(old);
 
   const keyed = new Map();
@@ -237,7 +239,7 @@ function choice(attrs, items, value) {
 
 function topBar() {
   const open = openOrders().length;
-  const unassigned = state.finance && state.finance.ready ? sales90().filter(o => leftOf(o) > UNIT_EPS).length : null;
+  const unassigned = state.finance && state.finance.ready ? finOpenOrders().length : null;
   const tabs = [['home', 'Home', null], ['offers', 'Offers', state.offers.filter(isLive).length], ['orders', 'Orders', open], ['requests', 'Requests', reqCount()], ['rivals', ['Opportunities', 'Ideas'], oppCount()], ['sales', 'Sales', null], ['customers', 'Customers', null], ['finance', 'Finance', unassigned], ['insights', 'Insights', null]];
   // A long label carries a short one for narrow windows, so the last tabs stay in sight.
   const named = label => Array.isArray(label) ? [h('span', { class: 'long' }, label[0]), h('span', { class: 'short' }, label[1])] : label;
@@ -455,7 +457,7 @@ function priceBand(o) {
   return h('section', { class: 'band-card' },
     h('h3', {}, `What other sellers sold it for this week, ${plural(p.sales, 'sale')}`),
     h('p', { class: 'band-size' }, 'Prices for ',
-      h('input', { class: 'size', 'data-bundle': o.id, value: String(p.size || 1), inputmode: 'numeric', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Items in one unit of your offer', title: 'How many items one unit of your offer holds. Other sellers\' prices are worked out per item and shown for this many.' }),
+      h('input', { class: 'size', 'data-bundle': o.id, 'data-key': 'size:' + o.id, value: String(p.size || 1), inputmode: 'numeric', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Items in one unit of your offer', title: 'How many items one unit of your offer holds. Other sellers\' prices are worked out per item and shown for this many.' }),
       (p.size || 1) === 1 ? ' item' : ' items',
       h('small', {}, p.sizeYours ? 'set by you' : 'from your title')),
     h('div', {
@@ -602,7 +604,7 @@ function profitBox(o) {
   const cost = costOf(o), keep = keepAt(o, o.livePrice), fee = Math.round(feeOf(o) * 100);
   return h('section', { class: 'profit' },
     h('label', {}, h('span', {}, 'What one unit costs you'),
-      h('input', { class: 'cost', 'data-cost': o.id, 'data-title': o.title, value: cost === null ? '' : String(cost), placeholder: 'Not set',
+      h('input', { class: 'cost', 'data-cost': o.id, 'data-key': 'cost:' + o.id, 'data-title': o.title, value: cost === null ? '' : String(cost), placeholder: 'Not set',
         inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false', title: 'What you pay for one unit of this offer. Press Enter to save, clear it to remove.' })),
     cost === null
       ? h('p', { class: 'hint' }, `Add it to see what you keep after the ${fee}% fee.`)
@@ -614,7 +616,7 @@ function bulkPanel() {
   const games = [...new Map(state.offers.filter(o => o.listed).map(o => [o.gameId, o.game])).entries()];
   if (!bulk.game || !games.some(([id]) => id === bulk.game)) bulk.game = games.length ? games[0][0] : '';
   const targets = state.offers.filter(o => o.listed && o.gameId === bulk.game);
-  const percent = parseFloat(bulk.percent);
+  const percent = parseFloat(String(bulk.percent).replace(',', '.'));   // "-2,5" is -2.5, not -2
   const valid = Number.isFinite(percent) && percent !== 0 && Math.abs(percent) <= MAX_BULK;
   const example = targets[0];
   const offers = targets.length === 1 ? '1 offer' : `${targets.length} offers`;
@@ -661,6 +663,8 @@ function dueCell(o) {
 function ordersPage() {
   const list = shownOrders();
   const pick = list.find(o => o.id === pickedOrder) || list[0] || null;
+  // A confirm armed for one order must never carry over to the next one the panel moves to.
+  if ((pick ? pick.id : null) !== pickedOrder) asking = null;
   pickedOrder = pick ? pick.id : null;
   return [
     h('div', { class: 'bar' }, segment('Show orders', [['open', `To do ${openOrders().length}`], ['all', 'Last 30 days']], ordersShown, 'ordersShown'),
@@ -675,7 +679,7 @@ function ordersPage() {
           class: pick && o.id === pick.id ? 'on' : null, 'aria-selected': String(!!pick && o.id === pick.id),
         },
           h('td', {}, dueCell(o)), h('td', {}, h('div', { class: 'it' }, orderPicture(o), h('b', { title: o.title }, o.title))), h('td', {}, o.buyer, buyerNote(o.buyer) ? h('small', { class: 'buyer-tag', title: buyerNote(o.buyer) }, buyerNote(o.buyer)) : null), h('td', {}, o.quantity), h('td', { class: 'each' }, o.each), h('td', {}, o.total),
-          h('td', {}, o.state), h('td', { class: o.review === 'Negative' ? 'bad' : null }, o.review))))))
+          h('td', {}, o.state === 'Disputed' ? h('span', { class: 'pill warn' }, 'Disputed') : o.state), h('td', { class: o.review === 'Negative' ? 'bad' : null }, o.review))))))
         : h('p', { class: 'empty' }, orderFilter.trim() ? `No orders for “${orderFilter.trim()}” here.` : ordersShown === 'open' ? 'Nothing to deliver right now.' : 'Reading your orders.')),
       pick ? orderPanel(pick) : null)];
 }
@@ -686,7 +690,8 @@ function orderPanel(o) {
     h('div', { class: 'head' }, orderPicture(o), h('div', {}, h('h2', {}, o.title))),
     h('dl', { class: 'facts' }, facts.concat(askedFacts(o)).filter(([, value]) => value).map(([label, value]) => [h('dt', {}, label), h('dd', {}, value)])),
     ledger() && o.buyer ? h('label', { class: 'buyer-note' }, h('span', {}, `Your note on ${o.buyer}`),
-      h('textarea', { 'data-buyer-note': o.buyer, rows: 2, maxlength: 300, placeholder: 'Like: big orders, or slow to reply. Every PC sees it.', spellcheck: 'false' }, buyerNote(o.buyer))) : null,
+      // Keyed by buyer: a note being typed must not move to the next buyer when the panel changes order.
+      h('textarea', { 'data-buyer-note': o.buyer, 'data-key': 'note:' + o.buyer.toLowerCase(), rows: 2, maxlength: 300, placeholder: 'Like: big orders, or slow to reply. Every PC sees it.', spellcheck: 'false' }, buyerNote(o.buyer))) : null,
     o.state === 'Paid' ? orderActions() : null,
     h('p', { class: 'note', role: 'status' }, o.note),
     h('div', { class: 'acts' }, h('button', { type: 'button', class: 'line', 'data-do': 'openOnSite' }, 'Open on Eldorado')));
@@ -1079,6 +1084,58 @@ const UNIT_EPS = 1e-6;
 const roundUnits = n => Math.round((Number(n) || 0) * 1e6) / 1e6;
 const leftOf = o => roundUnits(o.quantity - assignedUnits(o));
 const fmtUnits = n => String(Math.round((Number(n) || 0) * 1e4) / 1e4);
+// Big unit counts read better grouped: 210,074.3 rather than 210074.3.
+const fmtCount = n => (Math.round((Number(n) || 0) * 1e4) / 1e4).toLocaleString('en-US', { maximumFractionDigits: 4 });
+
+// An order given away with one click leaves "To assign" at once, before the server answers, so the next one
+// can be done straight away. It comes back if the save fails: the mark goes when the app's write queue is idle.
+const assignPending = {};      // orderId -> when it was sent
+function settlePending() {
+  for (const [id, at] of Object.entries(assignPending)) if (!state.finance.busy && Date.now() - at > 1500) delete assignPending[id];
+}
+const finOpenOrders = () => sales90().filter(o => leftOf(o) > UNIT_EPS && !assignPending[o.id]);
+
+// The last thing given away, for the Undo toast.
+let financeUndo = null;        // { text, order, shares, until }
+
+// Whose an item usually is: the people who got the last orders of the same item, newest counting most,
+// then whoever got orders in the last 30 days. The ranking is worked out once per ledger.
+let rankMemo = { book: null, byTitle: null, recent: null };
+const titleKey = t => String(t || '').trim().toLowerCase();
+function rankBook() {
+  const book = ledger();
+  if (rankMemo.book === book) return rankMemo;
+  const byTitle = {}, recent = {};
+  const since = Date.now() - 30 * 864e5;
+  for (const [id, x] of Object.entries(book ? book.orders : {})) {
+    if (!x.shares || !x.shares.length) continue;
+    (byTitle[titleKey(x.title)] = byTitle[titleKey(x.title)] || []).push({ id, placed: Date.parse(x.placed) || 0, shares: x.shares });
+    if ((Date.parse(x.placed) || 0) >= since) for (const s of x.shares) recent[s.person] = (recent[s.person] || 0) + 1;
+  }
+  for (const list of Object.values(byTitle)) list.sort((a, b) => b.placed - a.placed);
+  rankMemo = { book, byTitle, recent };
+  return rankMemo;
+}
+function rankedPeople(o) {
+  const list = people(false);
+  const { byTitle, recent } = rankBook();
+  const same = (byTitle[titleKey(o.title)] || []).filter(x => x.id !== o.id).slice(0, 8);
+  const score = {};
+  same.forEach((x, i) => {
+    const total = x.shares.reduce((a, s) => a + s.units, 0) || 1;
+    for (const s of x.shares) score[s.person] = (score[s.person] || 0) + 100 * s.units / total / (1 + i / 4);
+  });
+  const ranked = list.map((p, i) => ({ p, i, s: (score[p.id] || 0) + (recent[p.id] || 0) / 1000 }))
+    .sort((a, b) => b.s - a.s || a.i - b.i).map(r => r.p);
+  let usual = null;
+  if (same.length >= 2 && ranked.length && score[ranked[0].id]) {
+    const got = same.filter(x => x.shares.some(s => s.person === ranked[0].id)).length;
+    if (got / same.length >= 0.6) usual = { id: ranked[0].id, got, of: same.length };
+  }
+  return { ranked, usual };
+}
+// People shown as buttons on a To assign row (fewer on a narrow window); the rest sit in "more".
+const chipCount = () => innerWidth <= 1240 ? 3 : 5;
 const fmtPercent = n => String(Math.round((Number(n) || 0) * 100) / 100);
 // What the buyer filled in on a request order, label by label, as the order page on Eldorado shows it.
 const askedFacts = o => (o && o.asked ? o.asked : []).filter(r => r && r[1]);
@@ -1087,7 +1144,7 @@ const sales90 = () => state.orders.filter(o => o.sale && o.placed >= Date.now() 
 
 function financeOrders() {
   const list = sales90();
-  if (financeShown === 'open') return list.filter(o => leftOf(o) > UNIT_EPS);
+  if (financeShown === 'open') return finOpenOrders();
   if (financeShown === 'people') return [];
   return list;
 }
@@ -1110,6 +1167,15 @@ const unitsOf = (o, person) => ((ledgerOrder(o.id) || {}).shares || []).filter(s
 const draftSeen = {};
 const changedOf = record => (record && record.changed) || 0;
 
+function sameAsLedger(id, draft) {
+  const held = {};
+  for (const s of (ledgerOrder(id) || { shares: [] }).shares) held[s.person] = roundUnits((held[s.person] || 0) + s.units);
+  const typed = {};
+  for (const [person, n] of Object.entries(draft)) if (Number(n) > 0) typed[person] = roundUnits(n);
+  const keys = new Set([...Object.keys(held), ...Object.keys(typed)]);
+  return [...keys].every(k => Math.abs((held[k] || 0) - (typed[k] || 0)) < UNIT_EPS);
+}
+
 function draftFor(o) {
   if (!assignDraft[o.id]) {
     const l = ledgerOrder(o.id);
@@ -1125,8 +1191,8 @@ function personCard(p) {
   const on = financePick && financePick.kind === 'person' && financePick.id === p.id;
   return h('button', { type: 'button', class: on ? 'person on' : 'person', 'data-do': 'pickPerson', 'data-value': p.id, 'data-key': 'p' + p.id },
     h('span', { class: 'avatar', 'aria-hidden': 'true' }, p.name.slice(0, 1).toUpperCase()),
-    h('span', { class: 'who' }, h('b', {}, p.name), h('small', {}, `${plural(Number(fmtUnits(b.units)), 'unit')}, earned ${dollars(b.earned)}`)),
-    h('span', { class: b.balance > 0.004 ? 'owed' : 'owed clear' }, h('small', {}, b.balance > 0.004 ? 'You owe' : 'Settled'), dollars(Math.abs(b.balance))));
+    h('span', { class: 'who' }, h('b', {}, p.name), h('small', {}, `${fmtCount(b.units)} ${Number(fmtUnits(b.units)) === 1 ? 'unit' : 'units'}, earned ${dollars(b.earned)}`)),
+    h('span', { class: b.balance > 0.004 ? 'owed' : b.balance < -0.004 ? 'owed ahead' : 'owed clear' }, h('small', {}, b.balance > 0.004 ? 'You owe' : b.balance < -0.004 ? 'Paid ahead' : 'Settled'), dollars(Math.abs(b.balance))));
 }
 
 function sharesCell(o) {
@@ -1138,16 +1204,25 @@ function sharesCell(o) {
 }
 
 // One click gives every unit still unassigned to that person and saves; Split opens the panel for anything finer.
-function assignCell(o) {
+// The people who usually own this item come first, the usual one marked; everyone else is under "more".
+// On the picked row, keys 1 to 5 press the buttons.
+function assignCell(o, picked) {
   const l = ledgerOrder(o.id);
   const left = leftOf(o);
+  const partial = !!(l && l.shares.length);
+  const { ranked, usual } = rankedPeople(o);
+  const shown = ranked.slice(0, ranked.length > chipCount() + 1 ? chipCount() : ranked.length), rest = ranked.slice(shown.length);
+  const what = `${left === o.quantity ? 'all' : 'the other'} ${plural(Number(fmtUnits(left)), 'unit')}`;
   return h('div', { class: 'give' },
-    l && l.shares.length ? l.shares.map(s => h('span', { class: 'pill' }, `${personName(s.person)} ${fmtUnits(s.units)}`)) : null,
-    people(false).map(p => h('button', {
-      type: 'button', class: 'chip', 'data-do': 'quickAssign', 'data-order': o.id, 'data-person': p.id,
-      title: `Give ${left === o.quantity ? 'all' : 'the other'} ${plural(Number(fmtUnits(left)), 'unit')} to ${p.name} and save`,
-    }, l && l.shares.length ? `Rest to ${p.name}` : p.name)),
-    h('button', { type: 'button', class: 'chip quiet', 'data-do': 'pickFinOrder', 'data-order': o.id }, 'Split'));
+    partial ? l.shares.map(s => h('span', { class: 'pill' }, `${personName(s.person)} ${fmtUnits(s.units)}`)) : null,
+    shown.map((p, i) => h('button', {
+      type: 'button', class: usual && usual.id === p.id ? 'chip usual' : 'chip', 'data-do': 'quickAssign', 'data-order': o.id, 'data-person': p.id,
+      title: `Give ${what} to ${p.name} and save` + (usual && usual.id === p.id ? `. They got ${usual.got} of the last ${usual.of} orders of this item.` : ''),
+      'data-key': 'g' + p.id,
+    }, picked ? h('kbd', { 'aria-hidden': 'true' }, String(i + 1)) : null, partial ? `Rest to ${p.name}` : p.name)),
+    rest.length ? h('select', { class: 'chip more', 'data-fin': 'giveOther', 'data-order': o.id, 'data-do': 'stay', 'aria-label': `Give ${what} to someone else`, 'data-key': 'more' },
+      h('option', { value: '' }, `+${rest.length}`), rest.map(p => h('option', { value: p.id }, p.name))) : null,
+    h('button', { type: 'button', class: 'chip quiet', 'data-do': 'pickFinOrder', 'data-order': o.id, 'data-key': 'split' }, 'Split'));
 }
 
 // Per person: one column each, so a wrong assignment is visible at a glance and one click away from a fix.
@@ -1220,12 +1295,14 @@ function shareEditor(o, withAsked) {
           h('button', { type: 'button', class: 'tool', 'data-do': 'giveAll', 'data-value': p.id, title: `All of the order to ${p.name}` }, 'All'),
           h('button', { type: 'button', class: 'tool', 'data-do': 'giveRest', 'data-value': p.id, title: `What nobody has yet, to ${p.name}` }, 'Rest'),
           h('button', { type: 'button', class: 'tool', 'data-do': 'giveHalf', 'data-value': p.id, title: `Half of the order, ${plural(o.quantity / 2, 'unit')}, to ${p.name}` }, 'Half'))))),
-      h('p', { class: over ? 'note bad' : 'note' }, over
-        ? (percent ? `That's ${fmtPercent(total / o.quantity * 100)}%, more than the whole order.` : `That's ${fmtUnits(total)} units, the order has ${o.quantity}.`)
-        : (percent ? `${fmtPercent(total / o.quantity * 100)}% of the order assigned` : `${fmtUnits(total)} of ${o.quantity} units assigned`)),
-      h('div', { class: 'acts' },
-        h('button', { type: 'button', class: 'solid', 'data-do': 'saveShares', disabled: over || state.finance.busy }, 'Save'),
-        l ? h('button', { type: 'button', class: 'line', 'data-do': 'clearShares' }, 'Unassign') : null),
+      // The total and Save stay in view at the bottom of the panel, however many people there are.
+      h('div', { class: 'share-foot' },
+        h('p', { class: over ? 'note bad' : total >= o.quantity - UNIT_EPS ? 'note good' : 'note' }, over
+          ? (percent ? `That's ${fmtPercent(total / o.quantity * 100)}%, more than the whole order.` : `That's ${fmtUnits(total)} units, the order has ${o.quantity}.`)
+          : (percent ? `${fmtPercent(total / o.quantity * 100)}% of the order assigned` : `${fmtUnits(total)} of ${o.quantity} units assigned`)),
+        h('div', { class: 'acts' },
+          h('button', { type: 'button', class: 'solid', 'data-do': 'saveShares', disabled: over || sameAsLedger(o.id, draft) }, 'Save'),
+          l ? h('button', { type: 'button', class: 'line', 'data-do': 'clearShares' }, 'Unassign') : null)),
     ] : h('p', { class: 'insight' }, 'Add a person first.');
 }
 
@@ -1255,7 +1332,7 @@ function personList(p) {
           h('td', {}, theirs < o.quantity - UNIT_EPS ? `${fmtUnits(theirs)} of ${o.quantity}` : fmtUnits(theirs)),
           h('td', {}, dollars(o.net * theirs / Math.max(1, o.quantity)), o.netExact ? null : h('small', { class: 'quiet', title: 'Estimate until Eldorado clears the order' }, ' est')),
           h('td', {}, others.length ? h('div', { class: 'tags' }, others.map(s => h('span', { class: 'pill' }, `${personName(s.person)} ${fmtUnits(s.units)}`))) : h('span', { class: 'quiet' }, 'Nobody'))),
-        open ? h('tr', { class: 'fix-row', 'data-key': id + '-fix' }, h('td', { colspan: innerWidth <= 1100 ? 5 : 6 },   // style.css hides Buyer at 1100
+        open ? h('tr', { class: 'fix-row', 'data-key': id + '-fix' }, h('td', { colspan: innerWidth <= 1240 ? 5 : 6 },   // style.css hides Buyer at 1240
           h('div', { class: 'fix-box' }, shareEditor(order, true), h('p', { class: 'note', role: 'status' }, state.finance.note)))) : null].filter(Boolean);
       })))) : h('p', { class: 'hint' }, 'Nothing assigned to them yet.'));
 }
@@ -1372,6 +1449,13 @@ function financePage() {
   if (!state.finance.ready) return h('p', { class: 'empty' }, state.finance.note || 'Reading the ledger from your server.');
   const list = financeOrders();
   const open = sales90().filter(o => leftOf(o) > UNIT_EPS).length;
+  // An order that got fully assigned leaves "To assign"; the panel moves to the row that took its place
+  // (the next one), or closes when none are left.
+  if (financeShown === 'open' && financePick && financePick.kind === 'order') {
+    const at = list.findIndex(o => o.id === financePick.id);
+    if (at >= 0) financePick.at = at;
+    else { const next = list[Math.min(financePick.at || 0, list.length - 1)]; financePick = next ? { kind: 'order', id: next.id, at: list.indexOf(next) } : null; }
+  }
   if (!financePick || (financePick.kind === 'person' && !people(true).some(p => p.id === financePick.id))) financePick = list[0] ? { kind: 'order', id: list[0].id } : null;
   const byPerson = financeShown === 'people';
   const pickOrder = financePick && financePick.kind === 'order' ? state.orders.find(o => o.id === financePick.id) : null;
@@ -1393,7 +1477,7 @@ function financePage() {
     h('div', { class: side ? 'work' : 'work solo' },
       h('div', { class: 'list' }, pickPerson ? personList(pickPerson) : byPerson
         ? (people(false).length ? h('div', { class: 'person-cols' }, people(false).map(p => personColumn(p, pickOrder))) : h('p', { class: 'empty' }, 'Add a person first.'))
-        : list.length ? h('div', { class: 'scroll' }, h('table', { class: 'orders finance' },
+        : list.length ? h('div', { class: 'scroll' }, h('table', { class: financeShown === 'open' ? 'orders finance open' : 'orders finance' },
           h('colgroup', {}, ['placed', 'item', 'buyer', 'qty', 'total', 'whose'].map(c => h('col', { class: 'f-' + c }))),
           h('thead', {}, h('tr', {}, ['Placed', 'Order', 'Buyer', 'Qty', 'Total', financeShown === 'open' ? 'Give to' : 'Whose'].map(t => h('th', { scope: 'col' }, t)))),
           h('tbody', {}, list.map(o => h('tr', {
@@ -1401,7 +1485,7 @@ function financePage() {
             class: pickOrder && o.id === pickOrder.id ? 'on' : null,
           },
             h('td', { class: 'quiet' }, dayOf(o.placed)), h('td', {}, h('div', { class: 'it' }, orderPicture(o), h('b', {}, o.title))), h('td', {}, o.buyer),
-            h('td', {}, o.quantity), h('td', {}, o.total), h('td', {}, financeShown === 'open' ? assignCell(o) : sharesCell(o)))))))
+            h('td', {}, o.quantity), h('td', {}, o.total), h('td', {}, financeShown === 'open' ? assignCell(o, pickOrder && o.id === pickOrder.id) : sharesCell(o)))))))
           : h('p', { class: 'empty' }, financeShown === 'open' ? 'All assigned.' : 'No orders here.')),
       side)];
 }
@@ -1616,9 +1700,17 @@ function rivalsPage() {
 
 const PAGES = { home: homePage, offers: offersPage, orders: ordersPage, requests: requestsPage, rivals: rivalsPage, sales: salesPage, customers: customersPage, finance: financePage, insights: insightsPage };
 
+let sentTab = null;
+
 function draw() {
   document.body.dataset.theme = state.theme === 'light' ? 'light' : 'dark';
-  const next = h('div', { id: 'app' }, h('div', { class: 'shell' }, band(state.order), topBar(), attention(), PAGES[tab]()));
+  if (state.finance) settlePending();
+  // The app reads requests faster while that tab is open, so it hears of every way the tab changes.
+  if (tab !== sentTab) {
+    sentTab = tab;
+    send('tab', { value: tab });
+  }
+  const next = h('div', { id: 'app' }, h('div', { class: 'shell' }, band(state.order), topBar(), attention(), PAGES[tab]()), undoToast());
   morph(document.getElementById('app'), next);
   // The page's security policy refuses style attributes, but not styles set from script.
   for (const node of document.querySelectorAll('[data-height]')) node.style.height = node.dataset.height + '%';
@@ -1627,8 +1719,31 @@ function draw() {
   tick();
 }
 
+// After a one-click give: what went where, with Undo, for ten seconds. A failed save shows its reason instead.
+function undoToast() {
+  const u = financeUndo;
+  if (!u || Date.now() > u.until) return null;
+  const f = state.finance || {};
+  if (f.busy) u.sawBusy = true;
+  // Done once the app's write queue was seen busy and is idle again (or never got busy: refused at once).
+  const done = !f.busy && (u.sawBusy || Date.now() - (u.until - 10000) > 3000);
+  const failed = done && !!f.note && !/^(Order assigned|Order unassigned|Saved)/.test(f.note);
+  return h('div', { class: failed ? 'toast bad' : 'toast', role: 'status', 'data-key': 'toast' },
+    h('span', {}, failed ? f.note : (done ? 'Saved: ' : 'Saving: ') + u.text),
+    failed ? null : h('button', { type: 'button', class: 'line', 'data-do': 'financeUndo' }, 'Undo'),
+    h('button', { type: 'button', class: 'x', 'data-do': 'financeUndoClose', 'aria-label': 'Close' }, cross()));
+}
+
 // Only the clocks and ages change each second, so they skip the redraw.
 function tick() {
+  // The pending gives and the Undo toast both run out on the clock, which needs a redraw.
+  const pending = Object.keys(assignPending).length;
+  if (state.finance && pending) settlePending();
+  if ((pending && Object.keys(assignPending).length !== pending) || (financeUndo && Date.now() > financeUndo.until)) {
+    if (financeUndo && Date.now() > financeUndo.until) financeUndo = null;
+    draw();
+    return;
+  }
   for (const node of document.querySelectorAll('[data-ago]')) node.textContent = agoText();
   for (const node of document.querySelectorAll('[data-due]')) {
     const order = state.orders.find(o => o.id === node.dataset.due);
@@ -1649,7 +1764,6 @@ function editMessage(node, kind) {
 const CLICKS = {
   tab(target) {
     tab = target.dataset.value;
-    send('tab', { value: tab });   // the app reads requests faster while that tab is open
     bulk = null;
     draw();
   },
@@ -1819,12 +1933,32 @@ const CLICKS = {
     const shares = {};
     for (const s of l ? l.shares : []) shares[s.person] = (shares[s.person] || 0) + s.units;
     const left = roundUnits(o.quantity - Object.values(shares).reduce((a, n) => a + n, 0));
-    if (left <= UNIT_EPS) return;
+    if (left <= UNIT_EPS || assignPending[o.id]) return;
+    const before = l ? l.shares.map(s => ({ person: s.person, units: s.units })) : [];
     shares[target.dataset.person] = roundUnits((shares[target.dataset.person] || 0) + left);
     send('assign', { order: o.id, changed: changedOf(l), shares: Object.entries(shares).map(([person, units]) => ({ person, units })) });
     delete assignDraft[o.id];
     delete draftSeen[o.id];
+    assignPending[o.id] = Date.now();
+    financeUndo = { text: `${fmtUnits(left)} × ${o.title} to ${personName(target.dataset.person)}`, order: o.id, shares: before, until: Date.now() + 10000 };
+    draw();
   },
+  // Puts back the shares the order had before the last one-click give or Save. The app works out the
+  // order's revision when the undo's turn comes, after the give itself has landed.
+  financeUndo() {
+    const u = financeUndo;
+    if (!u) return;
+    send('assign', { order: u.order, changed: '', shares: u.shares });
+    delete assignPending[u.order];
+    financeUndo = null;
+    if (financeShown === 'open') financePick = { kind: 'order', id: u.order };
+    draw();
+  },
+  financeUndoClose() {
+    financeUndo = null;
+    draw();
+  },
+  stay() {},   // a control inside a clickable row that must not pick the row
   shareStep(target) {
     const o = fixOrder();
     if (!o) return;
@@ -1841,12 +1975,21 @@ const CLICKS = {
   },
   saveShares() {
     const id = fixOrderId();
-    if (!id) return;
-    const draft = assignDraft[id] || {};
-    const changed = id in draftSeen ? draftSeen[id] : changedOf(ledgerOrder(id));
-    send('assign', { order: id, changed, shares: Object.entries(draft).filter(([, n]) => Number(n) > 0).map(([person, units]) => ({ person, units: roundUnits(units) })) });
+    // Nothing to send when the split equals what the ledger holds: a double click lands its second click on
+    // the next order's panel, which must not save an empty split there.
+    if (!id || !assignDraft[id] || sameAsLedger(id, assignDraft[id])) return;
+    const draft = assignDraft[id];
+    const o = orderById(id);
+    const l = ledgerOrder(id);
+    const changed = id in draftSeen ? draftSeen[id] : changedOf(l);
+    const shares = Object.entries(draft).filter(([, n]) => Number(n) > 0).map(([person, units]) => ({ person, units: roundUnits(units) }));
+    send('assign', { order: id, changed, shares });
     delete assignDraft[id];
     delete draftSeen[id];
+    const total = shares.reduce((a, s) => a + s.units, 0);
+    if (o && financeShown === 'open' && financePick && financePick.kind === 'order' && total >= o.quantity - UNIT_EPS) assignPending[id] = Date.now();
+    if (o) financeUndo = { text: shares.length ? `${o.title}: ${shares.map(s => `${personName(s.person)} ${fmtUnits(s.units)}`).join(', ')}` : `${o.title} unassigned`, order: id, shares: l ? l.shares.map(s => ({ person: s.person, units: s.units })) : [], until: Date.now() + 10000 };
+    draw();
   },
   clearShares() {
     const id = fixOrderId();
@@ -1857,7 +2000,7 @@ const CLICKS = {
   },
   addPayment() {
     const b = balanceOf(financePick.id);
-    send('addPayment', { person: financePick.id, amount: finDraft.amount || (b.balance > 0 ? b.balance.toFixed(2) : ''), date: finDraft.date || localDay(Date.now()), note: finDraft.payNote });
+    send('addPayment', { person: financePick.id, amount: finDraft.amount.trim().replace(',', '.') || (b.balance > 0 ? b.balance.toFixed(2) : ''), date: finDraft.date || localDay(Date.now()), note: finDraft.payNote });
     finDraft.amount = finDraft.payNote = '';
   },
   // Pays what the picked days earned and records those days, so the next range starts after them.
@@ -1930,7 +2073,7 @@ const CLICKS = {
     draw();
   },
   bulkPriceYes() {
-    send('bulkPrice', { game: bulk.game, percent: parseFloat(bulk.percent) });
+    send('bulkPrice', { game: bulk.game, percent: parseFloat(String(bulk.percent).replace(',', '.')) });
     bulk.ask = null;
     draw();
   },
@@ -3245,6 +3388,8 @@ document.addEventListener('input', event => {
     editing = node;
     const [type, data] = editMessage(node, 'typed');
     send(type, data);
+  } else if (node.dataset.fin === 'giveOther') {
+    if (node.value) CLICKS.quickAssign({ dataset: { order: node.dataset.order, person: node.value } });
   } else if (node.dataset.fin) {
     editing = node;
     if (node.dataset.fin === 'units') {
@@ -3282,7 +3427,7 @@ document.addEventListener('change', event => {
     editing = null;
     const offer = state.offers.find(o => o.id === node.dataset.cost);
     const before = offer ? costOf(offer) : null;
-    if (node.value.trim() !== (before === null ? '' : String(before))) send('setCost', { offer: node.dataset.cost, title: node.dataset.title, cost: node.value });
+    if (node.value.trim() !== (before === null ? '' : String(before))) send('setCost', { offer: node.dataset.cost, title: node.dataset.title, cost: node.value.trim().replace(',', '.') });
   }
   else if (node.dataset.buyerNote !== undefined) {
     editing = null;
@@ -3391,6 +3536,27 @@ function moveSelection(key) {
   row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
+// To assign by keyboard: up and down move between orders, 1 to 5 give the picked one to that button's person.
+function financeKey(key) {
+  const list = financeOrders();
+  const at = list.findIndex(o => o.id === financePick.id);
+  if (key === 'ArrowDown' || key === 'ArrowUp') {
+    const next = list[Math.max(0, Math.min(at + (key === 'ArrowDown' ? 1 : -1), list.length - 1))];
+    if (!next) return;
+    financePick = { kind: 'order', id: next.id };
+    draw();
+    const row = document.querySelector(`.finance tr[data-key="${CSS.escape(next.id)}"]`);
+    if (row) row.scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  const o = list[at];
+  if (!o) return;
+  const ranked = rankedPeople(o).ranked;
+  const shown = ranked.length > chipCount() + 1 ? chipCount() : ranked.length;
+  const n = Number(key);
+  if (n <= shown) CLICKS.quickAssign({ dataset: { order: o.id, person: ranked[n - 1].id } });
+}
+
 document.addEventListener('keydown', event => {
   const node = event.target;
   const typing = node.tagName === 'INPUT' || node.tagName === 'SELECT';
@@ -3398,6 +3564,13 @@ document.addEventListener('keydown', event => {
   if (event.ctrlKey && ['=', '+', '-', '0'].includes(event.key)) {
     event.preventDefault();
     send('zoom', { step: event.key === '0' ? 0 : event.key === '-' ? -1 : 1 });
+  } else if (event.ctrlKey && event.key.toLowerCase() === 'z' && !typing && financeUndo) {
+    event.preventDefault();
+    CLICKS.financeUndo();
+  } else if (tab === 'finance' && financeShown === 'open' && !typing && !event.ctrlKey && !event.altKey
+    && financePick && financePick.kind === 'order' && (event.key === 'ArrowDown' || event.key === 'ArrowUp' || /^[1-9]$/.test(event.key))) {
+    event.preventDefault();
+    financeKey(event.key);
   } else if (event.ctrlKey && event.key.toLowerCase() === 'f') {
     event.preventDefault();
     if (tab !== 'offers' && tab !== 'orders') {
@@ -3428,7 +3601,9 @@ document.addEventListener('keydown', event => {
     draw();
   } else if (event.key === 'Escape') {
     editing = null;
-    send('cancel', { id: field ? rowOf(node) : selected });
+    // Esc drops an offer's unsent change only on Offers, from its row or its price and stock boxes.
+    // Elsewhere it just leaves the box: Esc in a Finance note once threw away a refused price change.
+    if (field || (tab === 'offers' && node.tagName === 'TR' && node.dataset.id)) send('cancel', { id: field ? rowOf(node) : selected });
     if (typing) node.blur();
   } else if (event.key === 'Enter' && node.tagName === 'TR' && node.dataset.id) {
     selected = node.dataset.id;

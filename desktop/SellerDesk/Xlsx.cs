@@ -117,7 +117,7 @@ namespace SellerDesk
                     return $"<c r=\"{at}\" s=\"4\"><v>{total.Value.ToString("R", CultureInfo.InvariantCulture)}</v></c>";
                 case DateTime moment:
                     // Excel counts days from 1899-12-30, in local time, which is what the seller reads.
-                    return $"<c r=\"{at}\" s=\"3\"><v>{moment.ToLocalTime().ToOADate().ToString("R", CultureInfo.InvariantCulture)}</v></c>";
+                    return $"<c r=\"{at}\" s=\"3\"><v>{(moment.Kind == DateTimeKind.Utc ? moment.ToLocalTime() : moment).ToOADate().ToString("R", CultureInfo.InvariantCulture)}</v></c>";
                 case int whole:
                     return $"<c r=\"{at}\"><v>{whole}</v></c>";
                 case double number:

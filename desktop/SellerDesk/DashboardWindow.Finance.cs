@@ -150,7 +150,13 @@ namespace SellerDesk
                 Told($"This order has {order.Quantity} units, so the shares can't add up to more.");
                 return;
             }
-            var seen = Seen(seenText, ledger != null && Part(ledger, "orders").TryGetValue(order.Id, out var held) ? held : null);
+            // Worked out when the write's turn comes: an Undo sent with no revision follows the give it undoes,
+            // and must use the revision that give left behind.
+            Func<long> seen = () =>
+            {
+                var book = ledger;
+                return Seen(seenText, book != null && Part(book, "orders").TryGetValue(order.Id, out var held) ? held : null);
+            };
             Change(() => hub.SaveOrder(order.Id, new Dictionary<string, object>
             {
                 ["title"] = order.Title,
@@ -160,10 +166,15 @@ namespace SellerDesk
                 ["currency"] = order.Currency,
                 ["category"] = order.Category,
                 ["shares"] = list,
-            }, seen), list.Count == 0 ? "Order unassigned" : "Order assigned");
+            }, seen()), list.Count == 0 ? "Order unassigned" : "Order assigned");
         }
 
-        /// <summary>Every write is followed by a fresh read, so the page shows the server's numbers, never a guess.</summary>
+        private readonly Queue<KeyValuePair<Func<Dictionary<string, object>>, string>> financeQueue = new Queue<KeyValuePair<Func<Dictionary<string, object>>, string>>();
+
+        /// <summary>
+        /// Every write is followed by a fresh read, so the page shows the server's numbers, never a guess. Writes
+        /// wait their turn: a click made while another save runs used to be dropped without a word.
+        /// </summary>
         private async void Change(Func<Dictionary<string, object>> call, string done)
         {
             if (hub == null)
@@ -171,30 +182,38 @@ namespace SellerDesk
                 Told("Finance needs your shared server. Add it in Settings, Eldorado key.");
                 return;
             }
-            if (financeBusy) return;
+            financeQueue.Enqueue(new KeyValuePair<Func<Dictionary<string, object>>, string>(call, done));
+            if (financeBusy) return;   // the running loop below picks it up
             financeBusy = true;
-            financeNote = "Saving";
-            Later();
-            try
+            string failed = null;
+            while (financeQueue.Count > 0)
             {
-                var fresh = await Task.Run(() =>
+                var next = financeQueue.Dequeue();
+                financeNote = financeQueue.Count > 0 ? $"Saving, {financeQueue.Count + 1} to go" : "Saving";
+                Later();
+                try
                 {
-                    call();
-                    return hub.Ledger();
-                });
-                ledger = fresh;
-                financeNote = done;
-            }
-            catch (MarketError error)
-            {
-                Config.Log("finance: " + error.Message);
-                financeNote = error.Message;
-                if (error.Status == 409)   // another PC saved first: show what it saved
+                    var fresh = await Task.Run(() =>
+                    {
+                        next.Key();
+                        return hub.Ledger();
+                    });
+                    ledger = fresh;
+                    financeNote = next.Value;
+                }
+                catch (Exception error) when (error is MarketError || error is InvalidOperationException || error is IOException)
                 {
-                    try { ledger = await Task.Run(() => hub.Ledger()); }
-                    catch (MarketError) { }
+                    Config.Log("finance: " + error.Message);
+                    failed = failed ?? error.Message;
+                    if (error is MarketError market && market.Status == 409)   // another PC saved first: show what it saved
+                    {
+                        try { ledger = await Task.Run(() => hub.Ledger()); }
+                        catch (MarketError) { }
+                    }
                 }
             }
+            // One failure in a run of saves stays on screen, even if later saves worked.
+            if (failed != null) financeNote = failed;
             financeBusy = false;
             Later();
         }

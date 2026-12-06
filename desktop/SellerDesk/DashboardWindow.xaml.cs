@@ -382,7 +382,14 @@ namespace SellerDesk
             var text = Config.ReadOrder();
             if (text == orderText) return;
             orderText = text;
-            order = text == null ? null : json.Deserialize<Dictionary<string, object>>(text);
+            try
+            {
+                order = text == null ? null : json.Deserialize<Dictionary<string, object>>(text);
+            }
+            catch (Exception error) when (error is ArgumentException || error is InvalidOperationException)
+            {
+                order = null;   // caught half-written; the next read gets the whole file
+            }
             Later();
         }
 
@@ -516,7 +523,7 @@ namespace SellerDesk
         }
 
         /// <summary>Addresses arrive through ntfy and Eldorado, so only Eldorado's own pages open from here.</summary>
-        private static void OpenLink(string link)
+        internal static void OpenLink(string link)
         {
             if (string.IsNullOrEmpty(link)) return;
             if (link.StartsWith("/", StringComparison.Ordinal)) link = "https://www.eldorado.gg" + link;
@@ -730,6 +737,15 @@ namespace SellerDesk
                         Later();
                     });
                 }
+                catch (Exception error)   // a reply shaped unlike before must not stop every later pass
+                {
+                    Config.Log("market: " + error);
+                    Post(() =>
+                    {
+                        problem = "Something in Eldorado's answer was new to SellerDesk. It tries again shortly.";
+                        Later();
+                    });
+                }
                 wake.WaitOne(TimeSpan.FromSeconds(wait));
             }
         }
@@ -874,7 +890,8 @@ namespace SellerDesk
                 Updater.Launch(exe);   // the new exe stops this window, installs, and opens the dashboard again
             }
             catch (Exception error) when (error is System.Net.WebException || error is System.IO.IOException || error is System.IO.InvalidDataException
-                || error is UnauthorizedAccessException || error is System.ComponentModel.Win32Exception)
+                || error is UnauthorizedAccessException || error is System.ComponentModel.Win32Exception || error is UriFormatException
+                || error is NotSupportedException || error is InvalidOperationException || error is ArgumentException)
             {
                 Config.Log("update: " + error.Message);
                 updateProblem = error is System.Net.WebException ? "GitHub couldn't be reached. Check the connection and try again." : error.Message;

@@ -47,7 +47,7 @@ namespace SellerDesk
                         }
                         Volatile.Write(ref notes, fresh);
                     }
-                    catch (MarketError error)
+                    catch (Exception error)   // this thread lives in the alarm process, which must never die
                     {
                         Config.Log("buyer notes: " + error.Message);
                     }

@@ -7,6 +7,7 @@ and returns the order ids they acknowledged. docs/channels.md walks through an e
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 import urllib.parse
@@ -14,6 +15,8 @@ from dataclasses import dataclass
 
 from .config import Settings
 from .net import HttpError, request
+
+log = logging.getLogger("sellerdesk")
 
 ACK_LABEL = "Got it"
 OPEN_LABEL = "Open"
@@ -158,8 +161,12 @@ class Telegram(Channel):
             chat = str(((tap.get("message") or {}).get("chat") or {}).get("id"))
             if chat == self.chat_id and (tap.get("data") or "").startswith("ack:"):
                 acks.add(tap["data"][4:])
-                self.transport("POST", f"{self.api}/answerCallbackQuery",
-                               json_body={"callback_query_id": tap["id"], "text": "Alarm stopped"})
+                # The offset already moved past this tap, so a failed reply must not lose the ack with it.
+                try:
+                    self.transport("POST", f"{self.api}/answerCallbackQuery",
+                                   json_body={"callback_query_id": tap["id"], "text": "Alarm stopped"})
+                except Exception as error:
+                    log.warning("telegram: could not answer a tap: %s", error)
         return acks
 
 

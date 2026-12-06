@@ -84,7 +84,19 @@ namespace SellerDesk
                 ["hubToken"] = Protect(HubToken),
                 ["zoom"] = Zoom.ToString(CultureInfo.InvariantCulture),
             };
-            File.WriteAllText(ConfigPath, new JavaScriptSerializer().Serialize(values));
+            WriteWhole(ConfigPath, new JavaScriptSerializer().Serialize(values));
+        }
+
+        /// <summary>
+        /// Writes a file next to its old copy and swaps them, so a power cut or a killed process leaves either the
+        /// old file or the new one, never half of one. A half config.json used to wipe the seller key.
+        /// </summary>
+        public static void WriteWhole(string path, string text)
+        {
+            var fresh = path + ".tmp";
+            File.WriteAllText(fresh, text);
+            if (File.Exists(path)) File.Replace(fresh, path, null);
+            else File.Move(fresh, path);
         }
 
         // This key can change live prices, so it stays unreadable to other Windows users and to a copied file.
@@ -159,7 +171,7 @@ namespace SellerDesk
                     File.Delete(OrderPath);
                     return;
                 }
-                File.WriteAllText(OrderPath, new JavaScriptSerializer().Serialize(new Dictionary<string, object>
+                WriteWhole(OrderPath, new JavaScriptSerializer().Serialize(new Dictionary<string, object>
                 {
                     ["id"] = order.Id,
                     ["title"] = order.Title,

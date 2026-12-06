@@ -191,6 +191,7 @@ namespace SellerDesk
         private string token;
         private DateTime tokenExpires;
         private DateTime nextCall, holdUntil;
+        private readonly object holdLock = new object();   // holdUntil alone, so reading it never waits behind a sleeping call
 
         public Market(string clientId, string clientSecret)
         {
@@ -227,7 +228,7 @@ namespace SellerDesk
             for (var page = 1; ; page++)
             {
                 var text = Call("GET", $"{MyCurrency}?pageIndex={page}&pageSize={PageSize}", filter, true);
-                var reply = json.Deserialize<Dictionary<string, object>>(text);
+                var reply = Parse(text);
                 offers.AddRange(Rows(reply).Select(ToOffer));
                 if (page >= Whole(reply, "totalPages")) return offers;
             }
@@ -353,7 +354,7 @@ namespace SellerDesk
                 Put($"\r\n--{boundary}--\r\n");
                 body = stream.ToArray();
             }
-            var reply = json.Deserialize<Dictionary<string, object>>(
+            var reply = Parse(
                 Call("POST", "/api/files/me/Offer", body, "multipart/form-data; boundary=" + boundary, true));
             var names = (reply != null && reply.TryGetValue("localPaths", out var raw) && raw is IEnumerable list && !(raw is string)
                     ? list.OfType<string>() : Enumerable.Empty<string>())
@@ -420,7 +421,7 @@ namespace SellerDesk
             var reply = Call("POST", Mine, body, true);
             try
             {
-                var made = json.Deserialize<Dictionary<string, object>>(reply);
+                var made = Parse(reply);
                 return made == null ? "" : Text(made, "id");
             }
             catch (ArgumentException)
@@ -766,7 +767,7 @@ namespace SellerDesk
                 ["offerState"] = "Active",
                 ["augmentedGameFilter"] = new Dictionary<string, string> { ["gameId"] = gameId, ["category"] = category },
             }), true);
-            return Whole(json.Deserialize<Dictionary<string, object>>(text), "bulkActionOffersCount");
+            return Whole(Parse(text), "bulkActionOffersCount");
         }
 
         private static Dictionary<string, string> Filter(Offer offer, int page)
@@ -837,7 +838,7 @@ namespace SellerDesk
         {
             var pairs = query.Select(p => p.Key + "=" + Uri.EscapeDataString(p.Value));
             var text = Call("GET", path + "?" + string.Join("&", pairs), null, signed);
-            return json.Deserialize<Dictionary<string, object>>(text);
+            return Parse(text);
         }
 
         private void Send(string method, string path, string body) => Call(method, path, body, true);
@@ -863,7 +864,7 @@ namespace SellerDesk
         {
             get
             {
-                lock (gate) return holdUntil;
+                lock (holdLock) return holdUntil;
             }
         }
 
@@ -892,12 +893,32 @@ namespace SellerDesk
         /// <summary>Spaces every call out, and waits out a limit Eldorado has announced.</summary>
         private void Pace()
         {
+            // Each call books its slot under the lock and sleeps outside it, so a long hold never freezes a
+            // thread that only wants to read HeldUntil.
+            TimeSpan wait;
             lock (gate)
             {
                 var now = DateTime.UtcNow;
-                var ready = nextCall > holdUntil ? nextCall : holdUntil;
-                if (ready > now) Thread.Sleep(ready - now);
-                nextCall = DateTime.UtcNow.AddMilliseconds(CallGapMs);
+                DateTime held;
+                lock (holdLock) held = holdUntil;
+                var ready = nextCall > held ? nextCall : held;
+                if (ready < now) ready = now;
+                nextCall = ready.AddMilliseconds(CallGapMs);
+                wait = ready - now;
+            }
+            if (wait > TimeSpan.Zero) Thread.Sleep(wait);
+        }
+
+        /// <summary>Eldorado's reply as a dictionary; a reply that isn't the JSON object expected is a MarketError.</summary>
+        private Dictionary<string, object> Parse(string text)
+        {
+            try
+            {
+                return json.Deserialize<Dictionary<string, object>>(text) ?? new Dictionary<string, object>();
+            }
+            catch (Exception error) when (error is ArgumentException || error is InvalidOperationException)
+            {
+                throw new MarketError("Eldorado's answer wasn't readable. Try again in a minute.");
             }
         }
 
@@ -909,6 +930,7 @@ namespace SellerDesk
             var request = (HttpWebRequest)WebRequest.Create(Base + path);
             request.Method = method;
             request.Timeout = 30000;
+            request.ReadWriteTimeout = 30000;   // the default is 5 minutes of a stalled reply
             request.UserAgent = "SellerDesk";
             request.Accept = "application/json";
             request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
@@ -935,7 +957,9 @@ namespace SellerDesk
                 if (status == 429)
                 {
                     var seconds = int.TryParse(response.Headers["Retry-After"], out var told) ? told : DefaultHoldSeconds;
-                    lock (gate) holdUntil = DateTime.UtcNow.AddSeconds(seconds);
+                    var until = DateTime.UtcNow.AddSeconds(seconds);
+                    lock (holdLock) if (until > holdUntil) holdUntil = until;   // a shorter answer never cuts a longer hold
+                    Config.Log($"eldorado 429 on {method} {path}: holding {seconds} s");
                 }
                 using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
                 {
@@ -947,6 +971,10 @@ namespace SellerDesk
             catch (WebException error)
             {
                 throw new MarketError("Can't reach Eldorado. " + error.Message);
+            }
+            catch (IOException error)
+            {
+                throw new MarketError("Eldorado's answer broke off. " + error.Message);
             }
         }
 
@@ -963,7 +991,7 @@ namespace SellerDesk
         {
             if (token != null && DateTime.UtcNow < tokenExpires) return token;
             var body = json.Serialize(new Dictionary<string, string> { ["clientId"] = clientId, ["clientSecret"] = clientSecret });
-            var reply = json.Deserialize<Dictionary<string, object>>(
+            var reply = Parse(
                 Once("POST", "/api/authentication/seller/token", body, false));
             token = Text(reply, "accessToken");
             var life = reply.ContainsKey("expiresIn") ? Whole(reply, "expiresIn") : 900;

@@ -180,7 +180,8 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
 
         def _static(self, name):
             target = STATIC / name
-            if name.startswith(".") or not target.is_file():
+            # Only plain file names: on Windows a backslash would walk out of the static folder.
+            if name.startswith(".") or "\\" in name or ":" in name or not target.is_file():
                 self._send(404, b'{"error":"not found"}')
                 return
             content_type = mimetypes.guess_type(name)[0] or "application/octet-stream"

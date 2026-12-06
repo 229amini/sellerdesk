@@ -230,6 +230,42 @@ class Desk(unittest.TestCase):
         row = {r["id"]: r for r in self.desk.snapshot()["requests"]}["pl1"]
         self.assertEqual((row["mine"]["offerId"], row["mine"]["by"]), ("o-pl1", "auto"))
 
+    def test_live_leaves_old_requests_for_you(self):
+        # Back after downtime: page 1 still lists a request from days ago. It is read, never auto-sent.
+        self.api.requests["pl1"]["createdDate"] = "2098-12-29T00:00:00Z"
+        self.desk.set_settings({"mode": "live"})
+        self.desk.poll()
+        self.assertEqual(self.api.writes, [])
+        row = {r["id"]: r for r in self.desk.snapshot()["requests"]}["pl1"]
+        self.assertEqual(row["quote"]["price"], 2.4)
+
+    def test_a_gone_request_is_not_read_every_pass(self):
+        reads = []
+        real = self.api.signed_read
+        def counting(path, query=None):
+            if path.endswith("/ghost"):
+                reads.append(path)
+                raise MarketError("gone", 404)
+            return real(path, query)
+        self.api.signed_read = counting
+        listed = self.api.signed_read
+        def with_ghost(path, query=None):
+            reply = listed(path, query)
+            if path.endswith("/received"):
+                reply["results"] = reply["results"] + [{"id": "ghost", "createdDate": "2099-01-01T00:00:00Z"}]
+            return reply
+        self.api.signed_read = with_ghost
+        for _ in range(4):
+            self.desk.poll()
+        self.assertEqual(len(reads), 1)
+
+    def test_absurd_levels_wait_for_you(self):
+        for current, desired in (("inf", "75"), ("1e400", "2"), ("-99999999", "10"), ("1", "99999999")):
+            q = quote(request("Power Leveling", [("Current level", current), ("Desired level", desired)]),
+                      self.desk.data["settings"], [])
+            self.assertIsNone(q["price"], (current, desired))
+            self.assertFalse(q["sure"])
+
     def test_category_switch_and_platform_filter(self):
         self.desk.set_settings({"mode": "live", "platforms": ["PlayStation"]})
         self.desk.poll()

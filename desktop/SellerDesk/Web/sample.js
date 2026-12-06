@@ -213,11 +213,16 @@
   // ?crowd: many people, a long problem and a blocked close, to check the layout under load.
   if (location.search.includes('crowd')) {
     const book = state.finance.ledger;
-    ['Mostafa', 'Jasem', 'Amir', 'Angel', 'Christopher Longname', 'Nima'].forEach((name, i) => {
+    ['Mostafa', 'Jasem', 'Amir', 'Angel', 'Christopher Longname', 'Nima', 'Kian', 'Leila', 'Omid'].forEach((name, i) => {
       const id = 'p' + (i + 3);
       book.people.push({ id, name, note: '', archived: false });
-      book.summary.push({ person: id, units: 100 * (i + 1) + 1784, earned: 93.28 + i, paid: 0, balance: 93.28 + i, orders: 3 });
+      book.summary.push({ person: id, units: i === 0 ? 210074.3 : 100 * (i + 1) + 1784, earned: 93.28 + i, paid: i === 6 ? 96.28 : 0, balance: i === 6 ? 0 : 93.28 + i, orders: 3 });
     });
+    // Earlier Plasma Core orders went to Mostafa, Heavy Fuze ones to Leila: those two come first on their rows.
+    const old = (id, title, days, person) => { book.orders[id] = { title, placed: new Date(now - days * 864e5).toISOString(), quantity: 4, total: 1, currency: 'USD', category: 'CustomItem', net: 0.85, netExact: true, shares: [{ person, units: 4 }] }; };
+    old('h1', 'Plasma Core', 2, 'p3'); old('h2', 'Plasma Core', 4, 'p3'); old('h3', 'Plasma Core', 6, 'p4');
+    old('h4', 'Heavy Fuze', 3, 'p10'); old('h5', 'Heavy Fuze', 5, 'p10');
+    state.orders.push(...['o8', 'o9', 'o10'].map((id, i) => Object.assign(order(id, ['Copper Coil', 'Scrap Plate', 'Plasma Core'][i], 'buyer' + i, 3 + i, '0.50 USD', 'Received', 0), { amount: 0.5, currency: 'USD', sale: true })));
     state.problem = 'Eldorado asked for fewer requests. The shared server answered 502 and the market waits until it can be reached again.';
     state.closeNote = "4 changes are still on their way to Eldorado. Close once they're sent, or press Esc on a row to drop its change.";
     state.outbox = { count: 4, until: '16:01:01' };
@@ -247,9 +252,21 @@
     const book = state.finance.ledger;
     if (type === 'addPerson') book.people.push({ id: 'p' + (book.people.length + 1), name: data.name, note: data.note, archived: false });
     if (type === 'assign') {
+      // Like the app: busy while the server saves, then the fresh ledger. ?slow takes 2.5 s, ?fail refuses.
       const o = state.orders.find(x => x.id === data.order);
-      if (data.shares.length) book.orders[o.id] = { title: o.title, placed: new Date(o.placed).toISOString(), quantity: o.quantity, total: o.amount, currency: 'USD', category: 'CustomItem', net: +(o.amount * 0.85).toFixed(2), netExact: false, shares: data.shares };
-      else delete book.orders[o.id];
+      state.finance.busy = true;
+      state.finance.note = 'Saving';
+      setTimeout(() => {
+        if (location.search.includes('fail')) state.finance.note = 'Changed on another PC. Check it and save again.';
+        else {
+          if (data.shares.length) book.orders[o.id] = { title: o.title, placed: new Date(o.placed).toISOString(), quantity: o.quantity, total: o.amount, currency: 'USD', category: 'CustomItem', net: +(o.amount * 0.85).toFixed(2), netExact: false, shares: data.shares };
+          else delete book.orders[o.id];
+          state.finance.ledger = Object.assign({}, book, { revision: book.revision + 1 });
+          state.finance.note = data.shares.length ? 'Order assigned' : 'Order unassigned';
+        }
+        state.finance.busy = false;
+        window.managerState(state);
+      }, location.search.includes('slow') ? 2500 : 300);
     }
     if (type === 'addPayment') book.payments.push({ id: 'y' + Date.now(), person: data.person, amount: +data.amount, date: data.date, note: data.note, ...(data.from ? { from: data.from, until: data.until } : {}) });
     if (type === 'setCost') { if (data.cost.trim()) book.costs[data.offer] = { cost: +data.cost, title: data.title }; else delete book.costs[data.offer]; }

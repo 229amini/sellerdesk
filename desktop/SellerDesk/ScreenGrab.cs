@@ -17,7 +17,22 @@ namespace SellerDesk
         [DllImport("gdi32.dll")]
         private static extern bool DeleteObject(IntPtr handle);
 
+        /// <summary>The primary screen as a picture, or null when Windows won't give one: a locked desktop, a UAC
+        /// prompt or a minimised remote session throw here, and the alarm must still take over without it.</summary>
         public static BitmapSource Primary(Visual reference)
+        {
+            try
+            {
+                return Grab(reference);
+            }
+            catch (Exception error)
+            {
+                Config.Log("screen grab: " + error.Message);
+                return null;
+            }
+        }
+
+        private static BitmapSource Grab(Visual reference)
         {
             var dpi = VisualTreeHelper.GetDpi(reference);
             var w = (int)Math.Round(SystemParameters.PrimaryScreenWidth * dpi.DpiScaleX);

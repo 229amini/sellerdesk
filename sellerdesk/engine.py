@@ -62,8 +62,18 @@ DAY = 86400
 def load_state(path: str) -> dict:
     try:
         with open(path, encoding="utf-8") as file:
-            return json.load(file)
+            state = json.load(file)
+        return state if isinstance(state, dict) else {}
     except FileNotFoundError:
+        return {}
+    except ValueError:
+        # A damaged file (power cut, full disk) must not keep the alarm from starting: set it aside, start fresh.
+        aside = f"{path}.bad-{int(time.time())}"
+        try:
+            os.replace(path, aside)
+        except OSError:
+            pass
+        log.warning("state file was damaged, moved to %s", aside)
         return {}
 
 
@@ -71,6 +81,8 @@ def save_state(path: str, state: dict) -> None:
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(f"{path}.tmp", "w", encoding="utf-8") as file:
         json.dump(state, file)
+        file.flush()
+        os.fsync(file.fileno())
     os.replace(f"{path}.tmp", path)
 
 
@@ -144,7 +156,14 @@ class Engine:
             if command == "ack":
                 self._ack(value)
             elif command == "online":
-                self.api.switch_online()
+                try:
+                    self.api.switch_online()
+                except Exception as error:
+                    log.warning("could not switch online: %s", error)
+                    self.last_error = f"Could not switch you online: {error}"
+                    self._dispatch(Alert("system", 3, "Still offline",
+                                         "SellerDesk couldn't switch you back online. Try again, or go online on Eldorado."))
+                    continue
                 self.state["deadman_tripped"] = False
                 self._dispatch(Alert("system", 3, "You are online", "SellerDesk switched you back online."))
             elif command == "prefs":

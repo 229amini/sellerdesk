@@ -1,8 +1,10 @@
 using System;
+using System.Globalization;
 using System.Linq;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 
 namespace SellerDesk
@@ -26,6 +28,10 @@ namespace SellerDesk
         {
             // The taskbar keeps an app's icon by identity, so without its own it shows what Windows cached for the exe path.
             SetCurrentProcessExplicitAppUserModelID("SellerDesk.App");
+            // Text the app builds ("1.5 h", "$0.42") must not turn into "1/5 h" on a Persian or "1,5 h" on a German Windows.
+            CultureInfo.DefaultThreadCurrentCulture = CultureInfo.InvariantCulture;
+            Thread.CurrentThread.CurrentCulture = CultureInfo.InvariantCulture;
+            Guard();
             WebHost.Prepare();
             ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
             var demo = Array.IndexOf(args, "--demo");
@@ -53,7 +59,7 @@ namespace SellerDesk
             }
             else if (args.Contains("--settings"))
             {
-                new Application();
+                Watch(new Application());
                 var before = Config.Load();
                 var settings = new SettingsWindow(before);
                 if (settings.ShowDialog() == true && System.IO.File.Exists(Installer.InstalledExe))
@@ -130,6 +136,7 @@ namespace SellerDesk
             instance = new Mutex(false, @"Local\SellerDeskDashboard", out var createdNew);
             if (!createdNew) return;
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            Watch(app);
             app.Startup += (_, __) =>
             {
                 var config = Config.Load();
@@ -151,9 +158,30 @@ namespace SellerDesk
             app.Run();
         }
 
+        /// <summary>
+        /// The last line of defence: an error no handler caught is logged, and on the window's thread it is
+        /// swallowed, so a surprise in Eldorado's reply can't end the alarm or the dashboard.
+        /// </summary>
+        private static void Guard()
+        {
+            AppDomain.CurrentDomain.UnhandledException += (_, e) => Config.Log("crash: " + e.ExceptionObject);
+            TaskScheduler.UnobservedTaskException += (_, e) =>
+            {
+                Config.Log("task: " + e.Exception.GetBaseException());
+                e.SetObserved();
+            };
+        }
+
+        private static void Watch(Application app) => app.DispatcherUnhandledException += (_, e) =>
+        {
+            Config.Log("unhandled: " + e.Exception);
+            e.Handled = true;
+        };
+
         private static void Run(Action<AlarmWindow> start)
         {
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            Watch(app);
             app.Startup += (_, __) => start(new AlarmWindow());
             app.Run();
         }

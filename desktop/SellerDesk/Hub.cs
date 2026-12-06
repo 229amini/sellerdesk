@@ -130,9 +130,18 @@ namespace SellerDesk
 
         private Dictionary<string, object> Call(string method, string path, object body, long? seen = null)
         {
-            var request = (HttpWebRequest)WebRequest.Create(url + path);
+            HttpWebRequest request;
+            try
+            {
+                request = (HttpWebRequest)WebRequest.Create(url + path);
+            }
+            catch (Exception error) when (error is UriFormatException || error is NotSupportedException)
+            {
+                throw new MarketError("The shared server address isn't a web address. Check it in Settings, Eldorado key.");
+            }
             request.Method = method;
             request.Timeout = 20000;
+            request.ReadWriteTimeout = 30000;   // the default is 5 minutes of a stalled reply
             request.UserAgent = "SellerDesk";
             request.Accept = "application/json";
             if (token.Length > 0) request.Headers[HttpRequestHeader.Authorization] = "Bearer " + token;
@@ -152,8 +161,21 @@ namespace SellerDesk
                 using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
                 {
                     var text = reader.ReadToEnd();
-                    return text.Length == 0 ? new Dictionary<string, object>() : json.Deserialize<Dictionary<string, object>>(text);
+                    if (text.Length == 0) return new Dictionary<string, object>();
+                    // A proxy or captive portal can answer 200 with a web page: a MarketError, never a crash.
+                    try
+                    {
+                        return json.Deserialize<Dictionary<string, object>>(text) ?? new Dictionary<string, object>();
+                    }
+                    catch (Exception error) when (error is ArgumentException || error is InvalidOperationException)
+                    {
+                        throw new MarketError("The shared server's answer wasn't readable. Check the address in Settings, Eldorado key.");
+                    }
                 }
+            }
+            catch (IOException error)
+            {
+                throw new MarketError("The shared server's answer broke off. " + error.Message);
             }
             catch (WebException error) when (error.Response is HttpWebResponse response)
             {

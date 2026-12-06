@@ -860,3 +860,51 @@ table.plain thead th { position: static; background: none; }
 table.plain th:first-child, table.plain td:first-child { padding-left: 8px; }
 table.plain td { height: auto; white-space: normal; overflow: visible; text-overflow: clip; border-radius: 0; }
 table.plain tbody tr:hover td { background: var(--raised); }
+
+/* Finance, 1.19: room for a dozen people. Compact cards that wrap without a scrollbar, the usual owner of an
+   item first on each To assign row, the split panel one line per person with Save kept in view. */
+.people .cards { grid-template-columns: repeat(auto-fill, minmax(214px, 1fr)); gap: 6px; max-height: 196px; }
+.person { gap: 8px; padding: 7px 10px; border-radius: var(--r); }
+.person .avatar { width: 26px; height: 26px; font-size: 13px; }
+.person .who small { font-size: 11.5px; }
+.person .owed { font-size: 15px; }
+.person .owed small { font-size: 10.5px; }
+.owed.ahead { color: var(--muted); }
+.give { gap: 4px; }
+.chip { display: inline-flex; align-items: center; gap: 5px; }
+.chip.usual { background: var(--tint); color: var(--accent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--signal) 55%, transparent); }
+.chip kbd { min-width: 15px; height: 15px; padding: 0 3px; display: inline-grid; place-items: center; border-radius: 4px; font: 600 10px/1 inherit; color: var(--muted); background: var(--field); }
+.chip.usual kbd { color: var(--accent); }
+select.chip.more { width: auto; max-width: 112px; padding: 0 6px 0 9px; color: var(--muted); font-weight: 600; border: 0; cursor: pointer; }
+select.chip.more:hover { color: var(--accent); }
+aside, .fix-box { container-type: inline-size; }
+.share-row { grid-template-columns: minmax(58px, 1fr) auto; align-items: center; column-gap: 8px; padding: 6px 0; }
+.share-row:first-child { padding-top: 0; }
+.share-head { flex-direction: column; align-items: flex-start; gap: 0; min-width: 0; line-height: 1.2; }
+.share-head b { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.share-head small { font-size: 12px; }
+.share-ctl { grid-template-columns: 112px auto auto auto; }
+.share-ctl .quick input { min-width: 0; }
+.share-ctl .tool { padding: 0 8px; }
+@container (max-width: 330px) {
+  .share-row { grid-template-columns: minmax(0, 1fr); row-gap: 4px; }
+  .share-head { flex-direction: row; justify-content: space-between; align-items: baseline; }
+  .share-ctl { grid-template-columns: minmax(92px, 1fr) auto auto auto; }
+}
+.share-foot { display: grid; gap: 8px; }
+aside .share-foot { position: sticky; bottom: -16px; z-index: 2; margin: 0 -16px -16px; padding: 10px 16px 16px; background: var(--panel); box-shadow: 0 -1px 0 var(--line); }
+.note.good { background: color-mix(in srgb, var(--up) 14%, transparent); }
+
+/* Undo after a one-click give */
+.toast { position: fixed; left: 50%; bottom: 18px; z-index: 50; transform: translateX(-50%); max-width: min(720px, calc(100vw - 32px)); display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 16px; border-radius: var(--r-big); background: var(--panel); color: var(--ink); font-size: 14px; box-shadow: inset 0 0 0 1px var(--hair), 0 10px 30px rgba(0,0,0,.35); animation: toast-in .18s cubic-bezier(.16,1,.3,1); }
+.toast > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.toast.bad { background: color-mix(in srgb, var(--down) 16%, var(--panel)); color: var(--down); }
+.toast .line { height: 30px; padding: 0 12px; font-weight: 600; }
+.toast .x { width: 28px; height: 28px; display: grid; place-items: center; color: var(--muted); border-radius: 14px; }
+.toast .x:hover { background: var(--raised); color: var(--ink); }
+.toast .x .icon { width: 14px; height: 14px; }
+@keyframes toast-in { from { opacity: 0; transform: translate(-50%, 8px); } }
+@media (prefers-reduced-motion: reduce) { .toast { animation: none; } }
+.finance.open .f-whose { width: 47%; } .finance.open .f-buyer { width: 120px; }
+select.chip.more { max-width: 64px; }
+@media (max-width: 1240px) { .finance.open .f-whose { width: 40%; } }

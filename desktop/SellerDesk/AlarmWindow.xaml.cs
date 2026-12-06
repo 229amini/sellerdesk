@@ -222,8 +222,15 @@ namespace SellerDesk
 
         private void Open(object sender, RoutedEventArgs e)
         {
-            if (!string.IsNullOrEmpty(current?.Link))
-                Process.Start(new ProcessStartInfo(current.Link) { UseShellExecute = true });
+            // The link comes from the ntfy topic: it opens only Eldorado's own pages, the same rule as the dashboard.
+            try
+            {
+                DashboardWindow.OpenLink(current?.Link);
+            }
+            catch (Exception error)
+            {
+                Config.Log("open link: " + error.Message);
+            }
         }
 
         // ---------- state ----------

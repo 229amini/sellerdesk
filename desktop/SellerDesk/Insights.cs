@@ -67,7 +67,7 @@ namespace SellerDesk
         {
             try
             {
-                File.WriteAllText(BookPath, Json.Serialize(this));
+                Config.WriteWhole(BookPath, Json.Serialize(this));
             }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
             {

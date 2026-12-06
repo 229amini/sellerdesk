@@ -63,6 +63,10 @@ namespace SellerDesk
                             Later();
                         });
                     }
+                    catch (Exception error)   // the loop must outlive a surprise, or the tab freezes until restart
+                    {
+                        Config.Log("rivals: " + error);
+                    }
                     rivalsWake.WaitOne(TimeSpan.FromSeconds(rivalsShown ? RivalsOpenSeconds : RivalsAwaySeconds));
                 }
             });
@@ -186,20 +190,20 @@ namespace SellerDesk
             rivalsPicture = null;
             rivalsNote = "";
             Later();
-            FetchPicture(rivalsDraft, game, key);
+            FetchPicture(rivalsDraft, game, key, name);
         }
 
         private byte[] rivalsPicture;   // the full picture for the current draft, uploaded on Create
 
         /// <summary>Eldorado wants a picture with every new offer, so the form gets the item's icon as soon as it opens.</summary>
-        private void FetchPicture(Dictionary<string, object> draft, string game, string key)
+        private void FetchPicture(Dictionary<string, object> draft, string game, string key, string name)
         {
             Task.Run(() =>
             {
                 try
                 {
                     if (market == null) throw new MarketError("Add your Eldorado key in Settings first.");
-                    var full = OfferArt.Make(market, game, key);
+                    var full = OfferArt.Make(market, game, key, name);
                     var preview = "data:image/png;base64," + Convert.ToBase64String(OfferArt.Shrink(full, 128));
                     Post(() =>
                     {
@@ -210,13 +214,16 @@ namespace SellerDesk
                         Later();
                     });
                 }
-                catch (Exception error) when (error is MarketError || error is IOException || error is InvalidOperationException)
+                catch (Exception error)
                 {
-                    Config.Log($"rivals picture for {key}: {error.Message}");
+                    // Every failure must reach the form: an escaped one left it on "Getting the item's picture" for good.
+                    var known = error is MarketError || error is IOException || error is InvalidOperationException;
+                    Config.Log($"rivals picture for {key}: {(known ? "" : error.GetType().Name + ": ")}{error.Message}");
+                    var note = known ? error.Message : "Can't make the item's picture. " + error.Message;
                     Post(() =>
                     {
                         if (!ReferenceEquals(rivalsDraft, draft)) return;
-                        draft["pictureNote"] = error.Message;
+                        draft["pictureNote"] = note + " Cancel and press Add offer to try again.";
                         Later();
                     });
                 }

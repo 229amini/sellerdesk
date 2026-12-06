@@ -35,6 +35,8 @@ LIFE_HOURS = 7 * 24        # Eldorado keeps a request open for a week
 KEEP_OPEN = 1500           # open requests kept, a safety cap only
 KEEP_MARKS = 2000          # hidden and skipped ids
 FORGET = 5000              # closed requests dropped from disk, remembered so the back read skips them
+AUTO_MAX_AGE = 600         # seconds: an older request (read after a restart or downtime) waits for you
+MAX_LEVEL = 10000          # a level above this is a typo or a joke, not a job to price
 PAGE = 30                  # the most `received` gives per page
 BACKFILL_SECONDS = 600     # how often the whole `received` list is walked for requests the desk never read
 BACKFILL_PAGES = 20
@@ -521,8 +523,11 @@ def quote(request: dict, settings: dict, offers: list) -> dict:
         try:
             current = int(float(field(fields, "Current level")))
             desired = int(float(field(fields, "Desired level")))
-        except ValueError:
+        except (ValueError, OverflowError):   # "inf" or "1e400" overflow, they don't fail as ValueError
             result["why"] = "No levels in the request."
+            return result
+        if not (0 <= current <= MAX_LEVEL and 0 <= desired <= MAX_LEVEL):
+            result["why"] = "Those levels look wrong. Read it and send your own price."
             return result
         pair = (rule.get("pairs") or {}).get(f"{current}-{desired}")
         if pair:
@@ -1265,6 +1270,10 @@ class RequestDesk:
             return None
         if row["mine"].get("state") not in ("", "WaitingForOffer"):
             return None
+        # The auto sender answers new requests only: after a restart, page 1 can hold requests days old.
+        created = row.get("created") or 0
+        if created and self.clock() - created > AUTO_MAX_AGE:
+            return None
         if mode == "simulate":
             row["mine"].update(by="simulate", price=q["price"], at=self.clock(),
                                delivery=q.get("delivery") or delivery_for(row["category"], settings))
@@ -1280,7 +1289,7 @@ class RequestDesk:
             # Every offer, sold out and paused too: a request for one says "out of stock" instead of nothing.
             self._offers = self.api.offers()
             self._offers_read = self.clock()
-        except MarketError as error:
+        except Exception as error:   # a garbled reply must not stop the pass, or re-read every offer each 10 s
             log.warning("requests: could not read your offers: %s", error)
             self._offers_read = self.clock() - OFFERS_EVERY + 60
 
@@ -1342,7 +1351,8 @@ class RequestDesk:
         listed = self.api.signed_read(RECEIVED, {"pageSize": str(PAGE)})
         rows = [r for r in (listed.get("results") or []) if isinstance(r, dict) and r.get("id")]
         with self._lock:
-            known = set(self.data["requests"])
+            # Forgotten ones were closed or gone (404): reading them again each pass only costs requests.
+            known = set(self.data["requests"]) | set(self.data.get("forgotten") or [])
         changed = False
         for raw in rows:
             if raw["id"] in known:
@@ -1350,7 +1360,11 @@ class RequestDesk:
             try:
                 fresh = self._read_one(raw["id"], raw)
             except MarketError as error:
-                log.warning("requests: could not read %s: %s", raw["id"], error)
+                if error.status == 404:
+                    with self._lock:
+                        self.data["forgotten"] = (self.data.setdefault("forgotten", []) + [raw["id"]])[-FORGET:]
+                else:
+                    log.warning("requests: could not read %s: %s", raw["id"], error)
                 continue
             with self._lock:
                 row = self._merge(fresh)

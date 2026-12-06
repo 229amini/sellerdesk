@@ -85,6 +85,10 @@ namespace SellerDesk
                             Later();
                         });
                     }
+                    catch (Exception error)   // the loop must outlive a surprise, or the tab freezes until restart
+                    {
+                        Config.Log("requests: " + error);
+                    }
                     requestsWake.WaitOne(TimeSpan.FromSeconds(requestsShown ? RequestsOpenSeconds : RequestsAwaySeconds));
                 }
             });

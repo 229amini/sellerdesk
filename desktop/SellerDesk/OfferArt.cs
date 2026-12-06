@@ -25,11 +25,25 @@ namespace SellerDesk
         };
 
         /// <summary>The finished PNG, or a MarketError that says why there is none.</summary>
-        public static byte[] Make(Market market, string gameId, string itemId)
+        public static byte[] Make(Market market, string gameId, string itemId, string itemName)
         {
             if (!Wikis.TryGetValue(gameId ?? "", out var wiki))
                 throw new MarketError("SellerDesk has no picture source for this game. Add the offer on Eldorado.");
-            var name = market.ItemImageName(gameId, itemId);
+            // The catalog call waits behind Eldorado's rate limit, which can hold for minutes while the
+            // market is being read. The wiki names its files after the item, so skip the catalog then.
+            var name = "";
+            if (market.HeldUntil <= DateTime.UtcNow)
+            {
+                try
+                {
+                    name = market.ItemImageName(gameId, itemId);
+                }
+                catch (MarketError error)
+                {
+                    Config.Log($"offer picture: catalog unreadable, guessing the file name. {error.Message}");
+                }
+            }
+            if (name.Length == 0 && !string.IsNullOrWhiteSpace(itemName)) name = itemName.Trim() + ".png";
             if (name.Length == 0)
                 throw new MarketError("Eldorado's catalog has no picture for this item. Add the offer on Eldorado.");
             return Compose(Download(wiki + Uri.EscapeDataString(name.Replace(' ', '_'))));
@@ -41,6 +55,7 @@ namespace SellerDesk
             {
                 var request = (HttpWebRequest)WebRequest.Create(url);
                 request.Timeout = 30000;
+                request.ReadWriteTimeout = 30000;   // the default is 5 minutes of a stalled read
                 request.UserAgent = "SellerDesk";
                 using (var response = request.GetResponse())
                 using (var stream = response.GetResponseStream())

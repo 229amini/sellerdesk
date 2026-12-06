@@ -1,5 +1,41 @@
 # Changelog
 
+## 1.19.0
+
+**Finance, To assign**
+- Each order row shows up to five people, and whoever usually gets that item comes first. The ranking comes from the item's last orders in the ledger, and the button is highlighted when one person got most of them. Everyone else is under the **+N** list next to the buttons.
+- Keys on the picked order: **1** to **5** give it to that button's person, and the up and down arrows move between orders.
+- A given order leaves the list at once and the panel moves to the next one, so you can go down the list without waiting for each save. If the save fails, the order comes back with the reason.
+- **Undo** for ten seconds after each give or Save, also with Ctrl+Z. A refused save shows its reason in the same place.
+- Clicks made while a save is running wait their turn. Before, they were dropped without a word.
+- The split panel has one line per person, and the total and **Save** stay at the bottom of the panel however many people there are. **Save** stays off until you change something.
+- People cards are smaller, so a dozen people fit without a scrollbar. Big unit counts are grouped (210,074.3).
+
+**Fixes**
+- Orders: a "Yes, mark delivered" confirm no longer carries over to the next order when the one you asked about closes.
+- A buyer note, cost or bundle size being typed stays with its own buyer or offer when the panel moves to another one.
+- Esc only drops an unsent price or stock change on the Offers tab. Esc in a Finance box once threw away a refused price change.
+- Payment amounts, costs and Change many percentages take a comma as the decimal point (12,50).
+- Disputed orders are marked in the Orders list.
+- Add offer no longer sits on "Getting the item's picture" forever. Any failure now shows on the form, and while Eldorado is rate limiting, the picture comes from the item's name instead of waiting for the catalog.
+
+**Steadier app**
+- The alarm keeps running when Windows refuses a screenshot (locked PC, UAC prompt, minimised remote session), when the shared server answers with a web page, or when an ntfy link isn't an Eldorado page. The alarm's Open button now opens only Eldorado's pages, the same rule as the dashboard.
+- An unexpected answer from Eldorado or the shared server is logged and shown instead of stopping the dashboard, Requests or Opportunities until a restart.
+- Settings, history and the open order are written whole, so a power cut can't leave half a file (a half settings file used to lose the seller key).
+- A long rate-limit wait no longer freezes the window, and a shorter Retry-After can't cut a longer hold short.
+- Numbers read the same on every Windows language setting ("1.5 h", not "1/5 h").
+- Excel exports show payment dates as typed, not shifted by your time zone.
+
+**Server** (deploy it with this version)
+- In Live mode, the auto sender answers only requests from the last 10 minutes. After a restart, older ones on page 1 wait for you instead of all getting an offer at once.
+- A request that is gone (404) is no longer read again on every pass.
+- A garbled reply while reading your offers no longer stops every pass.
+- A level request with an absurd number ("1e400", a negative level) waits for you instead of stopping the request desk.
+- A Telegram "Got it" tap is no longer lost when Telegram's reply fails.
+- A damaged state file is set aside at startup instead of keeping the server from starting.
+- A failed "Go online" now says so instead of failing silently.
+
 ## 1.18.2
 
 - A phone that was offline no longer gets every missed repeat at once when it reconnects. ntfy now delivers a repeat only to phones online at that moment, while the first alert of each stage still waits for you.

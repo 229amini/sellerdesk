@@ -113,6 +113,12 @@ class Channels(unittest.TestCase):
         channel = Telegram("t", 42, transport=Wire(json.dumps({"result": [tap(7, 42)]})))
         self.assertEqual(channel.poll_acks(), {"o1"})
 
+    def test_telegram_keeps_the_ack_when_the_reply_fails(self):
+        tap = {"update_id": 7, "callback_query": {"id": "c", "data": "ack:o1", "message": {"chat": {"id": 42}}}}
+        channel = Telegram("t", 42, transport=Wire(json.dumps({"result": [tap]}), OSError("network down")))
+        self.assertEqual(channel.poll_acks(), {"o1"})
+        self.assertEqual(channel.offset, 8)
+
     def test_discord_pings_on_top_level(self):
         wire = Wire()
         Discord("https://hook", transport=wire).send(ALERT)
