@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.19.1
+
+- Sales, 90 days works again. Eldorado now refuses a 90-day range for cleared money, so the app reads it in 30-day pieces. Before, the 90-day view showed an error.
+
 ## 1.19.0
 
 **Finance, To assign**

@@ -585,6 +585,19 @@ namespace SellerDesk
         /// </summary>
         public List<Sale> Sales(DateTime from, DateTime until)
         {
+            // Eldorado refuses a 90-day range ("invalid values: FromDate, UntilDate", seen 2026-12-05) while 30
+            // days work, so a long range is read in 30-day pieces that don't overlap.
+            var all = new List<Sale>();
+            for (var start = from; start < until; start = start.AddDays(30).AddSeconds(1))
+            {
+                var end = start.AddDays(30) < until ? start.AddDays(30) : until;
+                all.AddRange(SalesPiece(start, end));
+            }
+            return all;
+        }
+
+        private List<Sale> SalesPiece(DateTime from, DateTime until)
+        {
             string Stamp(DateTime moment) => Uri.EscapeDataString(moment.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture));
             var text = Call("GET", $"{Sold}/sold-order-data?fromDate={Stamp(from)}&untilDate={Stamp(until)}", null, true);
             var lines = text.TrimStart('\uFEFF').Split(new[] { "\r\n", "\n" }, StringSplitOptions.RemoveEmptyEntries);
