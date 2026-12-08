@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.21.2
+
+- Finance lists show each order's own amount again, or the price per unit you set for it. Fees no longer come off in the lists or the order panel.
+- Fees show only where you settle: a person's **Earned after fees** and **You owe**, and **Settle by dates**, which lists the sales, each fee and what to pay.
+
 ## 1.21.1
 
 - Fees now apply to every order on their own. Ticking fees per offer is gone, along with the price per unit on the offer; the Fees view keeps only the fee list and what the fees took.

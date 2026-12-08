@@ -157,7 +157,7 @@ Open **Fees** next to **Per person** to list the fees you take before you share 
 
 To count one order at another price, open it on Finance and type the price under **Price per unit for the fees**. Ten guns sold at $1.20 and set to $1.10 pay their fees on $11 and share the rest.
 
-All fees come off the same starting amount: on $100 with 15%, 2% and 5%, the people share $78. The list shows that final amount; hover over it, or open the order, to see each fee. **Settle by dates** and the Excel export show the sales, each fee and the share. **What the fees took** adds up each fee over the last 90 days, so you can see your management share.
+All fees come off the same starting amount: on $100 with 15%, 2% and 5%, the people share $78. The order lists show each order's own amount, or the price you set for it, with no fees taken. The fees come off in the person's balance, where **Earned after fees** and **You owe** count them. **Settle by dates** and the Excel export show the sales, each fee and the share. **What the fees took** adds up each fee over the last 90 days, so you can see your management share.
 
 Changing fees later changes only orders you haven't settled. A settled order keeps what you paid for it, and removing that settlement lets it follow the fees again.
 

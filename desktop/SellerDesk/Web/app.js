@@ -388,6 +388,10 @@ const keepAt = (o, price) => { const c = costOf(o); return c === null ? null : p
 const feesOn = () => !!(ledger() && ledger().feesOn);
 const feeList = () => (ledger() && ledger().fees) || [];
 const payOf = l => !l ? 0 : l.pay !== undefined ? l.pay : l.net;
+// What lists show: the order's own amount, or units times the price per unit you set for it. Fees come off only
+// in the person's balance and Settle by dates.
+const baseOf = l => !l ? 0 : l.base !== undefined && feesOn() ? l.base : l.total;
+const soldBy = id => Object.values((ledger() || { orders: {} }).orders).reduce((a, o) => a + baseOf(o) * o.shares.filter(s => s.person === id).reduce((x, s) => x + s.units, 0) / Math.max(1, o.quantity), 0);
 const isEstimate = l => !!l && !feesOn() && !l.frozen && !l.netExact;
 const feePct = rate => fmtPercent(rate * 100) + '%';
 function priced(o) {
@@ -404,9 +408,6 @@ function priced(o) {
     .map(c => Object.assign(c, { amount: Math.round(base * c.rate * 1e4) / 1e4 })).filter(c => c.amount > 0);
   return { base, cuts, pay: base - cuts.reduce((a, c) => a + c.amount, 0), frozen: false, estimate: false };
 }
-// "Sold for $1.10 less Eldorado 15% ..." for a tooltip.
-const pricedTitle = (o, p) => [`Sold for ${o.total}`, Math.abs(p.base - (Number(o.amount) || 0)) > 1e-6 ? `worked on ${dollars(p.base)}` : '',
-  ...p.cuts.map(c => `${c.name} ${c.rate !== undefined ? feePct(c.rate) + ' ' : ''}-${dollars(c.amount)}`), `shared ${dollars(p.pay)}`].filter(Boolean).join(', ');
 
 const buyerNote = name => { const b = ledger() && name && (ledger().buyers || {})[name.toLowerCase()]; return b ? b.note : ''; };
 const belowCost = (o, price) => { const k = keepAt(o, price); return k !== null && k < 0; };
@@ -1219,7 +1220,7 @@ function personCard(p) {
   const on = financePick && financePick.kind === 'person' && financePick.id === p.id;
   return h('button', { type: 'button', class: on ? 'person on' : 'person', 'data-do': 'pickPerson', 'data-value': p.id, 'data-key': 'p' + p.id },
     h('span', { class: 'avatar', 'aria-hidden': 'true' }, p.name.slice(0, 1).toUpperCase()),
-    h('span', { class: 'who' }, h('b', {}, p.name), h('small', {}, `${fmtCount(b.units)} ${Number(fmtUnits(b.units)) === 1 ? 'unit' : 'units'}, earned ${dollars(b.earned)}`)),
+    h('span', { class: 'who' }, h('b', {}, p.name), h('small', {}, `${fmtCount(b.units)} ${Number(fmtUnits(b.units)) === 1 ? 'unit' : 'units'}, sold ${dollars(feesOn() ? soldBy(p.id) : b.earned)}`)),
     h('span', { class: b.balance > 0.004 ? 'owed' : b.balance < -0.004 ? 'owed ahead' : 'owed clear' }, h('small', {}, b.balance > 0.004 ? 'You owe' : b.balance < -0.004 ? 'Paid ahead' : 'Settled'), dollars(Math.abs(b.balance))));
 }
 
@@ -1256,7 +1257,7 @@ function assignCell(o, picked) {
 // Per person: one column each, so a wrong assignment is visible at a glance and one click away from a fix.
 function personColumn(p, pickOrder) {
   const rows = sales90().map(o => ({ o, units: unitsOf(o, p.id) })).filter(r => r.units > 0).sort((a, b) => b.o.placed - a.o.placed);
-  const money = rows.reduce((a, r) => { const l = ledgerOrder(r.o.id); return a + (l ? payOf(l) * r.units / Math.max(1, l.quantity) : 0); }, 0);
+  const money = rows.reduce((a, r) => { const l = ledgerOrder(r.o.id); return a + (l ? (feesOn() ? baseOf(l) : payOf(l)) * r.units / Math.max(1, l.quantity) : 0); }, 0);
   return h('section', { class: 'card person-col', 'data-key': 'c' + p.id },
     h('div', { class: 'head' },
       h('span', { class: 'avatar', 'aria-hidden': 'true' }, p.name.slice(0, 1).toUpperCase()),
@@ -1288,18 +1289,11 @@ function assignPanel(o) {
 
 // The way from the order total to what is shared: the price the fees were worked on, each fee, the rest.
 function priceFacts(o) {
+  const l = ledgerOrder(o.id);
+  if (!feesOn()) return l ? [h('dt', {}, 'After Eldorado fee'), h('dd', {}, dollars(payOf(l)), ' ', h('small', { class: 'quiet' }, l.frozen ? 'settled' : l.netExact ? 'exact' : 'estimate until it clears'))] : null;
   const p = priced(o);
-  const sold = Number(o.amount) || 0;
-  const worked = Math.abs(p.base - sold) > 1e-6;
-  if (!feesOn()) {
-    const l = ledgerOrder(o.id);
-    return l ? [h('dt', {}, 'After Eldorado fee'), h('dd', {}, dollars(payOf(l)), ' ', h('small', { class: 'quiet' }, l.frozen ? 'settled' : l.netExact ? 'exact' : 'estimate until it clears'))] : null;
-  }
-  return [
-    worked ? [h('dt', {}, 'Worked on'), h('dd', {}, dollars(p.base), ' ', h('small', { class: 'quiet' }, `${o.quantity} at ${eachText(p.base / Math.max(1, o.quantity))}`))] : null,
-    p.cuts.map(c => [h('dt', {}, c.rate !== undefined ? `${c.name} ${feePct(c.rate)}` : c.name), h('dd', {}, '-' + dollars(c.amount))]),
-    h('dt', {}, 'To share'), h('dd', {}, h('b', {}, dollars(p.pay)), p.frozen ? h('small', { class: 'quiet' }, ' settled, kept as paid') : null),
-  ];
+  if (Math.abs(p.base - (Number(o.amount) || 0)) <= 1e-6) return null;
+  return [h('dt', {}, 'Counted at'), h('dd', {}, h('b', {}, dollars(p.base)), ' ', h('small', { class: 'quiet' }, `${o.quantity} at ${eachText(p.base / Math.max(1, o.quantity))}`))];
 }
 
 // A price per unit for this one order, like 1.10 for guns that sold at 1.20. Saved on Enter; blank uses the sale.
@@ -1343,7 +1337,7 @@ function shareEditor(o, withAsked) {
           }, label)))),
       h('div', { class: 'shares' }, list.map(p => h('div', { class: 'share-row', 'data-key': 's' + p.id },
         h('div', { class: 'share-head' }, h('b', {}, p.name),
-          l && l.quantity ? h('small', { class: 'quiet' }, dollars(payOf(l) * (Number(draft[p.id]) || 0) / l.quantity)) : null),
+          l && l.quantity ? h('small', { class: 'quiet' }, dollars((feesOn() ? baseOf(l) : payOf(l)) * (Number(draft[p.id]) || 0) / l.quantity)) : null),
         h('div', { class: 'share-ctl' },
           h('div', { class: percent ? 'quick pct' : 'quick' },
             h('button', { type: 'button', tabindex: -1, 'data-do': 'shareStep', 'data-value': p.id, 'data-dir': -1, 'aria-label': p.name + ' fewer' }, minus()),
@@ -1370,14 +1364,14 @@ function personList(p) {
   const rows = Object.entries(l.orders).map(([id, o]) => ({ id, o, units: roundUnits(o.shares.filter(s => s.person === p.id).reduce((a, s) => a + s.units, 0)) }))
     .filter(r => r.units > 0).sort((a, b) => Date.parse(b.o.placed) - Date.parse(a.o.placed));
   const units = roundUnits(rows.reduce((a, r) => a + r.units, 0));
-  const money = rows.reduce((a, r) => a + payOf(r.o) * r.units / Math.max(1, r.o.quantity), 0);
+  const money = rows.reduce((a, r) => a + (feesOn() ? baseOf(r.o) : payOf(r.o)) * r.units / Math.max(1, r.o.quantity), 0);
   return h('section', { class: 'card person-list', 'data-key': 'pl' + p.id },
     h('div', { class: 'head' },
       h('span', { class: 'avatar', 'aria-hidden': 'true' }, p.name.slice(0, 1).toUpperCase()),
-      h('span', { class: 'who' }, h('b', {}, `${p.name}'s orders`), h('small', {}, `${plural(rows.length, 'order')}, ${plural(Number(fmtUnits(units)), 'unit')}, ${dollars(money)} earned. Click an order to change whose units it is.`))),
+      h('span', { class: 'who' }, h('b', {}, `${p.name}'s orders`), h('small', {}, `${plural(rows.length, 'order')}, ${plural(Number(fmtUnits(units)), 'unit')}, ${dollars(money)}${feesOn() ? ' in orders, before fees' : ' earned'}. Click an order to change whose units it is.`))),
     rows.length ? h('div', { class: 'scroll' }, h('table', { class: 'orders finance mine' },
       h('colgroup', {}, ['placed', 'item', 'buyer', 'qty', 'total', 'whose'].map(c => h('col', { class: 'f-' + c }))),
-      h('thead', {}, h('tr', {}, ['Placed', 'Order', 'Buyer', 'Units', 'Their share', 'Shared with'].map(t => h('th', { scope: 'col' }, t)))),
+      h('thead', {}, h('tr', {}, ['Placed', 'Order', 'Buyer', 'Units', feesOn() ? 'Their part' : 'Their share', 'Shared with'].map(t => h('th', { scope: 'col' }, t)))),
       h('tbody', {}, rows.flatMap(({ id, o, units: theirs }) => {
         const order = orderById(id);
         const open = financeFix === id;
@@ -1387,7 +1381,7 @@ function personList(p) {
           h('td', {}, h('div', { class: 'it' }, orderPicture(order), h('b', {}, o.title))),
           h('td', {}, order.buyer || h('span', { class: 'quiet' }, '')),
           h('td', {}, theirs < o.quantity - UNIT_EPS ? `${fmtUnits(theirs)} of ${o.quantity}` : fmtUnits(theirs)),
-          h('td', {}, dollars(payOf(o) * theirs / Math.max(1, o.quantity)), isEstimate(o) ? h('small', { class: 'quiet', title: 'Estimate until Eldorado clears the order' }, ' est') : null),
+          h('td', {}, dollars((feesOn() ? baseOf(o) : payOf(o)) * theirs / Math.max(1, o.quantity)), isEstimate(o) ? h('small', { class: 'quiet', title: 'Estimate until Eldorado clears the order' }, ' est') : null),
           h('td', {}, others.length ? h('div', { class: 'tags' }, others.map(s => h('span', { class: 'pill' }, `${personName(s.person)} ${fmtUnits(s.units)}`))) : h('span', { class: 'quiet' }, 'Nobody'))),
         open ? h('tr', { class: 'fix-row', 'data-key': id + '-fix' }, h('td', { colspan: innerWidth <= 1240 ? 5 : 6 },   // style.css hides Buyer at 1240
           h('div', { class: 'fix-box' }, shareEditor(order, true), h('p', { class: 'note', role: 'status' }, state.finance.note)))) : null].filter(Boolean);
@@ -1472,7 +1466,7 @@ function personPanel(p) {
       h('span', { class: 'avatar big', 'aria-hidden': 'true' }, p.name.slice(0, 1).toUpperCase()),
       h('div', {}, h('h2', {}, p.name), p.note ? h('small', {}, p.note) : null)),
     h('div', { class: 'balance' },
-      h('div', {}, h('small', {}, 'Earned'), h('b', {}, dollars(b.earned))),
+      h('div', {}, h('small', {}, feesOn() ? 'Earned after fees' : 'Earned'), h('b', {}, dollars(b.earned))),
       h('div', {}, h('small', {}, 'Paid'), h('b', {}, dollars(b.paid))),
       h('div', { class: b.balance > 0.004 ? 'due' : '' }, h('small', {}, b.balance > 0.004 ? 'You owe' : b.balance < -0.004 ? 'Paid ahead' : 'Settled'), h('b', {}, dollars(Math.abs(b.balance))))),
     settleSection(p),
@@ -1507,12 +1501,12 @@ function newPersonPanel() {
     h('p', { class: 'note', role: 'status' }, state.finance.note));
 }
 
-// Once fees are on, the list shows what an order shares (after its fees); how it got there is in the tooltip and
-// the order's panel.
+// The list shows the order's own amount, or the price per unit you set for it; fees show only when you settle.
 function totalCell(o) {
   if (!feesOn()) return h('td', {}, o.total);
   const p = priced(o);
-  return h('td', { title: pricedTitle(o, p) }, dollars(p.pay));
+  if (Math.abs(p.base - (Number(o.amount) || 0)) <= 1e-6) return h('td', {}, o.total);
+  return h('td', { title: `Sold for ${o.total}, counted at ${eachText(p.base / Math.max(1, o.quantity))} a unit` }, dollars(p.base));
 }
 
 // The fee list (every order pays every fee) and what each fee took in 90 days.
