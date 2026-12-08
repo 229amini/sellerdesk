@@ -7,7 +7,7 @@
 - An order shares its full total unless its offer has fees ticked. Tick them in the offer's panel on **Offers**, under **Fees before sharing**. Custom requests have their own row on the Fees view.
 - **Work fees out on** gives an offer a price per unit for the fees and the shares, such as $1.00 for an item that sold at $1.10. A single order can have its own price under **One unit counts as**.
 - **Settle by dates** and the Excel export list the sales, each fee and the share. **What the fees took** totals each fee over 90 days.
-- Settled orders keep what you paid when you change fees later. The ledger keeps its old rule, net after Eldorado's fee, until you click **Start using fees**.
+- Settled orders keep what you paid when you change fees later. The ledger keeps its old rule, net after Eldorado's fee, until you click **Start using fees**. You can tick offer fees before that, so balances change once.
 - Update the server and the app together: the app needs the server's new fee routes.
 
 ## 1.20.0

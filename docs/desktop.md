@@ -153,7 +153,7 @@ Until you set up fees, a share counts the money after Eldorado's fee. Eldorado's
 
 #### Fees
 
-Open **Fees** next to **Per person** to list the fees you take before you share an order: Eldorado's own cut, your withdrawal cost, your management share, or any other. Each fee has one rate for items and one for currency. Click **Start using fees** once to switch the ledger over.
+Open **Fees** next to **Per person** to list the fees you take before you share an order: Eldorado's own cut, your withdrawal cost, your management share, or any other. Each fee has one rate for items and one for currency. Tick the fees on your offers first, then click **Start using fees** once to switch the ledger over.
 
 After that, each order shares its full total unless you tick fees on its offer. Open the offer on **Offers** and, under **Fees before sharing**, click the fees it pays. **Work fees out on** sets a price per unit for the sum: an item sold at $1.10 with $1.00 here pays its fees on $1.00 and shares the rest. Custom requests carry a new offer each time, so you tick their fees on the **Fees** view.
 

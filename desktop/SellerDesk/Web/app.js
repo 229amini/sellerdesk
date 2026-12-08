@@ -653,7 +653,7 @@ function profitBox(o) {
 // Which fees this offer's orders pay before they are shared, and the price per unit those fees are worked on
 // (blank: what the buyer paid). Saved on each click, and the price on Enter. Used for custom requests on Finance too.
 function feeBox(target) {
-  if (!feesOn()) return null;
+  if (!ledger()) return null;   // fees can be ticked before they are started, so the switch happens at once
   const key = target.request ? 'requests' : target.offer;
   const rule = ((ledger().offerFees || {})[key]) || { fees: [], each: null };
   return h('section', { class: 'fees-box' },
@@ -1569,7 +1569,7 @@ function feesView() {
   return h('div', { class: 'fees-view' },
     h('section', { class: 'card' },
       h('header', {}, h('h3', {}, 'Fees'), h('span', {}, 'Taken from an order before it is shared, on the offers you tick them for')),
-      l.feesOn ? null : h('p', { class: 'insight' }, 'Until you save this once, shares stay as they are now: the order total less Eldorado’s fee. After that, an order is shared in full unless its offer has fees ticked. Orders you already settled keep what you paid.'),
+      l.feesOn ? null : h('p', { class: 'insight' }, 'Shares stay as they are now, the order total less Eldorado’s fee, until you start. After that, an order is shared in full unless its offer has fees ticked, so tick them on your offers first. Orders you already settled keep what you paid.'),
       h('table', { class: 'mini fee-list' },
         h('thead', {}, h('tr', {}, ['Name', 'Items', 'Currency', ''].map(t => h('th', { scope: 'col' }, t)))),
         h('tbody', {}, rows.map((f, i) => h('tr', { 'data-key': 'fee' + f.id },
@@ -1581,15 +1581,15 @@ function feesView() {
         h('button', { type: 'button', class: 'line', 'data-do': 'addFee', disabled: rows.length >= 12 }, plus(), 'Add fee'),
         h('button', { type: 'button', class: 'solid', 'data-do': 'saveFees', disabled: state.finance.busy || (l.feesOn && !feeDraftDirty()) }, l.feesOn ? 'Save' : 'Start using fees')),
       h('p', { class: 'note', role: 'status' }, state.finance.note)),
-    l.feesOn ? h('section', { class: 'card' }, feeBox({ request: true })) : null,
-    l.feesOn ? h('section', { class: 'card' },
+    h('section', { class: 'card' }, feeBox({ request: true })),
+    h('section', { class: 'card' },
       h('header', {}, h('h3', {}, 'Offers with fees'), h('span', {}, 'Open an offer on Offers to change its fees')),
       ruled.length ? h('table', { class: 'mini' }, h('tbody', {}, ruled.map(({ k, r, offer }) => h('tr', { 'data-key': 'rule' + k },
         h('td', {}, offer ? h('button', { type: 'button', class: 'seller', 'data-do': 'openOffer', 'data-offer': k }, r.title || offer.title) : [r.title || k, h('small', { class: 'quiet' }, ' not on Offers')]),
         h('td', {}, r.fees.map(named).filter(Boolean).join(', ') || h('span', { class: 'quiet' }, 'No fees')),
         h('td', { class: 'n' }, r.each != null ? `${eachText(r.each)} a unit` : ''),
         offer ? null : h('td', { class: 'n' }, h('button', { type: 'button', class: 'x', 'data-do': 'dropRule', 'data-offer': k, 'aria-label': 'Forget ' + (r.title || k) }, cross()))))))
-        : h('p', { class: 'hint' }, 'None yet. Every order is shared in full.')) : null,
+        : h('p', { class: 'hint' }, l.feesOn ? 'None yet. Every order is shared in full.' : 'None yet.')),
     took.size ? h('section', { class: 'card' },
       h('header', {}, h('h3', {}, 'What the fees took'), h('span', {}, 'Orders of the last 90 days that someone was given')),
       h('table', { class: 'mini' }, h('tbody', {}, [...took].map(([name, amount]) => h('tr', {}, h('td', {}, name), h('td', { class: 'n' }, dollars(amount))))))) : null);
