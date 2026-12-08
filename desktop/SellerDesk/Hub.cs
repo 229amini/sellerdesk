@@ -78,10 +78,6 @@ namespace SellerDesk
         public Dictionary<string, object> SaveFees(Dictionary<string, object> body) =>
             Call("PUT", "/api/ledger/fees", body);
 
-        /// <summary>Which fees an offer's orders pay ("requests" for custom requests) and their price per unit.</summary>
-        public Dictionary<string, object> SetOfferFees(string offer, Dictionary<string, object> body) =>
-            Call("PUT", "/api/ledger/offer-fees/" + Uri.EscapeDataString(offer), body);
-
         /// <summary>A price per unit for one order, ahead of its offer's; null forgets it.</summary>
         public Dictionary<string, object> SetOrderEach(string orderId, double? each) =>
             Call("PUT", "/api/ledger/each/" + Uri.EscapeDataString(orderId), new Dictionary<string, object> { ["each"] = each });

@@ -96,23 +96,6 @@ namespace SellerDesk
                     var fees = message.TryGetValue("fees", out var feeList) ? feeList : null;
                     Change(() => hub.SaveFees(new Dictionary<string, object> { ["fees"] = fees, ["tz"] = Tz(), ["known"] = KnownOrders() }), "Fees saved");
                     return true;
-                case "offerFees":
-                    double? each = null;
-                    var eachText = text("each").Trim().TrimStart('$').Replace(',', '.');
-                    if (eachText.Length > 0)
-                    {
-                        if (!double.TryParse(eachText, NumberStyles.Float, CultureInfo.InvariantCulture, out var offerEach) || offerEach <= 0)
-                            return Told("Enter the price of one unit, like 1 or 0.05.");
-                        each = offerEach;
-                    }
-                    var picked = message.TryGetValue("fees", out var tick) ? tick : new object[0];
-                    var offerKey = text("offer");
-                    var offerTitle = text("title");
-                    Change(() => hub.SetOfferFees(offerKey, new Dictionary<string, object>
-                    {
-                        ["fees"] = picked, ["each"] = each, ["title"] = offerTitle, ["known"] = KnownOrders(),
-                    }), "Saved");
-                    return true;
                 case "orderEach":
                     double? one = null;
                     var oneText = text("each").Trim().TrimStart('$').Replace(',', '.');

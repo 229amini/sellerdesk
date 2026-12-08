@@ -36,7 +36,6 @@ MAX_UNITS = 10_000_000_000
 MAX_NOTE = 300
 MAX_FEES = 12
 MONEY_DIGITS = 4       # an order's fee cuts and the amount shared, before the balance rounds to cents
-REQUESTS = "requests"  # the fee rule for custom request orders, which carry a new offer id each time
 # The fees a new ledger starts with once you open Fees; rates are parts of one (0.15 is 15%).
 DEFAULT_FEES = [
     {"id": "eldorado", "name": "Eldorado", "items": 0.15, "currency": 0.10},
@@ -138,12 +137,6 @@ def _valid_payment(payment) -> bool:
 def _valid_fee(fee) -> bool:
     return (isinstance(fee, dict) and isinstance(fee.get("id"), str) and isinstance(fee.get("name"), str)
             and _is_units(fee.get("items")) and _is_units(fee.get("currency")))
-
-
-def _valid_rule(rule) -> bool:
-    return (isinstance(rule, dict) and isinstance(rule.get("fees"), list)
-            and all(isinstance(f, str) for f in rule["fees"])
-            and (rule.get("each") is None or _is_units(rule.get("each"))))
 
 
 def _string(value, name: str, required=False) -> str:
@@ -254,12 +247,11 @@ class Ledger:
     def _empty() -> dict:
         # costs: what one sold unit of an offer costs you, by offer id. buyers: your notes, by lower-cased name.
         # feesOn: False keeps the old rule (people share the order's net after Eldorado's fee). Once fees are
-        # saved, an order's share base is its total (or a set price per unit) less the fees ticked on its offer.
-        # offerFees: by offer id (or REQUESTS): {fees: [fee ids], each: price per unit or None, title}.
-        # orderEach: by order id, a price per unit for that one order, ahead of the offer's.
+        # saved, every order pays every fee: its share base is its total (or units times the price per unit set
+        # for that order in orderEach, by order id) less each fee's rate for items or currency.
         return {"revision": 0, "people": [], "orders": {}, "payments": [], "feeRates": dict(FALLBACK_FEES),
                 "costs": {}, "buyers": {}, "feesOn": False, "fees": copy.deepcopy(DEFAULT_FEES),
-                "offerFees": {}, "orderEach": {}}
+                "orderEach": {}}
 
     def _load(self) -> dict:
         data = self._empty()
@@ -289,7 +281,7 @@ class Ledger:
             dropped += len(data[key]) - len(kept)
             data[key] = kept
         for part, valid in (("orders", _valid_order), ("costs", _valid_cost), ("buyers", _valid_buyer),
-                            ("offerFees", _valid_rule), ("orderEach", _is_units)):
+                            ("orderEach", _is_units)):
             for key in [key for key, item in data[part].items() if not valid(item)]:
                 data[part].pop(key)
                 dropped += 1
@@ -344,7 +336,7 @@ class Ledger:
         return {"revision": data["revision"], "people": data["people"], "orders": data["orders"],
                 "payments": data["payments"], "summary": self._summary(data), "feeRates": data["feeRates"],
                 "costs": data["costs"], "buyers": data["buyers"], "feesOn": data["feesOn"], "fees": data["fees"],
-                "offerFees": data["offerFees"], "orderEach": data["orderEach"]}
+                "orderEach": data["orderEach"]}
 
     def summary(self) -> list[dict]:
         with self._lock:
@@ -505,7 +497,7 @@ class Ledger:
                     raise ValueError(f"{name}: a rate is from 0 to 99.99%")
                 rates[group] = rate
             fees.append({"id": fee_id, "name": name, **rates})
-        # An offer may tick every fee, so together they must leave something to share.
+        # Every order pays every fee, so together they must leave something to share.
         for group in ("items", "currency"):
             if sum(f[group] for f in fees) >= 1:
                 raise ValueError(f"the {group} rates add up to 100% or more")
@@ -521,38 +513,12 @@ class Ledger:
                         self._freeze(data, payment, payment.get("tz", tz))
                 data["feesOn"] = True
             data["fees"] = fees
-            for rule in data["offerFees"].values():
-                rule["fees"] = [f for f in rule["fees"] if f in ids]
             return {"fees": fees, "feesOn": True}
 
         return self._change(edit)
 
-    def set_offer_fees(self, key: str, body: dict) -> tuple[dict, int]:
-        """Which fees an offer's orders pay, and the price per unit they're worked out on. Nothing set forgets it."""
-        key = _string(key, "offer", required=True)[:100]
-        raw = body.get("fees") or []
-        if not isinstance(raw, list) or not all(isinstance(f, str) for f in raw):
-            raise ValueError("fees must be a list of fee ids")
-        each = _each(body.get("each"))
-        title = _string(body.get("title"), "title")[:200]
-
-        def edit(data):
-            self._stamp(data, body.get("known"))
-            known = {f["id"] for f in data["fees"]}
-            for fee in raw:
-                if fee not in known:
-                    raise ValueError(f"no fee {fee}")
-            if not raw and each is None:
-                data["offerFees"].pop(key, None)
-                return {"offer": key, "fees": [], "each": None}
-            data["offerFees"][key] = {"fees": list(dict.fromkeys(raw)), "each": each, "title": title,
-                                      "changed": int(data.get("revision", 0)) + 1}
-            return {"offer": key, **data["offerFees"][key]}
-
-        return self._change(edit)
-
     def set_order_each(self, order_id: str, body: dict) -> tuple[dict, int]:
-        """A price per unit for one order, ahead of its offer's. Null forgets it."""
+        """A price per unit for one order, like 1.10 for an order that sold at 1.20 each. Null forgets it."""
         order_id = _string(order_id, "order id", required=True)[:100]
         each = _each(body.get("each"))
 
@@ -564,21 +530,6 @@ class Ledger:
             return {"order": order_id, "each": each}
 
         return self._change(edit)
-
-    @staticmethod
-    def _rule_for(order: dict, data: dict) -> dict | None:
-        rules = data["offerFees"]
-        if order.get("request"):
-            return rules.get(REQUESTS)
-        if order.get("offer") and order["offer"] in rules:
-            return rules[order["offer"]]
-        if order.get("offer"):
-            return None
-        title = (order.get("title") or "").strip().casefold()
-        if not title:
-            return None
-        return next((rule for key, rule in rules.items()
-                     if key != REQUESTS and (rule.get("title") or "").strip().casefold() == title), None)
 
     @classmethod
     def _reprice(cls, data: dict) -> None:
@@ -598,19 +549,15 @@ class Ledger:
                 order["cuts"] = [{"fee": "eldorado", "name": "Eldorado", "amount": cut}] if cut > 0 else []
                 order["pay"] = net
                 continue
-            rule = cls._rule_for(order, data) or {}
             quantity = order.get("quantity") or 0
             each = data["orderEach"].get(order_id)
-            if each is None:
-                each = rule.get("each")
             base = each * quantity if each is not None and quantity > 0 else total
             group = "currency" if fee_group(order.get("category", "")) == "Currency" else "items"
             cuts = []
             for fee in data["fees"]:
-                if fee["id"] in rule.get("fees", []):
-                    amount = round(base * fee[group], MONEY_DIGITS)
-                    if amount > 0:
-                        cuts.append({"fee": fee["id"], "name": fee["name"], "rate": fee[group], "amount": amount})
+                amount = round(base * fee[group], MONEY_DIGITS)
+                if amount > 0:
+                    cuts.append({"fee": fee["id"], "name": fee["name"], "rate": fee[group], "amount": amount})
             order["base"] = round(base, MONEY_DIGITS)
             order["cuts"] = cuts
             order["pay"] = max(0.0, round(base - sum(c["amount"] for c in cuts), MONEY_DIGITS))

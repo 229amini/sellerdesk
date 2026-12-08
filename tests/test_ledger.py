@@ -167,7 +167,7 @@ class LedgerTests(unittest.TestCase):
             self.assertEqual(json.load(file)["revision"], 2)
         again = Ledger(self.path)
         self.assertEqual([p["name"] for p in again.snapshot()["people"]], ["Ann", "Bob"])
-        self.assertEqual(set(again.snapshot()), {"revision", "people", "orders", "payments", "summary", "feeRates", "costs", "buyers", "feesOn", "fees", "offerFees", "orderEach"})
+        self.assertEqual(set(again.snapshot()), {"revision", "people", "orders", "payments", "summary", "feeRates", "costs", "buyers", "feesOn", "fees", "orderEach"})
 
     def test_missing_shares_is_refused(self):
         self.ledger.put_order("o1", order(shares=[{"person": self.ann["id"], "units": 1}]))
@@ -318,45 +318,30 @@ class FeeTests(unittest.TestCase):
         self.assertEqual(o["pay"], 85.0)   # net after the 15 % fallback, as before
         self.assertEqual(o["cuts"][0]["amount"], 15.0)
 
-    def test_no_rule_shares_the_full_total(self):
+    def test_every_fee_on_every_order_from_the_same_base(self):
         self.put("o1")
+        self.put("c1", category="Currency")
+        self.put("r1", offer="req-offer", request=True)
         self.ledger.set_fees({"fees": FEES})
-        o = self.stored("o1")
-        self.assertEqual((o["base"], o["cuts"], o["pay"]), (100.0, [], 100.0))
-        self.assertEqual(self.ledger.summary()[0]["earned"], 100.0)
-
-    def test_fees_all_on_the_base(self):
-        self.ledger.set_fees({"fees": FEES})
-        self.ledger.set_offer_fees("of1", {"fees": ["eldorado", "withdraw", "manage"], "title": "Rifle"})
-        self.put("o1")
         o = self.stored("o1")
         self.assertEqual([c["amount"] for c in o["cuts"]], [15.0, 2.0, 5.0])
         self.assertEqual(o["pay"], 78.0)
-        self.put("c1", category="Currency", offer="of1")
         self.assertEqual(self.stored("c1")["pay"], 83.0)   # 10 % Eldorado on currency
+        self.assertEqual(self.stored("r1")["pay"], 78.0)
+        self.assertEqual(self.ledger.summary()[0]["earned"], 239.0)
 
-    def test_price_per_unit_offer_then_order(self):
+    def test_price_per_unit_for_one_order(self):
         self.ledger.set_fees({"fees": FEES})
-        # Sold at 1.10 each, worked out on 1.00 each.
-        self.ledger.set_offer_fees("of1", {"fees": ["eldorado"], "each": 1.0})
-        self.put("o1", total=4.4)
+        # 10 guns sold at 1.20 each, counted at 1.10 each.
+        self.put("o1", total=12.0, quantity=10)
+        self.ledger.set_order_each("o1", {"each": 1.1})
         o = self.stored("o1")
-        self.assertEqual((o["base"], o["pay"]), (4.0, 3.4))
-        self.ledger.set_order_each("o1", {"each": 0.5})
-        self.assertEqual(self.stored("o1")["pay"], 1.7)
+        self.assertEqual((o["base"], o["pay"]), (11.0, 8.58))
         self.ledger.set_order_each("o1", {"each": None})
-        self.assertEqual(self.stored("o1")["pay"], 3.4)
-        with self.assertRaises(ValueError):
-            self.ledger.set_order_each("o1", {"each": 0})
-
-    def test_requests_rule_and_title_fallback(self):
-        self.ledger.set_fees({"fees": FEES})
-        self.ledger.set_offer_fees("requests", {"fees": ["manage"]})
-        self.ledger.set_offer_fees("of9", {"fees": ["eldorado"], "title": "Rifle"})
-        self.put("r1", offer="req-offer", request=True)
-        self.put("old", offer="")   # saved before orders carried their offer id
-        self.assertEqual(self.stored("r1")["pay"], 95.0)
-        self.assertEqual(self.stored("old")["pay"], 85.0)
+        self.assertEqual(self.stored("o1")["pay"], 9.36)
+        for bad in (0, -1, "x"):
+            with self.assertRaises(ValueError):
+                self.ledger.set_order_each("o1", {"each": bad})
 
     def test_settled_orders_keep_their_numbers(self):
         self.put("o1", placed="2026-11-01T22:00:00Z")   # 2 Nov in Tehran (+3:30)
@@ -365,13 +350,13 @@ class FeeTests(unittest.TestCase):
                                  "from": "2026-11-02", "until": "2026-11-02", "tz": 210})
         self.ledger.set_fees({"fees": FEES})
         self.assertEqual(self.stored("o1")["pay"], 85.0)    # settled under the old rule
-        self.assertEqual(self.stored("o2")["pay"], 100.0)   # follows the new one
-        payment = self.ledger.snapshot()["payments"][0]
-        self.ledger.set_offer_fees("of1", {"fees": ["eldorado", "manage"]})
+        self.assertEqual(self.stored("o2")["pay"], 78.0)    # follows the fees
+        self.ledger.set_fees({"fees": FEES[:1]})
         self.assertEqual(self.stored("o1")["pay"], 85.0)
-        self.assertEqual(self.stored("o2")["pay"], 80.0)
+        self.assertEqual(self.stored("o2")["pay"], 85.0)
+        payment = self.ledger.snapshot()["payments"][0]
         self.ledger.delete_payment(payment["id"])
-        self.assertEqual(self.stored("o1")["pay"], 80.0)
+        self.assertEqual(self.stored("o1")["pay"], 85.0)    # now the Eldorado fee alone
 
     def test_migration_uses_the_tz_sent_with_fees(self):
         self.put("o1", placed="2026-11-01T22:00:00Z")
@@ -384,23 +369,13 @@ class FeeTests(unittest.TestCase):
         again.set_fees({"fees": FEES, "tz": 210})
         self.assertTrue(again.snapshot()["orders"]["o1"]["frozen"])
 
-    def test_fee_validation_and_removal(self):
+    def test_fee_validation(self):
         for bad in ([{"id": "a", "name": "A", "items": 1.0, "currency": 0}],
                     [{"id": "a", "name": "A", "items": 0.1, "currency": 0}, {"id": "a", "name": "B", "items": 0, "currency": 0}],
-                    [{"id": "a b", "name": "A", "items": 0, "currency": 0}]):
+                    [{"id": "a b", "name": "A", "items": 0, "currency": 0}],
+                    [{"id": "a", "name": "A", "items": 0.6, "currency": 0}, {"id": "b", "name": "B", "items": 0.4, "currency": 0}]):
             with self.assertRaises(ValueError):
                 self.ledger.set_fees({"fees": bad})
-        self.ledger.set_fees({"fees": FEES})
-        self.ledger.set_offer_fees("of1", {"fees": ["withdraw", "manage"]})
-        with self.assertRaises(ValueError):
-            self.ledger.set_offer_fees("of1", {"fees": ["ghost"]})
-        self.ledger.set_fees({"fees": FEES[:1]})
-        self.assertEqual(self.ledger.snapshot()["offerFees"]["of1"]["fees"], [])
-
-    def test_rates_must_leave_something_to_share(self):
-        two = [{"id": "a", "name": "A", "items": 0.6, "currency": 0}, {"id": "b", "name": "B", "items": 0.4, "currency": 0}]
-        with self.assertRaises(ValueError):
-            self.ledger.set_fees({"fees": two})
 
     def test_old_rule_settlement_still_follows_the_exact_net(self):
         self.put("o1", placed="2026-11-01T10:00:00Z")

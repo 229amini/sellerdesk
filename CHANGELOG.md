@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.21.1
+
+- Fees now apply to every order on their own. Ticking fees per offer is gone, along with the price per unit on the offer; the Fees view keeps only the fee list and what the fees took.
+- To count one order at another price, open it on Finance and use **Price per unit for the fees**.
+- Orders you settled keep what you paid.
+
 ## 1.21.0
 
 **Finance, Fees**
