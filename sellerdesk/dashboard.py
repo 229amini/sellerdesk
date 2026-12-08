@@ -235,6 +235,8 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
             order = re.fullmatch(r"/api/ledger/orders/([\w-]+)", self._path)
             cost = re.fullmatch(r"/api/ledger/costs/([\w-]+)", self._path)
             buyer = re.fullmatch(r"/api/ledger/buyers/([^/]+)", self._path)
+            offer_fees = re.fullmatch(r"/api/ledger/offer-fees/([\w-]+)", self._path)
+            each = re.fullmatch(r"/api/ledger/each/([\w-]+)", self._path)
             hidden = re.fullmatch(r"/api/requests/([\w-]+)/hidden", self._path)
             skipped = re.fullmatch(r"/api/requests/([\w-]+)/skipped", self._path)
             starred = re.fullmatch(r"/api/rivals/sellers/([^/]+)/starred", self._path)
@@ -273,6 +275,12 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
                 self._ledger(lambda body: ledger.set_cost(cost.group(1), body))
             elif buyer:
                 self._ledger(lambda body: ledger.set_buyer_note(unquote(buyer.group(1)), body))
+            elif self._path == "/api/ledger/fees":
+                self._ledger(lambda body: ledger.set_fees(body))
+            elif offer_fees:
+                self._ledger(lambda body: ledger.set_offer_fees(offer_fees.group(1), body))
+            elif each:
+                self._ledger(lambda body: ledger.set_order_each(each.group(1), body))
             else:
                 self._send(404, b'{"error":"not found"}')
 

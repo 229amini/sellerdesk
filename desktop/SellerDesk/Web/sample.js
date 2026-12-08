@@ -209,7 +209,26 @@
       },
     },
   };
-  for (const o of state.orders) Object.assign(o, { amount: parseFloat(o.total), currency: 'USD', sale: o.state !== 'Canceled' });
+  for (const o of state.orders) Object.assign(o, { amount: parseFloat(o.total), currency: 'USD', sale: o.state !== 'Canceled', category: o.title.includes('Coins') ? 'Currency' : 'CustomItem', request: o.id === 'o6' || o.id === 'o7' });
+  // Fees, worked out like the server does. ?fees starts with them on and three fees ticked on Arc Cell.
+  Object.assign(state.finance.ledger, {
+    feesOn: location.search.includes('fees'), orderEach: {}, offerFees: {},
+    fees: [{ id: 'eldorado', name: 'Eldorado', items: 0.15, currency: 0.1 }, { id: 'withdraw', name: 'Withdrawal', items: 0.02, currency: 0.02 }, { id: 'manage', name: 'Management', items: 0.05, currency: 0.05 }],
+  });
+  if (state.finance.ledger.feesOn) state.finance.ledger.offerFees['4'] = { fees: ['eldorado', 'withdraw', 'manage'], each: 0.2, title: 'Arc Cell' };
+  const reprice = book => {
+    for (const [id, o] of Object.entries(book.orders)) {
+      if (o.frozen) continue;
+      if (!book.feesOn) { o.base = o.total; o.cuts = [{ fee: 'eldorado', name: 'Eldorado', amount: +(o.total - o.net).toFixed(4) }]; o.pay = o.net; continue; }
+      const rule = o.request ? book.offerFees.requests : Object.entries(book.offerFees).find(([k, r]) => k !== 'requests' && r.title === o.title)?.[1];
+      const each = book.orderEach[id] ?? (rule || {}).each;
+      const base = each != null ? each * o.quantity : o.total;
+      o.cuts = book.fees.filter(f => rule && rule.fees.includes(f.id)).map(f => ({ fee: f.id, name: f.name, rate: f.items, amount: +(base * f.items).toFixed(4) }));
+      o.base = base;
+      o.pay = +(base - o.cuts.reduce((a, c) => a + c.amount, 0)).toFixed(4);
+    }
+  };
+  reprice(state.finance.ledger);
   // ?crowd: many people, a long problem and a blocked close, to check the layout under load.
   if (location.search.includes('crowd')) {
     const book = state.finance.ledger;
@@ -261,6 +280,7 @@
         else {
           if (data.shares.length) book.orders[o.id] = { title: o.title, placed: new Date(o.placed).toISOString(), quantity: o.quantity, total: o.amount, currency: 'USD', category: 'CustomItem', net: +(o.amount * 0.85).toFixed(2), netExact: false, shares: data.shares };
           else delete book.orders[o.id];
+          reprice(book);
           state.finance.ledger = Object.assign({}, book, { revision: book.revision + 1 });
           state.finance.note = data.shares.length ? 'Order assigned' : 'Order unassigned';
         }
@@ -270,6 +290,10 @@
     }
     if (type === 'addPayment') book.payments.push({ id: 'y' + Date.now(), person: data.person, amount: +data.amount, date: data.date, note: data.note, ...(data.from ? { from: data.from, until: data.until } : {}) });
     if (type === 'setCost') { if (data.cost.trim()) book.costs[data.offer] = { cost: +data.cost, title: data.title }; else delete book.costs[data.offer]; }
+    if (type === 'saveFees') Object.assign(book, { fees: data.fees, feesOn: true });
+    if (type === 'offerFees') { if (data.fees.length || data.each) book.offerFees[data.offer] = { fees: data.fees, each: data.each ? +data.each : null, title: data.title }; else delete book.offerFees[data.offer]; }
+    if (type === 'orderEach') { if (data.each) book.orderEach[data.order] = +data.each; else delete book.orderEach[data.order]; }
+    if (/^(saveFees|offerFees|orderEach)$/.test(type)) { reprice(book); state.finance.ledger = Object.assign({}, book, { revision: book.revision + 1 }); state.finance.note = 'Saved'; }
     if (type === 'buyerNote') { if (data.note.trim()) book.buyers[data.buyer.toLowerCase()] = { name: data.buyer, note: data.note.trim() }; else delete book.buyers[data.buyer.toLowerCase()]; }
     const watch = state.rivals.data;
     if (type === 'rivPrice') { const x = find(data.id); x.livePrice = +data.price; x.priceDraft = (+data.price).toFixed(2); state.rivals.note = `${x.title}: sending.`; }

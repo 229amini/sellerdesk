@@ -114,8 +114,18 @@ class Dashboard(unittest.TestCase):
 
         status, ledger = self.call("GET", "/api/ledger")
         self.assertEqual(status, 200)
-        self.assertEqual(set(ledger), {"revision", "people", "orders", "payments", "summary", "feeRates", "costs", "buyers"})
+        self.assertEqual(set(ledger), {"revision", "people", "orders", "payments", "summary", "feeRates", "costs", "buyers",
+                                       "feesOn", "fees", "offerFees", "orderEach"})
         self.assertEqual(ledger["summary"][0]["balance"], 5.5)
+
+        fees = [{"id": "manage", "name": "Management", "items": 0.05, "currency": 0.05}]
+        self.assertEqual(self.call("PUT", "/api/ledger/fees", {"fees": fees, "tz": 210})[0], 200)
+        status, rule = self.call("PUT", "/api/ledger/offer-fees/requests", {"fees": ["manage"], "each": 4})
+        self.assertEqual((status, rule["each"]), (200, 4))
+        self.assertEqual(self.call("PUT", "/api/ledger/each/ord-1", {"each": 3})[0], 200)
+        self.assertEqual(self.call("PUT", "/api/ledger/each/ord-1", {"each": -1})[0], 400)
+        status, ledger = self.call("GET", "/api/ledger")
+        self.assertEqual(ledger["orders"]["ord-1"]["pay"], 6.0)   # 2 units at 3, no rule for its offer
 
         status, cost = self.call("PUT", "/api/ledger/costs/offer-9", {"cost": 0.4, "title": "Seeds"})
         self.assertEqual((status, cost["cost"]), (200, 0.4))
@@ -125,7 +135,7 @@ class Dashboard(unittest.TestCase):
         snap = self.call("GET", "/api/ledger")[1]
         self.assertEqual((snap["costs"]["offer-9"]["cost"], snap["buyers"]["night owl"]["note"]), (0.4, "slow to reply"))
         status, reply = self.call("DELETE", f"/api/ledger/payments/{payment['id']}")
-        self.assertEqual((status, reply["revision"]), (200, 7))
+        self.assertEqual((status, reply["revision"]), (200, 10))
         self.assertEqual(self.call("DELETE", f"/api/ledger/payments/{payment['id']}")[0], 404)
 
     def test_bad_requests(self):

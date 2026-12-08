@@ -34,6 +34,15 @@ FIRST_SYNC_SECONDS = 60
 MAX_AMOUNT = 1e9
 MAX_UNITS = 10_000_000_000
 MAX_NOTE = 300
+MAX_FEES = 12
+MONEY_DIGITS = 4       # an order's fee cuts and the amount shared, before the balance rounds to cents
+REQUESTS = "requests"  # the fee rule for custom request orders, which carry a new offer id each time
+# The fees a new ledger starts with once you open Fees; rates are parts of one (0.15 is 15%).
+DEFAULT_FEES = [
+    {"id": "eldorado", "name": "Eldorado", "items": 0.15, "currency": 0.10},
+    {"id": "withdraw", "name": "Withdrawal", "items": 0.0, "currency": 0.0},
+    {"id": "manage", "name": "Management", "items": 0.05, "currency": 0.05},
+]
 UNIT_DIGITS = 6        # 33.3333% of a one-unit order is 0.333333 units
 UNIT_SLACK = 1e-9      # float sums like 0.1 + 0.2 must not read as "more than the order"
 
@@ -126,6 +135,17 @@ def _valid_payment(payment) -> bool:
             and not isinstance(payment.get("amount"), bool))
 
 
+def _valid_fee(fee) -> bool:
+    return (isinstance(fee, dict) and isinstance(fee.get("id"), str) and isinstance(fee.get("name"), str)
+            and _is_units(fee.get("items")) and _is_units(fee.get("currency")))
+
+
+def _valid_rule(rule) -> bool:
+    return (isinstance(rule, dict) and isinstance(rule.get("fees"), list)
+            and all(isinstance(f, str) for f in rule["fees"])
+            and (rule.get("each") is None or _is_units(rule.get("each"))))
+
+
 def _string(value, name: str, required=False) -> str:
     if value is None:
         value = ""
@@ -135,6 +155,26 @@ def _string(value, name: str, required=False) -> str:
     if required and not value:
         raise ValueError(f"{name} is required")
     return value
+
+
+def _offset(value) -> int:
+    """Minutes east of UTC on the PC that sent the request; 0 when missing."""
+    if value is None:
+        return 0
+    minutes = _whole(value, "tz")
+    if abs(minutes) > 14 * 60:
+        raise ValueError("tz must be within 14 hours of UTC")
+    return minutes
+
+
+def _each(value, name: str = "each") -> float | None:
+    """A price per unit for the fee sums; null or missing forgets it."""
+    if value is None:
+        return None
+    number = _number(value, name)
+    if number <= 0:
+        raise ValueError(f"{name} must be above zero")
+    return number
 
 
 def _day(value: str, name: str) -> str:
@@ -213,8 +253,13 @@ class Ledger:
     @staticmethod
     def _empty() -> dict:
         # costs: what one sold unit of an offer costs you, by offer id. buyers: your notes, by lower-cased name.
+        # feesOn: False keeps the old rule (people share the order's net after Eldorado's fee). Once fees are
+        # saved, an order's share base is its total (or a set price per unit) less the fees ticked on its offer.
+        # offerFees: by offer id (or REQUESTS): {fees: [fee ids], each: price per unit or None, title}.
+        # orderEach: by order id, a price per unit for that one order, ahead of the offer's.
         return {"revision": 0, "people": [], "orders": {}, "payments": [], "feeRates": dict(FALLBACK_FEES),
-                "costs": {}, "buyers": {}}
+                "costs": {}, "buyers": {}, "feesOn": False, "fees": copy.deepcopy(DEFAULT_FEES),
+                "offerFees": {}, "orderEach": {}}
 
     def _load(self) -> dict:
         data = self._empty()
@@ -239,11 +284,12 @@ class Ledger:
                     data[key] = saved[key]
         # One damaged record must not break every read, so leave it out and keep the whole file aside.
         dropped = 0
-        for key, valid in (("people", _valid_person), ("payments", _valid_payment)):
+        for key, valid in (("people", _valid_person), ("payments", _valid_payment), ("fees", _valid_fee)):
             kept = [item for item in data[key] if valid(item)]
             dropped += len(data[key]) - len(kept)
             data[key] = kept
-        for part, valid in (("orders", _valid_order), ("costs", _valid_cost), ("buyers", _valid_buyer)):
+        for part, valid in (("orders", _valid_order), ("costs", _valid_cost), ("buyers", _valid_buyer),
+                            ("offerFees", _valid_rule), ("orderEach", _is_units)):
             for key in [key for key, item in data[part].items() if not valid(item)]:
                 data[part].pop(key)
                 dropped += 1
@@ -278,6 +324,7 @@ class Ledger:
         with self._lock:
             data = copy.deepcopy(self._data)
             result = edit(data)
+            self._reprice(data)
             data["revision"] = int(data.get("revision", 0)) + 1
             self._write(data)
             self._data = data
@@ -293,13 +340,17 @@ class Ledger:
     def snapshot(self) -> dict:
         with self._lock:
             data = copy.deepcopy(self._data)
+        self._reprice(data)   # a ledger saved by an older version has no share base on its orders yet
         return {"revision": data["revision"], "people": data["people"], "orders": data["orders"],
                 "payments": data["payments"], "summary": self._summary(data), "feeRates": data["feeRates"],
-                "costs": data["costs"], "buyers": data["buyers"]}
+                "costs": data["costs"], "buyers": data["buyers"], "feesOn": data["feesOn"], "fees": data["fees"],
+                "offerFees": data["offerFees"], "orderEach": data["orderEach"]}
 
     def summary(self) -> list[dict]:
         with self._lock:
-            return self._summary(copy.deepcopy(self._data))
+            data = copy.deepcopy(self._data)
+        self._reprice(data)
+        return self._summary(data)
 
     @staticmethod
     def _summary(data: dict) -> list[dict]:
@@ -307,7 +358,7 @@ class Ledger:
                                "orders": 0} for person in data["people"]}
         for order in data["orders"].values():
             quantity = order.get("quantity") or 0
-            net = order.get("net") or 0.0
+            net = order.get("pay", order.get("net")) or 0.0
             for share in order.get("shares") or []:
                 row = rows.get(share["person"])
                 if row is None or quantity <= 0:
@@ -411,6 +462,176 @@ class Ledger:
 
         return self._change(edit)
 
+    # ---------- fees ----------
+
+    @staticmethod
+    def _stamp(data: dict, known) -> None:
+        """Older ledger orders were saved without their offer id; the desktop sends what it knows of them."""
+        if not isinstance(known, dict):
+            return
+        for order_id, facts in known.items():
+            order = data["orders"].get(order_id)
+            if order is None or not isinstance(facts, dict):
+                continue
+            offer = facts.get("offer")
+            if isinstance(offer, str) and offer.strip() and not order.get("offer"):
+                order["offer"] = offer.strip()[:100]
+            if facts.get("request") is True:
+                order["request"] = True
+
+    def set_fees(self, body: dict) -> tuple[dict, int]:
+        """The fee list. The first save switches the ledger to fee rules; orders already settled keep their numbers."""
+        raw = body.get("fees")
+        if not isinstance(raw, list):
+            raise ValueError("fees must be a list")
+        if len(raw) > MAX_FEES:
+            raise ValueError(f"keep it to {MAX_FEES} fees")
+        fees, ids, names = [], set(), set()
+        for fee in raw:
+            if not isinstance(fee, dict):
+                raise ValueError("each fee needs a name and its rates")
+            fee_id = _string(fee.get("id"), "fee id", required=True)
+            if len(fee_id) > 20 or not fee_id.replace("-", "").replace("_", "").isalnum():
+                raise ValueError("a fee id is up to 20 letters or digits")
+            name = _string(fee.get("name"), "fee name", required=True)[:40]
+            if fee_id in ids or name.casefold() in names:
+                raise ValueError(f"{name} is in the list twice")
+            ids.add(fee_id)
+            names.add(name.casefold())
+            rates = {}
+            for group in ("items", "currency"):
+                rate = _number(fee.get(group, 0), f"{name} rate")
+                if not 0 <= rate < 1:
+                    raise ValueError(f"{name}: a rate is from 0 to 99.99%")
+                rates[group] = rate
+            fees.append({"id": fee_id, "name": name, **rates})
+        # An offer may tick every fee, so together they must leave something to share.
+        for group in ("items", "currency"):
+            if sum(f[group] for f in fees) >= 1:
+                raise ValueError(f"the {group} rates add up to 100% or more")
+        tz = _offset(body.get("tz"))
+
+        def edit(data):
+            self._stamp(data, body.get("known"))
+            if not data.get("feesOn"):
+                # Orders inside an earlier settlement keep the amount that settlement paid out.
+                self._reprice(data)
+                for payment in data["payments"]:
+                    if payment.get("from") and payment.get("until"):
+                        self._freeze(data, payment, payment.get("tz", tz))
+                data["feesOn"] = True
+            data["fees"] = fees
+            for rule in data["offerFees"].values():
+                rule["fees"] = [f for f in rule["fees"] if f in ids]
+            return {"fees": fees, "feesOn": True}
+
+        return self._change(edit)
+
+    def set_offer_fees(self, key: str, body: dict) -> tuple[dict, int]:
+        """Which fees an offer's orders pay, and the price per unit they're worked out on. Nothing set forgets it."""
+        key = _string(key, "offer", required=True)[:100]
+        raw = body.get("fees") or []
+        if not isinstance(raw, list) or not all(isinstance(f, str) for f in raw):
+            raise ValueError("fees must be a list of fee ids")
+        each = _each(body.get("each"))
+        title = _string(body.get("title"), "title")[:200]
+
+        def edit(data):
+            self._stamp(data, body.get("known"))
+            known = {f["id"] for f in data["fees"]}
+            for fee in raw:
+                if fee not in known:
+                    raise ValueError(f"no fee {fee}")
+            if not raw and each is None:
+                data["offerFees"].pop(key, None)
+                return {"offer": key, "fees": [], "each": None}
+            data["offerFees"][key] = {"fees": list(dict.fromkeys(raw)), "each": each, "title": title,
+                                      "changed": int(data.get("revision", 0)) + 1}
+            return {"offer": key, **data["offerFees"][key]}
+
+        return self._change(edit)
+
+    def set_order_each(self, order_id: str, body: dict) -> tuple[dict, int]:
+        """A price per unit for one order, ahead of its offer's. Null forgets it."""
+        order_id = _string(order_id, "order id", required=True)[:100]
+        each = _each(body.get("each"))
+
+        def edit(data):
+            if each is None:
+                data["orderEach"].pop(order_id, None)
+            else:
+                data["orderEach"][order_id] = each
+            return {"order": order_id, "each": each}
+
+        return self._change(edit)
+
+    @staticmethod
+    def _rule_for(order: dict, data: dict) -> dict | None:
+        rules = data["offerFees"]
+        if order.get("request"):
+            return rules.get(REQUESTS)
+        if order.get("offer") and order["offer"] in rules:
+            return rules[order["offer"]]
+        if order.get("offer"):
+            return None
+        title = (order.get("title") or "").strip().casefold()
+        if not title:
+            return None
+        return next((rule for key, rule in rules.items()
+                     if key != REQUESTS and (rule.get("title") or "").strip().casefold() == title), None)
+
+    @classmethod
+    def _reprice(cls, data: dict) -> None:
+        """Each order's share base: base (what the fees are worked on), cuts (each fee taken) and pay (what's shared).
+
+        A settled order (frozen) keeps the numbers it was settled with.
+        """
+        fees_on = data.get("feesOn")
+        for order_id, order in data["orders"].items():
+            if order.get("frozen"):
+                continue
+            total = order.get("total") or 0.0
+            if not fees_on:
+                net = order.get("net") or 0.0
+                cut = round(total - net, MONEY_DIGITS)
+                order["base"] = total
+                order["cuts"] = [{"fee": "eldorado", "name": "Eldorado", "amount": cut}] if cut > 0 else []
+                order["pay"] = net
+                continue
+            rule = cls._rule_for(order, data) or {}
+            quantity = order.get("quantity") or 0
+            each = data["orderEach"].get(order_id)
+            if each is None:
+                each = rule.get("each")
+            base = each * quantity if each is not None and quantity > 0 else total
+            group = "currency" if fee_group(order.get("category", "")) == "Currency" else "items"
+            cuts = []
+            for fee in data["fees"]:
+                if fee["id"] in rule.get("fees", []):
+                    amount = round(base * fee[group], MONEY_DIGITS)
+                    if amount > 0:
+                        cuts.append({"fee": fee["id"], "name": fee["name"], "rate": fee[group], "amount": amount})
+            order["base"] = round(base, MONEY_DIGITS)
+            order["cuts"] = cuts
+            order["pay"] = max(0.0, round(base - sum(c["amount"] for c in cuts), MONEY_DIGITS))
+
+    @staticmethod
+    def _freeze(data: dict, payment: dict, tz: int) -> None:
+        """Hold the numbers of the person's orders on the settled days (the paying PC's calendar days)."""
+        shift = timedelta(minutes=tz or 0)
+        for order in data["orders"].values():
+            if not any(s["person"] == payment["person"] for s in order.get("shares") or []):
+                continue
+            try:
+                day = (parse_moment(order["placed"]) + shift).date().isoformat()
+            except (ValueError, KeyError, AttributeError):
+                continue
+            if payment["from"] <= day <= payment["until"]:
+                order["frozen"] = True
+                by = order.setdefault("frozenBy", [])
+                if payment["id"] not in by:
+                    by.append(payment["id"])
+
     # ---------- orders ----------
 
     def put_order(self, order_id: str, body: dict, expect: int | None = None) -> tuple[dict | None, int]:
@@ -447,10 +668,13 @@ class Ledger:
             "total": _number(body.get("total"), "total"),
             "currency": _string(body.get("currency"), "currency") or "USD",
             "category": _string(body.get("category"), "category"),
+            "offer": _string(body.get("offer"), "offer")[:100],
             "net": 0.0,
             "netExact": False,
             "shares": [],
         }
+        if body.get("request") is True:
+            order["request"] = True
         seen = set()
         for share in shares_in:
             if not isinstance(share, dict):
@@ -480,6 +704,13 @@ class Ledger:
                 order["net"], order["netExact"] = old["net"], True
             else:
                 order["net"] = self._estimate(order, data.get("feeRates") or FALLBACK_FEES)
+            if old and not order["offer"] and old.get("offer"):
+                order["offer"] = old["offer"]
+            # A settled order keeps what it was settled with, whatever is saved over it.
+            if old and old.get("frozen"):
+                for key in ("frozen", "frozenBy", "base", "cuts", "pay"):
+                    if key in old:
+                        order[key] = old[key]
             data["orders"][order_id] = order
             return dict(order)
 
@@ -508,6 +739,7 @@ class Ledger:
             if _day(start, "from") > _day(end, "until"):
                 raise ValueError("from must not be after until")
             payment["from"], payment["until"] = start, end
+            payment["tz"] = _offset(body.get("tz"))
 
         def edit(data):
             if person not in {p["id"] for p in data["people"]}:
@@ -517,6 +749,11 @@ class Ledger:
             while payment["id"] in known:
                 payment["id"] = secrets.token_hex(4)
             data["payments"].append(payment)
+            if payment.get("from") and data.get("feesOn"):
+                # Settled orders keep these numbers, even if the fees change later. Before fees are on, an
+                # estimate still moves to the exact net as before; the first set_fees freezes these orders then.
+                self._reprice(data)
+                self._freeze(data, payment, payment["tz"])
             return dict(payment)
 
         return self._change(edit)
@@ -527,6 +764,14 @@ class Ledger:
             if len(kept) == len(data["payments"]):
                 raise NotFound(f"no payment {payment_id}")
             data["payments"] = kept
+            # Orders only this settlement held follow the fees again.
+            for order in data["orders"].values():
+                by = order.get("frozenBy")
+                if by and payment_id in by:
+                    by.remove(payment_id)
+                    if not by:
+                        order.pop("frozen", None)
+                        order.pop("frozenBy", None)
 
         return self._change(edit)[1]
 
@@ -573,6 +818,7 @@ class Ledger:
                     order["net"], order["netExact"] = net, exact
                     changed = True
             if changed:
+                self._reprice(data)
                 data["revision"] = int(data.get("revision", 0)) + 1
                 self._write(data)
                 self._data = data

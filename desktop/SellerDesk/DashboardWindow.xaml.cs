@@ -274,6 +274,8 @@ namespace SellerDesk
             ["currency"] = o.Currency,
             ["sale"] = o.IsSale,
             ["offer"] = o.OfferId,
+            ["category"] = o.Category,
+            ["request"] = o.RequestId.Length > 0,
             ["late"] = o.IsLate,
             ["state"] = o.State,
             ["open"] = o.IsOpen,

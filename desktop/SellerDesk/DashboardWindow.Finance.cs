@@ -88,8 +88,42 @@ namespace SellerDesk
                     {
                         paid["from"] = text("from");
                         paid["until"] = text("until");
+                        paid["tz"] = Tz();   // the server holds the settled orders' numbers by this PC's days
                     }
                     Change(() => hub.AddPayment(paid), settles ? "Settled" : "Payment recorded");
+                    return true;
+                case "saveFees":
+                    var fees = message.TryGetValue("fees", out var feeList) ? feeList : null;
+                    Change(() => hub.SaveFees(new Dictionary<string, object> { ["fees"] = fees, ["tz"] = Tz(), ["known"] = KnownOrders() }), "Fees saved");
+                    return true;
+                case "offerFees":
+                    double? each = null;
+                    var eachText = text("each").Trim().TrimStart('$').Replace(',', '.');
+                    if (eachText.Length > 0)
+                    {
+                        if (!double.TryParse(eachText, NumberStyles.Float, CultureInfo.InvariantCulture, out var offerEach) || offerEach <= 0)
+                            return Told("Enter the price of one unit, like 1 or 0.05.");
+                        each = offerEach;
+                    }
+                    var picked = message.TryGetValue("fees", out var tick) ? tick : new object[0];
+                    var offerKey = text("offer");
+                    var offerTitle = text("title");
+                    Change(() => hub.SetOfferFees(offerKey, new Dictionary<string, object>
+                    {
+                        ["fees"] = picked, ["each"] = each, ["title"] = offerTitle, ["known"] = KnownOrders(),
+                    }), "Saved");
+                    return true;
+                case "orderEach":
+                    double? one = null;
+                    var oneText = text("each").Trim().TrimStart('$').Replace(',', '.');
+                    if (oneText.Length > 0)
+                    {
+                        if (!double.TryParse(oneText, NumberStyles.Float, CultureInfo.InvariantCulture, out var orderEach) || orderEach <= 0)
+                            return Told("Enter the price of one unit, like 1 or 0.05.");
+                        one = orderEach;
+                    }
+                    var eachOrder = text("order");
+                    Change(() => hub.SetOrderEach(eachOrder, one), one == null ? "Price per unit removed" : "Price per unit saved");
                     return true;
                 case "deletePayment":
                     Change(() => hub.DeletePayment(text("payment")), "Payment removed");
@@ -116,6 +150,25 @@ namespace SellerDesk
                 default:
                     return false;
             }
+        }
+
+        /// <summary>Minutes east of UTC on this PC.</summary>
+        private static int Tz() => (int)TimeZoneInfo.Local.GetUtcOffset(DateTime.Now).TotalMinutes;
+
+        /// <summary>
+        /// Offer ids for ledger orders saved before orders carried them, from the orders this PC read, so the
+        /// server can match them to an offer's fees.
+        /// </summary>
+        private Dictionary<string, object> KnownOrders()
+        {
+            var known = new Dictionary<string, object>();
+            if (ledger == null) return known;
+            foreach (var entry in Part(ledger, "orders"))
+            {
+                if (Str(entry.Value, "offer").Length > 0 || !orders.TryGetValue(entry.Key, out var o)) continue;
+                known[entry.Key] = new Dictionary<string, object> { ["offer"] = o.OfferId ?? "", ["request"] = o.RequestId.Length > 0 };
+            }
+            return known;
         }
 
         private bool Told(string note)
@@ -165,6 +218,8 @@ namespace SellerDesk
                 ["total"] = order.Total,
                 ["currency"] = order.Currency,
                 ["category"] = order.Category,
+                ["offer"] = order.OfferId ?? "",
+                ["request"] = order.RequestId.Length > 0,
                 ["shares"] = list,
             }, seen()), list.Count == 0 ? "Order unassigned" : "Order assigned");
         }
@@ -246,29 +301,35 @@ namespace SellerDesk
             Later();
         }
 
+        /// <summary>The share base of a ledger order: pay, else net (a server older than fee rules).</summary>
+        private static double Pay(Dictionary<string, object> o) => o.ContainsKey("pay") ? Num(o, "pay") : Num(o, "net");
+
         private List<Sheet> Workbook(List<Dictionary<string, object>> people, DateTime from, DateTime until)
         {
-            var summary = new Sheet
-            {
-                Name = "Summary",
-                Header = { "Person", "Units", "Earned in period", "Paid in period", "Balance today", "Note" },
-                Widths = { 22, 8, 16, 16, 16, 40 },
-            };
-            var sheets = new List<Sheet> { summary };
             var ledgerOrders = Part(ledger, "orders");
+            // One column per fee, by name: the fee list first, then any name only a settled order still carries.
+            var feeNames = Items(ledger, "fees").Select(f => Str(f, "name")).ToList();
+            foreach (var o in ledgerOrders.Values)
+                foreach (var cut in Items(o, "cuts"))
+                    if (!feeNames.Contains(Str(cut, "name"))) feeNames.Add(Str(cut, "name"));
+            var blank = feeNames.Select(_ => (object)null);
+            var summary = new Sheet { Name = "Summary" };
+            summary.Header.AddRange(new[] { "Person", "Units", "Sales in period" }.Concat(feeNames).Concat(new[] { "Earned in period", "Paid in period", "Balance today", "Note" }));
+            summary.Widths.AddRange(new double[] { 22, 8, 14 }.Concat(feeNames.Select(_ => 12.0)).Concat(new double[] { 16, 16, 16, 40 }));
+            var sheets = new List<Sheet> { summary };
             var payments = Items(ledger, "payments");
             var balances = Items(ledger, "summary").ToDictionary(s => Str(s, "person"), s => Num(s, "balance"));
             foreach (var person in people)
             {
                 var id = Str(person, "id");
-                var sheet = new Sheet
-                {
-                    Name = Str(person, "name"),
-                    Header = { "Date", "Item", "Buyer", "Units", "Of", "Order total", "Order net", "Their share", "Net is", "Order id" },
-                    Widths = { 17, 34, 16, 7, 6, 12, 12, 12, 10, 38 },
-                };
+                var sheet = new Sheet { Name = Str(person, "name") };
+                // "Worked on" is what the fees were taken from: the order total, or units times the set price per unit.
+                sheet.Header.AddRange(new[] { "Date", "Item", "Buyer", "Units", "Of", "Order total", "Worked on" }.Concat(feeNames).Concat(new[] { "Their share", "Order id" }));
+                sheet.Widths.AddRange(new double[] { 17, 34, 16, 7, 6, 12, 12 }.Concat(feeNames.Select(_ => 12.0)).Concat(new double[] { 12, 38 }));
                 var units = 0.0;
                 var earned = 0.0;
+                var sales = 0.0;
+                var feeSums = new double[feeNames.Count];
                 foreach (var entry in ledgerOrders.OrderBy(e => Str(e.Value, "placed")))
                 {
                     var o = entry.Value;
@@ -279,19 +340,31 @@ namespace SellerDesk
                     {
                         var mine = Num(share, "units");
                         var quantity = Math.Max(1, (int)Num(o, "quantity"));
-                        var exact = Num(o, "net") * mine / quantity;
-                        var part = Math.Round(exact, 2);
+                        var part = mine / quantity;
+                        var exact = Pay(o) * part;
+                        var baseAmount = o.ContainsKey("base") ? Num(o, "base") : Num(o, "total");
                         units += mine;
                         earned += exact;   // the total rounds once, like the server's balance and the Settle button
+                        sales += baseAmount * part;
+                        // Their part of each fee, like their part of the order.
+                        var cuts = new object[feeNames.Count];
+                        foreach (var cut in Items(o, "cuts"))
+                        {
+                            var at = feeNames.IndexOf(Str(cut, "name"));
+                            if (at < 0) continue;
+                            feeSums[at] += Num(cut, "amount") * part;
+                            cuts[at] = Math.Round(Num(cut, "amount") * part, 4);
+                        }
                         sheet.Rows.Add(new object[]
                         {
                             placed.Value, Str(o, "title"), orders.TryGetValue(entry.Key, out var known) ? known.Buyer : "",
-                            Units(mine), quantity, Num(o, "total"), Num(o, "net"), part,
-                            Str(o, "netExact") == "True" ? "Exact" : "Estimated", entry.Key,
-                        });
+                            Units(mine), quantity, Num(o, "total"), Math.Round(baseAmount * part, 4),
+                        }.Concat(cuts).Concat(new object[] { Math.Round(exact, 2), entry.Key }).ToArray());
                     }
                 }
-                sheet.Rows.Add(new object[] { "Total", "", "", Units(units), null, null, null, new Xlsx.Total(Math.Round(earned, 2)) });
+                var lead = new object[] { "", "", null, null, null };
+                sheet.Rows.Add(new object[] { "Total", "", "", Units(units), null, null, Math.Round(sales, 2) }
+                    .Concat(feeSums.Select(s => (object)Math.Round(s, 2))).Concat(new object[] { new Xlsx.Total(Math.Round(earned, 2)) }).ToArray());
                 sheet.Rows.Add(new object[0]);
                 sheet.Rows.Add(new object[] { "Payments" });
                 var paid = 0.0;
@@ -300,12 +373,14 @@ namespace SellerDesk
                     var when = Day(Str(payment, "date"));
                     if (when == null || when < from || when >= until) continue;
                     paid += Num(payment, "amount");
-                    sheet.Rows.Add(new object[] { when.Value, Str(payment, "note"), null, null, null, null, null, Num(payment, "amount") });
+                    sheet.Rows.Add(new object[] { when.Value, Str(payment, "note") }.Concat(lead).Concat(blank).Concat(new object[] { Num(payment, "amount") }).ToArray());
                 }
-                sheet.Rows.Add(new object[] { "Total paid", "", "", null, null, null, null, new Xlsx.Total(Math.Round(paid, 2)) });
-                sheet.Rows.Add(new object[] { "Balance today", "", "", null, null, null, null, new Xlsx.Total(balances.TryGetValue(id, out var left) ? left : 0) });
+                sheet.Rows.Add(new object[] { "Total paid", "" }.Concat(lead).Concat(blank).Concat(new object[] { new Xlsx.Total(Math.Round(paid, 2)) }).ToArray());
+                sheet.Rows.Add(new object[] { "Balance today", "" }.Concat(lead).Concat(blank).Concat(new object[] { new Xlsx.Total(balances.TryGetValue(id, out var left) ? left : 0) }).ToArray());
                 sheets.Add(sheet);
-                summary.Rows.Add(new object[] { Str(person, "name"), Units(units), Math.Round(earned, 2), Math.Round(paid, 2), balances.TryGetValue(id, out var b) ? b : 0, Str(person, "note") });
+                summary.Rows.Add(new object[] { Str(person, "name"), Units(units), Math.Round(sales, 2) }
+                    .Concat(feeSums.Select(s => (object)Math.Round(s, 2)))
+                    .Concat(new object[] { Math.Round(earned, 2), Math.Round(paid, 2), balances.TryGetValue(id, out var b) ? b : 0, Str(person, "note") }).ToArray());
             }
             return sheets;
         }

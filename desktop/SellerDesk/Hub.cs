@@ -74,6 +74,18 @@ namespace SellerDesk
         public Dictionary<string, object> SetCost(string offerId, double? cost, string title) =>
             Call("PUT", "/api/ledger/costs/" + Uri.EscapeDataString(offerId), new Dictionary<string, object> { ["cost"] = cost, ["title"] = title });
 
+        /// <summary>The fee list (name and rates); the first save switches the ledger to fee rules.</summary>
+        public Dictionary<string, object> SaveFees(Dictionary<string, object> body) =>
+            Call("PUT", "/api/ledger/fees", body);
+
+        /// <summary>Which fees an offer's orders pay ("requests" for custom requests) and their price per unit.</summary>
+        public Dictionary<string, object> SetOfferFees(string offer, Dictionary<string, object> body) =>
+            Call("PUT", "/api/ledger/offer-fees/" + Uri.EscapeDataString(offer), body);
+
+        /// <summary>A price per unit for one order, ahead of its offer's; null forgets it.</summary>
+        public Dictionary<string, object> SetOrderEach(string orderId, double? each) =>
+            Call("PUT", "/api/ledger/each/" + Uri.EscapeDataString(orderId), new Dictionary<string, object> { ["each"] = each });
+
         /// <summary>Which alerts the server sends: all of them on or off, and the kinds switched off.</summary>
         public Dictionary<string, object> AlertSwitches() => Call("GET", "/api/alerts", null);
 

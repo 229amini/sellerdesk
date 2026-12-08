@@ -149,7 +149,19 @@ Click a person's card at the top to see all of their orders in the main part of 
 4. Click a person's card at the top to see what they earned, what you paid, and what you still owe. Under **Settle by dates**, pick the days: the panel shows their orders and share for those days, and **Settle** records that amount as a payment. The next range starts the day after their last settlement, and the panel warns you when the days you pick were already settled. **Other payment** is for anything else, like an advance.
 5. **Export to Excel** writes their work list for the same days: each order with their units and share, then their payments and balance. **Export everyone** writes one sheet per person and a summary.
 
-A share counts the money after Eldorado's fee, not the order total. Eldorado's order API carries no fee, so your server reads the fee from Eldorado's sales export once an order clears, about 5 days after the sale. Until then it estimates the fee from your recent sales and marks the amount **est**.
+Until you set up fees, a share counts the money after Eldorado's fee. Eldorado's order API carries no fee, so your server reads it from Eldorado's sales export once an order clears, about 5 days after the sale. Until then it estimates the fee from your recent sales and marks the amount **est**.
+
+#### Fees
+
+Open **Fees** next to **Per person** to list the fees you take before you share an order: Eldorado's own cut, your withdrawal cost, your management share, or any other. Each fee has one rate for items and one for currency. Click **Start using fees** once to switch the ledger over.
+
+After that, each order shares its full total unless you tick fees on its offer. Open the offer on **Offers** and, under **Fees before sharing**, click the fees it pays. **Work fees out on** sets a price per unit for the sum: an item sold at $1.10 with $1.00 here pays its fees on $1.00 and shares the rest. Custom requests carry a new offer each time, so you tick their fees on the **Fees** view.
+
+To change the price for a single order, open it on Finance and type the unit price under **One unit counts as**. That price wins over the offer's.
+
+All fees come off the same starting amount: on $100 with 15%, 2% and 5%, the people share $78. The list shows that final amount; hover over it, or open the order, to see each fee. **Settle by dates** and the Excel export show the sales, each fee and the share. **What the fees took** adds up each fee over the last 90 days, so you can see your management share.
+
+Changing fees later changes only orders you haven't settled. A settled order keeps what you paid for it, and removing that settlement lets it follow the fees again.
 
 ### Insights
 

@@ -380,6 +380,43 @@ const priceOf = o => (state.pricing || {})[o.id] || null;
 const costOf = o => { const c = ledger() && (ledger().costs || {})[o.id]; return c ? c.cost : null; };
 const feeOf = o => { const r = (ledger() && ledger().feeRates) || {}; return o.kind === 'Currency' ? (r.Currency ?? 0.05) : (r.Items ?? 0.15); };
 const keepAt = (o, price) => { const c = costOf(o); return c === null ? null : price * (1 - feeOf(o)) - c; };
+
+// Fees for the people you share with. Until fees are saved once (feesOn), shares follow the old rule: the order's
+// net after Eldorado's fee. After that an order shares its total, or units times a set price per unit, less the fees
+// ticked on its offer (custom requests have one rule of their own). The server works out each ledger order's
+// base, cuts and pay; ruleFor and priced mirror it for orders nobody has been given yet.
+const feesOn = () => !!(ledger() && ledger().feesOn);
+const feeList = () => (ledger() && ledger().fees) || [];
+const ruleKey = o => o.request ? 'requests' : o.offer || o.id;
+function ruleFor(o) {
+  const rules = (ledger() && ledger().offerFees) || {};
+  if (o.request) return rules.requests || null;
+  if (o.offer) return rules[o.offer] || null;
+  const t = titleKey(o.title);
+  return Object.entries(rules).find(([k, r]) => k !== 'requests' && titleKey(r.title) === t)?.[1] || null;
+}
+const payOf = l => !l ? 0 : l.pay !== undefined ? l.pay : l.net;
+const isEstimate = l => !!l && !feesOn() && !l.frozen && !l.netExact;
+const feePct = rate => fmtPercent(rate * 100) + '%';
+function priced(o) {
+  const l = ledgerOrder(o.id);
+  if (l && l.pay !== undefined) return { base: l.base, cuts: l.cuts || [], pay: l.pay, frozen: !!l.frozen, estimate: isEstimate(l) };
+  const total = Number(o.amount) || 0, currency = o.category === 'Currency';
+  if (!feesOn()) {
+    const rate = feeOf({ kind: currency ? 'Currency' : '' }), cut = total * rate;
+    return { base: total, cuts: cut > 0 ? [{ fee: 'eldorado', name: 'Eldorado', rate, amount: cut }] : [], pay: total - cut, frozen: false, estimate: true };
+  }
+  const rule = ruleFor(o) || { fees: [] };
+  const each = ((ledger().orderEach || {})[o.id]) ?? rule.each;
+  const base = each != null && o.quantity > 0 ? each * o.quantity : total;
+  const cuts = feeList().filter(f => rule.fees.includes(f.id)).map(f => ({ fee: f.id, name: f.name, rate: currency ? f.currency : f.items }))
+    .map(c => Object.assign(c, { amount: Math.round(base * c.rate * 1e4) / 1e4 })).filter(c => c.amount > 0);
+  return { base, cuts, pay: base - cuts.reduce((a, c) => a + c.amount, 0), frozen: false, estimate: false };
+}
+// "Sold for $1.10 less Eldorado 15% ..." for a tooltip.
+const pricedTitle = (o, p) => [`Sold for ${o.total}`, Math.abs(p.base - (Number(o.amount) || 0)) > 1e-6 ? `worked on ${dollars(p.base)}` : '',
+  ...p.cuts.map(c => `${c.name} ${c.rate !== undefined ? feePct(c.rate) + ' ' : ''}-${dollars(c.amount)}`), `shared ${dollars(p.pay)}`].filter(Boolean).join(', ');
+
 const buyerNote = name => { const b = ledger() && name && (ledger().buyers || {})[name.toLowerCase()]; return b ? b.note : ''; };
 const belowCost = (o, price) => { const k = keepAt(o, price); return k !== null && k < 0; };
 
@@ -591,6 +628,7 @@ function panel(o) {
     gaps(o),
     cheaperLine(o),
     profitBox(o),
+    feeBox({ id: o.id, offer: o.id, title: o.title }),
     priceBand(o),
     ladder(o),
     h('p', { class: 'note', role: 'status' }, o.note),
@@ -610,6 +648,29 @@ function profitBox(o) {
       ? h('p', { class: 'hint' }, `Add it to see what you keep after the ${fee}% fee.`)
       : h('p', { class: 'keep' + (keep < 0 ? ' loss' : '') }, keep < 0 ? `You lose ${fit(-keep)} a sale` : `You keep ${fit(keep)} a sale`,
           h('small', {}, `at ${fit(o.livePrice)}, after the ${fee}% fee`)));
+}
+
+// Which fees this offer's orders pay before they are shared, and the price per unit those fees are worked on
+// (blank: what the buyer paid). Saved on each click, and the price on Enter. Used for custom requests on Finance too.
+function feeBox(target) {
+  if (!feesOn()) return null;
+  const key = target.request ? 'requests' : target.offer;
+  const rule = ((ledger().offerFees || {})[key]) || { fees: [], each: null };
+  return h('section', { class: 'fees-box' },
+    h('h3', { class: 'sub' }, target.request ? 'Fees on custom requests' : 'Fees before sharing'),
+    h('div', { class: 'tags' }, feeList().map(f => {
+      const on = rule.fees.includes(f.id);
+      return h('button', {
+        type: 'button', class: on ? 'chip on' : 'chip', 'aria-pressed': String(on), 'data-do': 'offerFee', 'data-offer': key, 'data-fee': f.id,
+        'data-title': target.title || '', 'data-key': 'fee:' + key + f.id, disabled: state.finance.busy,
+        title: `${f.name}: ${feePct(f.items)} on items, ${feePct(f.currency)} on currency`,
+      }, f.name);
+    })),
+    target.request ? null : h('label', {}, h('span', {}, 'Work fees out on'),
+      h('input', { class: 'cost', 'data-each-offer': key, 'data-title': target.title || '', 'data-key': 'each:' + key, value: rule.each == null ? '' : String(rule.each),
+        placeholder: 'Sale price', inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false',
+        title: 'A price for one unit. The fees and the shares use it instead of the sale price. Press Enter to save, clear it to remove.' }),
+      h('small', { class: 'quiet' }, 'a unit')));
 }
 
 function bulkPanel() {
@@ -1145,7 +1206,7 @@ const sales90 = () => state.orders.filter(o => o.sale && o.placed >= Date.now() 
 function financeOrders() {
   const list = sales90();
   if (financeShown === 'open') return finOpenOrders();
-  if (financeShown === 'people') return [];
+  if (financeShown === 'people' || financeShown === 'fees') return [];
   return list;
 }
 
@@ -1157,7 +1218,7 @@ function orderById(id) {
   const o = state.orders.find(x => x.id === id);
   if (o) return o;
   const l = ledgerOrder(id);
-  return l ? { id, title: l.title, quantity: l.quantity, placed: Date.parse(l.placed), buyer: l.buyer || '', total: dollars(l.net), offer: l.offer || '' } : null;
+  return l ? { id, title: l.title, quantity: l.quantity, placed: Date.parse(l.placed), buyer: l.buyer || '', total: dollars(l.total), amount: l.total, offer: l.offer || '', request: !!l.request, category: l.category } : null;
 }
 const fixOrderId = () => financePick && financePick.kind === 'person' ? financeFix : financePick && financePick.kind === 'order' ? financePick.id : null;
 const fixOrder = () => { const id = fixOrderId(); return id ? orderById(id) : null; };
@@ -1228,7 +1289,7 @@ function assignCell(o, picked) {
 // Per person: one column each, so a wrong assignment is visible at a glance and one click away from a fix.
 function personColumn(p, pickOrder) {
   const rows = sales90().map(o => ({ o, units: unitsOf(o, p.id) })).filter(r => r.units > 0).sort((a, b) => b.o.placed - a.o.placed);
-  const money = rows.reduce((a, r) => { const l = ledgerOrder(r.o.id); return a + (l ? l.net * r.units / Math.max(1, l.quantity) : 0); }, 0);
+  const money = rows.reduce((a, r) => { const l = ledgerOrder(r.o.id); return a + (l ? payOf(l) * r.units / Math.max(1, l.quantity) : 0); }, 0);
   return h('section', { class: 'card person-col', 'data-key': 'c' + p.id },
     h('div', { class: 'head' },
       h('span', { class: 'avatar', 'aria-hidden': 'true' }, p.name.slice(0, 1).toUpperCase()),
@@ -1251,10 +1312,40 @@ function assignPanel(o) {
     h('dl', { class: 'facts' },
       h('dt', {}, 'Units'), h('dd', {}, o.quantity),
       h('dt', {}, 'Order total'), h('dd', {}, o.total),
-      l ? [h('dt', {}, 'After Eldorado fee'), h('dd', {}, dollars(l.net), ' ', h('small', { class: 'quiet' }, l.netExact ? 'exact' : 'estimate until it clears'))] : null,
+      priceFacts(o),
       askedFacts(o).map(([label, value]) => [h('dt', {}, label), h('dd', {}, value)])),
+    eachBox(o),
     shareEditor(o),
     h('p', { class: 'note', role: 'status' }, state.finance.note));
+}
+
+// The way from the order total to what is shared: the price the fees were worked on, each fee, the rest.
+function priceFacts(o) {
+  const p = priced(o);
+  const sold = Number(o.amount) || 0;
+  const worked = Math.abs(p.base - sold) > 1e-6;
+  if (!feesOn()) {
+    const l = ledgerOrder(o.id);
+    return l ? [h('dt', {}, 'After Eldorado fee'), h('dd', {}, dollars(payOf(l)), ' ', h('small', { class: 'quiet' }, l.frozen ? 'settled' : l.netExact ? 'exact' : 'estimate until it clears'))] : null;
+  }
+  return [
+    worked ? [h('dt', {}, 'Worked on'), h('dd', {}, dollars(p.base), ' ', h('small', { class: 'quiet' }, `${o.quantity} at ${eachText(p.base / Math.max(1, o.quantity))}`))] : null,
+    p.cuts.map(c => [h('dt', {}, c.rate !== undefined ? `${c.name} ${feePct(c.rate)}` : c.name), h('dd', {}, '-' + dollars(c.amount))]),
+    h('dt', {}, 'To share'), h('dd', {}, h('b', {}, dollars(p.pay)), p.frozen ? h('small', { class: 'quiet' }, ' settled, kept as paid') : null),
+  ];
+}
+
+// A price per unit for this one order, ahead of its offer's. Saved on Enter; blank goes back to the offer's.
+function eachBox(o) {
+  if (!feesOn()) return null;
+  const own = (ledger().orderEach || {})[o.id];
+  const rule = ruleFor(o);
+  const frozen = !!(ledgerOrder(o.id) || {}).frozen;
+  return h('label', { class: 'field each' }, 'One unit counts as',
+    h('input', { 'data-each-order': o.id, 'data-key': 'each:' + o.id, value: own == null ? '' : String(own), disabled: frozen,
+      placeholder: rule && rule.each != null ? `${eachText(rule.each)}, from the offer` : `${eachText((Number(o.amount) || 0) / Math.max(1, o.quantity))}, what the buyer paid`,
+      inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false',
+      title: frozen ? 'This order is settled, so its numbers stay as paid.' : 'The fees and the shares use this price for each unit of this order. Press Enter to save, clear it to remove.' }));
 }
 
 // Whose units an order's are: a row per person with − + and All, Rest, Half, then Save. The Units / %
@@ -1286,7 +1377,7 @@ function shareEditor(o, withAsked) {
           }, label)))),
       h('div', { class: 'shares' }, list.map(p => h('div', { class: 'share-row', 'data-key': 's' + p.id },
         h('div', { class: 'share-head' }, h('b', {}, p.name),
-          l && l.quantity ? h('small', { class: 'quiet' }, dollars(l.net * (Number(draft[p.id]) || 0) / l.quantity)) : null),
+          l && l.quantity ? h('small', { class: 'quiet' }, dollars(payOf(l) * (Number(draft[p.id]) || 0) / l.quantity)) : null),
         h('div', { class: 'share-ctl' },
           h('div', { class: percent ? 'quick pct' : 'quick' },
             h('button', { type: 'button', tabindex: -1, 'data-do': 'shareStep', 'data-value': p.id, 'data-dir': -1, 'aria-label': p.name + ' fewer' }, minus()),
@@ -1313,7 +1404,7 @@ function personList(p) {
   const rows = Object.entries(l.orders).map(([id, o]) => ({ id, o, units: roundUnits(o.shares.filter(s => s.person === p.id).reduce((a, s) => a + s.units, 0)) }))
     .filter(r => r.units > 0).sort((a, b) => Date.parse(b.o.placed) - Date.parse(a.o.placed));
   const units = roundUnits(rows.reduce((a, r) => a + r.units, 0));
-  const money = rows.reduce((a, r) => a + r.o.net * r.units / Math.max(1, r.o.quantity), 0);
+  const money = rows.reduce((a, r) => a + payOf(r.o) * r.units / Math.max(1, r.o.quantity), 0);
   return h('section', { class: 'card person-list', 'data-key': 'pl' + p.id },
     h('div', { class: 'head' },
       h('span', { class: 'avatar', 'aria-hidden': 'true' }, p.name.slice(0, 1).toUpperCase()),
@@ -1330,7 +1421,7 @@ function personList(p) {
           h('td', {}, h('div', { class: 'it' }, orderPicture(order), h('b', {}, o.title))),
           h('td', {}, order.buyer || h('span', { class: 'quiet' }, '')),
           h('td', {}, theirs < o.quantity - UNIT_EPS ? `${fmtUnits(theirs)} of ${o.quantity}` : fmtUnits(theirs)),
-          h('td', {}, dollars(o.net * theirs / Math.max(1, o.quantity)), o.netExact ? null : h('small', { class: 'quiet', title: 'Estimate until Eldorado clears the order' }, ' est')),
+          h('td', {}, dollars(payOf(o) * theirs / Math.max(1, o.quantity)), isEstimate(o) ? h('small', { class: 'quiet', title: 'Estimate until Eldorado clears the order' }, ' est') : null),
           h('td', {}, others.length ? h('div', { class: 'tags' }, others.map(s => h('span', { class: 'pill' }, `${personName(s.person)} ${fmtUnits(s.units)}`))) : h('span', { class: 'quiet' }, 'Nobody'))),
         open ? h('tr', { class: 'fix-row', 'data-key': id + '-fix' }, h('td', { colspan: innerWidth <= 1240 ? 5 : 6 },   // style.css hides Buyer at 1240
           h('div', { class: 'fix-box' }, shareEditor(order, true), h('p', { class: 'note', role: 'status' }, state.finance.note)))) : null].filter(Boolean);
@@ -1352,16 +1443,23 @@ function settleRange(p) {
   const last = settled.reduce((a, x) => (!a || x.until > a.until ? x : a), null);
   const rows = Object.values(l.orders).map(o => {
     const units = roundUnits(o.shares.filter(s => s.person === p.id).reduce((a, s) => a + s.units, 0));
+    const share = units / Math.max(1, o.quantity);
     // Unrounded, like the server's balance, so settling everything leaves exactly zero.
-    return { day: localDay(Date.parse(o.placed)), units, part: o.net * units / Math.max(1, o.quantity), exact: o.netExact };
+    return { day: localDay(Date.parse(o.placed)), units, part: payOf(o) * share, exact: !isEstimate(o),
+      base: (o.base !== undefined ? o.base : o.total) * share, cuts: (o.cuts || []).map(c => [c.name, c.amount * share]) };
   }).filter(r => r.units > 0);
   const today = localDay(Date.now());
   const first = rows.reduce((a, r) => (r.day < a ? r.day : a), today);
   const from = finDraft.from || (last ? nextDay(last.until) : first);
   const until = finDraft.until || today;
   const inside = rows.filter(r => r.day >= from && r.day <= until);
+  // Each fee over the picked days, their part of it: what Eldorado, the withdrawal and your management cut took.
+  const fees = new Map(feeList().map(f => [f.name, 0]));
+  for (const r of inside) for (const [name, amount] of r.cuts) fees.set(name, (fees.get(name) || 0) + amount);
   return {
     from, until, last,
+    base: inside.reduce((a, r) => a + r.base, 0),
+    fees: [...fees].filter(([, amount]) => amount > 0.00005),
     orders: inside.length,
     units: roundUnits(inside.reduce((a, r) => a + r.units, 0)),
     amount: Math.round(inside.reduce((a, r) => a + r.part, 0) * 100) / 100,
@@ -1387,6 +1485,10 @@ function settleSection(p) {
       h('label', {}, 'From', h('input', { 'data-fin': 'from', type: 'date', value: r.from, 'aria-label': 'Orders from' })),
       h('label', {}, 'To', h('input', { 'data-fin': 'until', type: 'date', value: r.until, 'aria-label': 'Orders to' }))),
     h('p', { class: backwards && !caughtUp ? 'note bad' : 'note' }, facts),
+    !backwards && r.orders && r.fees.length ? h('table', { class: 'mini sums' }, h('tbody', {},
+      h('tr', {}, h('td', {}, 'Sales'), h('td', { class: 'n' }, dollars(r.base))),
+      r.fees.map(([name, amount]) => h('tr', {}, h('td', {}, name), h('td', { class: 'n' }, '-' + dollars(amount)))),
+      h('tr', { class: 'total' }, h('td', {}, `${p.name}'s share`), h('td', { class: 'n' }, dollars(r.amount))))) : null,
     h('p', { class: r.overlap.length ? 'note bad' : 'note quiet' }, warn),
     h('div', { class: 'acts' },
       h('button', { type: 'button', class: 'solid', 'data-do': 'settle', disabled: backwards || r.amount <= 0 || state.finance.busy }, `Settle ${dollars(r.amount)}`),
@@ -1439,6 +1541,60 @@ function newPersonPanel() {
     h('p', { class: 'note', role: 'status' }, state.finance.note));
 }
 
+// Once fees are on, the list shows what an order shares (after its fees); how it got there is in the tooltip and
+// the order's panel.
+function totalCell(o) {
+  if (!feesOn()) return h('td', {}, o.total);
+  const p = priced(o);
+  return h('td', { title: pricedTitle(o, p) }, dollars(p.pay));
+}
+
+// The fee list, the rule for custom requests, which offers pay which fees, and what each fee took in 90 days.
+let feeDraft = null;   // [{ id, name, items, currency }] with rates typed as percents, while Fees is being edited
+const draftFees = () => feeDraft || (feeDraft = feeList().map(f => ({ id: f.id, name: f.name, items: fmtPercent(f.items * 100), currency: fmtPercent(f.currency * 100) })));
+const feeDraftDirty = () => feeDraft !== null && JSON.stringify(feeDraft) !== JSON.stringify(feeList().map(f => ({ id: f.id, name: f.name, items: fmtPercent(f.items * 100), currency: fmtPercent(f.currency * 100) })));
+
+function feesView() {
+  const l = ledger();
+  const rows = draftFees();
+  const since = Date.now() - 90 * 864e5;
+  const took = new Map();
+  for (const o of Object.values(l.orders)) {
+    if ((Date.parse(o.placed) || 0) < since) continue;
+    for (const c of o.cuts || []) took.set(c.name, (took.get(c.name) || 0) + c.amount);
+  }
+  const ruled = Object.entries(l.offerFees || {}).filter(([k]) => k !== 'requests')
+    .map(([k, r]) => ({ k, r, offer: state.offers.find(x => x.id === k) })).sort((a, b) => (a.r.title || '').localeCompare(b.r.title || ''));
+  const named = id => (feeList().find(f => f.id === id) || {}).name;
+  return h('div', { class: 'fees-view' },
+    h('section', { class: 'card' },
+      h('header', {}, h('h3', {}, 'Fees'), h('span', {}, 'Taken from an order before it is shared, on the offers you tick them for')),
+      l.feesOn ? null : h('p', { class: 'insight' }, 'Until you save this once, shares stay as they are now: the order total less Eldorado’s fee. After that, an order is shared in full unless its offer has fees ticked. Orders you already settled keep what you paid.'),
+      h('table', { class: 'mini fee-list' },
+        h('thead', {}, h('tr', {}, ['Name', 'Items', 'Currency', ''].map(t => h('th', { scope: 'col' }, t)))),
+        h('tbody', {}, rows.map((f, i) => h('tr', { 'data-key': 'fee' + f.id },
+          h('td', {}, h('input', { 'data-fee-field': 'name', 'data-index': i, value: f.name, 'aria-label': 'Fee name', autocomplete: 'off' })),
+          h('td', {}, h('input', { 'data-fee-field': 'items', 'data-index': i, value: f.items, inputmode: 'decimal', 'aria-label': f.name + ' percent on items' }), h('small', { class: 'quiet' }, ' %')),
+          h('td', {}, h('input', { 'data-fee-field': 'currency', 'data-index': i, value: f.currency, inputmode: 'decimal', 'aria-label': f.name + ' percent on currency' }), h('small', { class: 'quiet' }, ' %')),
+          h('td', { class: 'n' }, h('button', { type: 'button', class: 'x', 'data-do': 'removeFee', 'data-value': String(i), 'aria-label': 'Remove ' + f.name }, cross())))))),
+      h('div', { class: 'acts' },
+        h('button', { type: 'button', class: 'line', 'data-do': 'addFee', disabled: rows.length >= 12 }, plus(), 'Add fee'),
+        h('button', { type: 'button', class: 'solid', 'data-do': 'saveFees', disabled: state.finance.busy || (l.feesOn && !feeDraftDirty()) }, l.feesOn ? 'Save' : 'Start using fees')),
+      h('p', { class: 'note', role: 'status' }, state.finance.note)),
+    l.feesOn ? h('section', { class: 'card' }, feeBox({ request: true })) : null,
+    l.feesOn ? h('section', { class: 'card' },
+      h('header', {}, h('h3', {}, 'Offers with fees'), h('span', {}, 'Open an offer on Offers to change its fees')),
+      ruled.length ? h('table', { class: 'mini' }, h('tbody', {}, ruled.map(({ k, r, offer }) => h('tr', { 'data-key': 'rule' + k },
+        h('td', {}, offer ? h('button', { type: 'button', class: 'seller', 'data-do': 'openOffer', 'data-offer': k }, r.title || offer.title) : [r.title || k, h('small', { class: 'quiet' }, ' not on Offers')]),
+        h('td', {}, r.fees.map(named).filter(Boolean).join(', ') || h('span', { class: 'quiet' }, 'No fees')),
+        h('td', { class: 'n' }, r.each != null ? `${eachText(r.each)} a unit` : ''),
+        offer ? null : h('td', { class: 'n' }, h('button', { type: 'button', class: 'x', 'data-do': 'dropRule', 'data-offer': k, 'aria-label': 'Forget ' + (r.title || k) }, cross()))))))
+        : h('p', { class: 'hint' }, 'None yet. Every order is shared in full.')) : null,
+    took.size ? h('section', { class: 'card' },
+      h('header', {}, h('h3', {}, 'What the fees took'), h('span', {}, 'Orders of the last 90 days that someone was given')),
+      h('table', { class: 'mini' }, h('tbody', {}, [...took].map(([name, amount]) => h('tr', {}, h('td', {}, name), h('td', { class: 'n' }, dollars(amount))))))) : null);
+}
+
 function financePage() {
   if (!state.hub) {
     return h('div', { class: 'empty setup' },
@@ -1458,6 +1614,8 @@ function financePage() {
   }
   if (!financePick || (financePick.kind === 'person' && !people(true).some(p => p.id === financePick.id))) financePick = list[0] ? { kind: 'order', id: list[0].id } : null;
   const byPerson = financeShown === 'people';
+  const feeView = financeShown === 'fees';
+  if (feeView && financePick && financePick.kind === 'order') financePick = null;
   const pickOrder = financePick && financePick.kind === 'order' ? state.orders.find(o => o.id === financePick.id) : null;
   const pickPerson = financePick && financePick.kind === 'person' ? people(true).find(p => p.id === financePick.id) : null;
   const owed = (ledger().summary || []).reduce((a, s) => a + Math.max(0, s.balance), 0);
@@ -1472,10 +1630,10 @@ function financePage() {
         h('div', { class: 'acts' },
           h('button', { type: 'button', class: financePick && financePick.kind === 'new' ? 'tool on' : 'tool', 'data-do': 'newPerson', 'data-key': 'add', 'aria-pressed': String(!!(financePick && financePick.kind === 'new')) }, plus(), 'Add person'),
           h('button', { type: 'button', class: 'tool', 'data-do': 'exportAll' }, 'Export everyone')))),
-    h('div', { class: 'bar' }, segment('Show orders', [['open', `To assign ${open}`], ['people', 'Per person'], ['all', 'All, 90 days']], pickPerson ? null : financeShown, 'financeShown'),
+    h('div', { class: 'bar' }, segment('Show orders', [['open', `To assign ${open}`], ['people', 'Per person'], ['all', 'All, 90 days'], ['fees', 'Fees']], pickPerson ? null : financeShown, 'financeShown'),
       byPerson && !pickPerson && !pickOrder ? h('span', { class: 'quiet' }, 'Click an order to change whose units it is.') : null),
     h('div', { class: side ? 'work' : 'work solo' },
-      h('div', { class: 'list' }, pickPerson ? personList(pickPerson) : byPerson
+      h('div', { class: 'list' }, pickPerson ? personList(pickPerson) : feeView ? feesView() : byPerson
         ? (people(false).length ? h('div', { class: 'person-cols' }, people(false).map(p => personColumn(p, pickOrder))) : h('p', { class: 'empty' }, 'Add a person first.'))
         : list.length ? h('div', { class: 'scroll' }, h('table', { class: financeShown === 'open' ? 'orders finance open' : 'orders finance' },
           h('colgroup', {}, ['placed', 'item', 'buyer', 'qty', 'total', 'whose'].map(c => h('col', { class: 'f-' + c }))),
@@ -1485,7 +1643,7 @@ function financePage() {
             class: pickOrder && o.id === pickOrder.id ? 'on' : null,
           },
             h('td', { class: 'quiet' }, dayOf(o.placed)), h('td', {}, h('div', { class: 'it' }, orderPicture(o), h('b', {}, o.title))), h('td', {}, o.buyer),
-            h('td', {}, o.quantity), h('td', {}, o.total), h('td', {}, financeShown === 'open' ? assignCell(o, pickOrder && o.id === pickOrder.id) : sharesCell(o)))))))
+            h('td', {}, o.quantity), totalCell(o), h('td', {}, financeShown === 'open' ? assignCell(o, pickOrder && o.id === pickOrder.id) : sharesCell(o)))))))
           : h('p', { class: 'empty' }, financeShown === 'open' ? 'All assigned.' : 'No orders here.')),
       side)];
 }
@@ -1880,7 +2038,37 @@ const CLICKS = {
   financeShown(target) {
     financeShown = target.dataset.value;
     financePick = null;
+    feeDraft = null;
     draw();
+  },
+  addFee() {
+    draftFees().push({ id: 'f' + Date.now().toString(36), name: '', items: '0', currency: '0' });
+    draw();
+  },
+  removeFee(target) {
+    draftFees().splice(Number(target.dataset.value), 1);
+    draw();
+  },
+  saveFees() {
+    const rows = draftFees();
+    const rate = text => Number(String(text).replace(',', '.').replace('%', '').trim() || 0) / 100;
+    if (rows.some(f => !f.name.trim())) { state.finance.note = 'Give every fee a name.'; draw(); return; }
+    if (rows.some(f => !(rate(f.items) >= 0 && rate(f.items) < 1 && rate(f.currency) >= 0 && rate(f.currency) < 1))) {
+      state.finance.note = 'A fee is from 0 to 99.99%.'; draw(); return;
+    }
+    send('saveFees', { fees: rows.map(f => ({ id: f.id, name: f.name.trim(), items: rate(f.items), currency: rate(f.currency) })) });
+    feeDraft = null;
+  },
+  // A fee chip on an offer (or on custom requests): on or off, saved at once with the offer's price per unit.
+  offerFee(target) {
+    const key = target.dataset.offer;
+    const rule = ((ledger().offerFees || {})[key]) || { fees: [], each: null };
+    const fee = target.dataset.fee;
+    const fees = rule.fees.includes(fee) ? rule.fees.filter(f => f !== fee) : [...rule.fees, fee];
+    send('offerFees', { offer: key, fees, each: rule.each == null ? '' : String(rule.each), title: target.dataset.title || rule.title || '' });
+  },
+  dropRule(target) {
+    send('offerFees', { offer: target.dataset.offer, fees: [], each: '', title: '' });
   },
   pickFinOrder(target) {
     financePick = { kind: 'order', id: target.dataset.order };
@@ -3407,7 +3595,11 @@ document.addEventListener('input', event => {
       finDraft[node.dataset.fin] = node.value;
       if (node.dataset.fin === 'from' || node.dataset.fin === 'until') draw();   // the amount to settle follows the days
     }
-  } else if (node.dataset.bundle || node.dataset.cost || node.dataset.buyerNote !== undefined) {
+  } else if (node.dataset.feeField) {
+    editing = node;
+    const row = draftFees()[Number(node.dataset.index)];
+    if (row) row[node.dataset.feeField] = node.value;
+  } else if (node.dataset.bundle || node.dataset.cost || node.dataset.buyerNote !== undefined || node.dataset.eachOffer || node.dataset.eachOrder) {
     editing = node;
   } else if (node.dataset.bulk === 'percent') {
     bulk.percent = node.value;
@@ -3429,6 +3621,19 @@ document.addEventListener('change', event => {
     const before = offer ? costOf(offer) : null;
     if (node.value.trim() !== (before === null ? '' : String(before))) send('setCost', { offer: node.dataset.cost, title: node.dataset.title, cost: node.value.trim().replace(',', '.') });
   }
+  else if (node.dataset.eachOffer) {
+    editing = null;
+    const key = node.dataset.eachOffer;
+    const rule = ((ledger() && ledger().offerFees) || {})[key] || { fees: [], each: null };
+    if (node.value.trim() !== (rule.each == null ? '' : String(rule.each)))
+      send('offerFees', { offer: key, fees: rule.fees, each: node.value.trim().replace(',', '.'), title: node.dataset.title || rule.title || '' });
+  }
+  else if (node.dataset.eachOrder) {
+    editing = null;
+    const own = ((ledger() && ledger().orderEach) || {})[node.dataset.eachOrder];
+    if (node.value.trim() !== (own == null ? '' : String(own))) send('orderEach', { order: node.dataset.eachOrder, each: node.value.trim().replace(',', '.') });
+  }
+  else if (node.dataset.feeField) editing = null;
   else if (node.dataset.buyerNote !== undefined) {
     editing = null;
     if (node.value.trim() !== buyerNote(node.dataset.buyerNote)) send('buyerNote', { buyer: node.dataset.buyerNote, note: node.value });
