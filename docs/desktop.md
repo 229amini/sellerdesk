@@ -195,6 +195,8 @@ Click **Settings** in the dashboard, or open **SellerDesk settings** from the St
 
 The dashboard picks its size from your screen, larger on a 1440p or 4K monitor. Press Ctrl and + or - to change it, and Ctrl and 0 to go back. Each PC keeps its own size.
 
+**Messages** holds the thank-you texts your server writes in the order chat, and their on/off switch. Like **Alerts**, it needs the shared server address and token under **Eldorado key**.
+
 To use your own alarm sound, add a path to a `.wav` file as `"sound"` in `%LOCALAPPDATA%\SellerDesk\config.json`, then restart the app.
 
 ## Known limits
@@ -202,7 +204,7 @@ To use your own alarm sound, add a path to a `.wav` file as `"sound"` in `%LOCAL
 - Rank, lowest price and **Match lowest price** work for offers priced in USD. Public listings show USD only, so the other offers show **USD only** in those columns.
 - Sales totals add up every order as USD.
 - Eldorado has no call for all your currency offers, so the dashboard asks per game your item offers are in. A seller with currency offers only won't see them yet.
-- Eldorado's API has no chat, balance or offer photo calls, so the app doesn't either.
+- Eldorado's API has no balance or offer photo calls, so the app doesn't either. Chat messages go from your server through TalkJS; see [Configuration](configuration.md#chat-messages).
 - The maintainer has tested price edits, stock edits, pause, resume and **Reopen offer** on a live account. Deliver, extend and **Change many** follow Eldorado's API reference but haven't run on a live account yet. Try them on a cheap offer first.
 
 ## Uninstall

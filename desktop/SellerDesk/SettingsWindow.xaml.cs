@@ -54,8 +54,13 @@ namespace SellerDesk
                 GeneralPart.Visibility = Visibility.Collapsed;
                 AlarmPart.Visibility = Visibility.Collapsed;
                 AlertsPart.Visibility = Visibility.Collapsed;
+                MessagesPart.Visibility = Visibility.Collapsed;
             }
-            else LoadAlertSwitches();
+            else
+            {
+                LoadAlertSwitches();
+                LoadMessages();
+            }
         }
 
         // The kinds of alert, in the server's names. The server keeps the choice, so every PC and channel follows it.
@@ -144,8 +149,102 @@ namespace SellerDesk
             }
         }
 
+        private bool messagesLoaded;
+
+        private async void LoadMessages()
+        {
+            SetMessagesEnabled(false);
+            if (!existing.HasHub)
+            {
+                MessagesHint.Text = "These messages are sent by your SellerDesk server. Fill in its address and token under Eldorado key, Shared server, then open Settings again.";
+                return;
+            }
+            try
+            {
+                var reply = await Task.Run(() => new Hub(existing.HubUrl, existing.HubToken).Thanks());
+                if (!(reply.TryGetValue("available", out var a) && a is bool available && available))
+                {
+                    MessagesHint.Text = "Your SellerDesk server can't write in the order chat yet: it needs the talk helper (docker compose up -d talk) and TALK_URL. See docs/configuration.md.";
+                    return;
+                }
+                ShowMessages(reply.TryGetValue("settings", out var s) ? s as Dictionary<string, object> : null);
+                if (reply.TryGetValue("problem", out var p) && p is string problem && problem.Length > 0)
+                    MessagesHint.Text = "The last try failed: " + problem;
+            }
+            catch (MarketError problem)
+            {
+                MessagesHint.Text = "Can't read the message settings: " + problem.Message;
+            }
+        }
+
+        private void ShowMessages(Dictionary<string, object> settings)
+        {
+            settings = settings ?? new Dictionary<string, object>();
+            string Text(string key) => settings.TryGetValue(key, out var v) && v is string t ? t : "";
+            GreetingBox.Text = Text("greeting");
+            ReceivedBox.Text = Text("received");
+            ConfirmBox.Text = Text("confirm");
+            var on = settings.TryGetValue("enabled", out var e) && e is bool b && b;
+            (on ? MessagesOn : MessagesOff).IsChecked = true;
+            messagesLoaded = true;
+            SetMessagesEnabled(true);
+        }
+
+        /// <summary>For --snapshot: the message settings as if the server had answered.</summary>
+        public void PreviewMessages()
+        {
+            MessagesHint.Text = MessagesAbout;
+            ShowMessages(new Dictionary<string, object>
+            {
+                ["enabled"] = true,
+                ["greeting"] = "Hey!",
+                ["received"] = "Thanks a ton for the order \U0001F64C Hope to see you again!",
+                ["confirm"] = "Your order's all set \U0001F64C If everything looks good, a quick click on \"Received\" would help us a lot. Thanks!",
+            });
+        }
+
+        private const string MessagesAbout = "Your SellerDesk server writes in the order chat: a thank-you when the buyer clicks Received, and a nudge when an order is still waiting for Received an hour after you deliver. The greeting is left out if anyone wrote in that chat in the last 3 hours.";
+
+        private void SetMessagesEnabled(bool on)
+        {
+            MessagesSwitch.IsEnabled = on;
+            MessageTexts.IsEnabled = on && MessagesOn.IsChecked == true;
+            MessageTexts.Opacity = MessageTexts.IsEnabled ? 1 : 0.5;
+        }
+
+        private void MessagesChanged(object sender, RoutedEventArgs e)
+        {
+            if (MessageTexts == null) return;      // still building the window
+            SetMessagesEnabled(messagesLoaded);
+        }
+
+        /// <summary>Sends the message settings to the server. Returns an error, or null.</summary>
+        private string SaveMessages(Config config)
+        {
+            if (!messagesLoaded || !config.HasHub) return null;
+            Dictionary<string, object> settings = null;
+            Dispatcher.Invoke(() => settings = new Dictionary<string, object>
+            {
+                ["enabled"] = MessagesOn.IsChecked == true,
+                ["greeting"] = GreetingBox.Text.Trim(),
+                ["received"] = ReceivedBox.Text.Trim(),
+                ["confirm"] = ConfirmBox.Text.Trim(),
+            });
+            try
+            {
+                new Hub(config.HubUrl, config.HubToken).SaveThanks(settings);
+                return null;
+            }
+            catch (MarketError problem)
+            {
+                Dispatcher.Invoke(() => Open("messages"));
+                return "Messages: " + problem.Message;
+            }
+        }
+
         public void Open(string part) =>
-            (part == "alarms" ? AlarmTab : part == "key" ? KeyTab : part == "alerts" ? AlertsTab : GeneralTab).IsChecked = true;
+            (part == "alarms" ? AlarmTab : part == "key" ? KeyTab : part == "alerts" ? AlertsTab
+                : part == "messages" ? MessagesTab : GeneralTab).IsChecked = true;
 
         private void PartChanged(object sender, RoutedEventArgs e)
         {
@@ -153,6 +252,7 @@ namespace SellerDesk
             AlarmPart.Visibility = AlarmTab.IsChecked == true ? Visibility.Visible : Visibility.Hidden;
             KeyPart.Visibility = KeyTab.IsChecked == true ? Visibility.Visible : Visibility.Hidden;
             if (AlertsPart != null) AlertsPart.Visibility = AlertsTab.IsChecked == true ? Visibility.Visible : Visibility.Hidden;
+            if (MessagesPart != null) MessagesPart.Visibility = MessagesTab.IsChecked == true ? Visibility.Visible : Visibility.Hidden;
         }
 
         /// <summary>A theme needs no connection test, so it saves at once and an open dashboard follows it.</summary>
@@ -249,6 +349,7 @@ namespace SellerDesk
                 }
             }
             if (error == null && !keysOnly) error = SaveAlertSwitches(config);
+            if (error == null && !keysOnly) error = SaveMessages(config);
             if (error != null || !config.HasSellerKey) return error;
             try
             {

@@ -132,6 +132,7 @@ Docker Hub refuses connections from some countries, including Iran. Point the bu
 ```sh
 PYTHON_IMAGE=docker.arvancloud.ir/library/python:3.12-alpine
 NTFY_IMAGE=docker.arvancloud.ir/binwiederhier/ntfy:v2.37.0
+NODE_IMAGE=docker.arvancloud.ir/library/node:22-alpine
 ```
 
 A mirror can serve you whatever it likes, so compare digests before you trust it. Run this on the server:

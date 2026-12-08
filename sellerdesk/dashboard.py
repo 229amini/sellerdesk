@@ -32,7 +32,7 @@ class BadRequest(Exception):
         self.status = status
 
 
-def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=None, rivals=None):
+def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=None, rivals=None, thanks=None):
     class Handler(BaseHTTPRequestHandler):
         server_version = "SellerDesk"
         timeout = REQUEST_TIMEOUT
@@ -152,6 +152,13 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
                     # ?tz=<minutes east of UTC> adds Stats, with "today" starting at the caller's midnight.
                     tz = parse_qs(urlsplit(self.path).query).get("tz", [""])[0]
                     self._json(200, desk.snapshot(int(tz) if re.fullmatch(r"-?\d{1,4}", tz) else None))
+            elif path == "/api/thanks":
+                if not self._shared():
+                    return
+                if not self._authorized():
+                    self._send(401, b'{"error":"token required"}')
+                else:
+                    self._json(200, thanks.view() if thanks else {"available": False})
             elif path == "/api/rivals":
                 if not self._shared():
                     return
@@ -239,6 +246,18 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
                 self._desk(lambda body: (desk.hide(hidden.group(1), body.get("hidden") is not False), {"ok": True})[1])
             elif skipped:
                 self._desk(lambda body: (desk.skip(skipped.group(1), body.get("skipped") is not False), {"ok": True})[1])
+            elif self._path == "/api/thanks":
+                if not self._shared():
+                    return
+                if thanks is None:
+                    self._error(404, "chat messages need the talk helper; see docs/configuration.md")
+                    return
+                try:
+                    self._json(200, thanks.save_settings(self._body()))
+                except ValueError as error:
+                    self._error(400, str(error))
+                except BadRequest as error:
+                    self._error(error.status, str(error))
             elif self._path == "/api/alerts":
                 try:
                     self._json(200, engine.set_alert_prefs(self._body()))
@@ -359,8 +378,8 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
 
 
 def start(engine, host: str, port: int, token: str, market=None, ledger=None, g2g=None,
-          desk=None, rivals=None) -> ThreadingHTTPServer:
-    server = ThreadingHTTPServer((host, port), make_handler(engine, token, market, ledger, g2g, desk, rivals))
+          desk=None, rivals=None, thanks=None) -> ThreadingHTTPServer:
+    server = ThreadingHTTPServer((host, port), make_handler(engine, token, market, ledger, g2g, desk, rivals, thanks))
     threading.Thread(target=server.serve_forever, daemon=True, name="dashboard").start()
     if not token:
         log.warning("DASHBOARD_TOKEN is empty: keep port %s bound to localhost; the market and finance API "

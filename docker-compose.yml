@@ -23,10 +23,25 @@ services:
     env_file: .env
     environment:
       DASHBOARD_PORT: "8787"
+      TALK_URL: ${TALK_URL:-http://talk:8790}
     volumes:
       - sellerdesk-data:/data
     ports:
       - "127.0.0.1:${DASHBOARD_HOST_PORT:-8787}:8787"   # localhost only; see docs/deployment.md
+    pids_limit: 64
+    mem_limit: 128m
+    cpus: 0.25
+
+  # Sends the thank-you messages in the order chat (TalkJS). No port, no secrets: SellerDesk hands it a chat token
+  # per call. Messages stay off until you switch them on in the app (Settings, Messages).
+  talk:
+    <<: *hardening
+    build:
+      context: ./talk
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:22-alpine}
+    image: sellerdesk-talk:local
+    container_name: sellerdesk-talk
     pids_limit: 64
     mem_limit: 128m
     cpus: 0.25

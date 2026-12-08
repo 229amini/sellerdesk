@@ -101,10 +101,30 @@ You pick which alerts the server sends in the desktop app: **Settings**, **Alert
 
 Scripts can read and set the switches at `GET` and `PUT /api/alerts` with `{"paused": false, "off": ["boosting"]}`. A `PUT` needs the token and the `X-Manager: 1` header.
 
+## Chat messages
+
+Switch **Messages** on in the desktop app (**Settings**, **Messages**) and the server thanks buyers in the order chat. Eldorado's chat runs on TalkJS, which sends only through its own client library, so a small Node container called `talk` does the sending. `docker compose up -d` starts it. It publishes no port and keeps no secret: for each message the server gets a chat token from Eldorado and hands it over.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TALK_URL` | `http://talk:8790` in Docker | Address of the `talk` container. Leave it empty to turn chat messages off |
+| `THANKS_FILE` | `thanks.json` next to `STATE_FILE` | Your texts, and which orders got which message |
+
+When a message goes:
+
+- **Thank-you:** the buyer clicks Received. The server checks every 2 minutes and skips a Received older than 6 hours, for example after the server was down.
+- **Nudge:** an order is still Delivered 60 minutes after you delivered it. It goes within a day of delivery only, and waits while someone wrote in the chat in the last 15 minutes.
+- The greeting is left out when you or the buyer wrote in that chat in the last 3 hours.
+- Each order gets each message once, and the server sends at most 5 per check. A failed send gets 3 tries.
+- Orders delivered or received before you switched messages on get nothing.
+
+Scripts can read and change the settings at `GET` and `PUT /api/thanks` with `{"enabled": true, "greeting": "Hey!", "received": "...", "confirm": "...", "confirmMinutes": 60}`. A `PUT` needs the token and the `X-Manager: 1` header.
+
 ## Docker build
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `PYTHON_IMAGE` | `python:3.12-alpine` | Base image |
 | `NTFY_IMAGE` | `binwiederhier/ntfy:v2.37.0` | ntfy image |
+| `NODE_IMAGE` | `node:22-alpine` | Base image of the `talk` container |
 | `STATE_FILE` | `/data/state.json` | Where SellerDesk remembers alarms between restarts |

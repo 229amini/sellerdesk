@@ -1,7 +1,7 @@
 <Window x:Class="SellerDesk.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="SellerDesk settings" Icon="app.ico" Width="620" SizeToContent="Height"
+        Title="SellerDesk settings" Icon="app.ico" Width="660" SizeToContent="Height"
         WindowStyle="None" AllowsTransparency="True" Background="{x:Null}" ResizeMode="NoResize"
         WindowStartupLocation="CenterScreen" Topmost="True"
         FontFamily="pack://application:,,,/Fonts/#Figtree" FontSize="15"
@@ -204,6 +204,7 @@
                 <RadioButton x:Name="AlarmTab" Style="{StaticResource Tab}" Content="Alarm server" Checked="PartChanged" />
                 <RadioButton x:Name="KeyTab" Style="{StaticResource Tab}" Content="Eldorado key" Checked="PartChanged" />
                 <RadioButton x:Name="AlertsTab" Style="{StaticResource Tab}" Content="Alerts" Checked="PartChanged" />
+                <RadioButton x:Name="MessagesTab" Style="{StaticResource Tab}" Content="Messages" Checked="PartChanged" />
             </StackPanel>
 
             <!-- The parts share one cell and hide rather than collapse, so the window keeps its height between tabs. -->
@@ -274,6 +275,28 @@
                     </UniformGrid>
                     <TextBlock x:Name="KindsLabel" Text="Which alerts come through" Foreground="{DynamicResource SkinLabel}" Margin="0,0,0,6" />
                     <UniformGrid x:Name="Kinds" Columns="4" Margin="0,0,-8,0" />
+                </StackPanel>
+
+                <StackPanel x:Name="MessagesPart">
+                    <TextBlock x:Name="MessagesHint" Style="{StaticResource Hint}" Text="Your SellerDesk server writes in the order chat: a thank-you when the buyer clicks Received, and a nudge when an order is still waiting for Received an hour after you deliver. The greeting is left out if anyone wrote in that chat in the last 3 hours." />
+                    <UniformGrid x:Name="MessagesSwitch" Rows="1" Margin="0,0,-8,14">
+                        <RadioButton x:Name="MessagesOn" Style="{StaticResource Choice}" GroupName="messages" Content="On" Checked="MessagesChanged" />
+                        <RadioButton x:Name="MessagesOff" Style="{StaticResource Choice}" GroupName="messages" Content="Off" Checked="MessagesChanged" />
+                    </UniformGrid>
+                    <StackPanel x:Name="MessageTexts">
+                        <DockPanel>
+                            <TextBlock Style="{StaticResource RowLabel}" Text="Greeting" />
+                            <TextBox x:Name="GreetingBox" MaxLength="1000" />
+                        </DockPanel>
+                        <DockPanel>
+                            <TextBlock Style="{StaticResource RowLabel}" Text="After Received" VerticalAlignment="Top" Margin="0,8,0,10" />
+                            <TextBox x:Name="ReceivedBox" MaxLength="1000" TextWrapping="Wrap" Height="76" VerticalScrollBarVisibility="Auto" />
+                        </DockPanel>
+                        <DockPanel>
+                            <TextBlock Style="{StaticResource RowLabel}" Text="Ask to confirm" VerticalAlignment="Top" Margin="0,8,0,10" />
+                            <TextBox x:Name="ConfirmBox" MaxLength="1000" TextWrapping="Wrap" Height="76" VerticalScrollBarVisibility="Auto" />
+                        </DockPanel>
+                    </StackPanel>
                 </StackPanel>
             </Grid>
 

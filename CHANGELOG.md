@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.20.0
+
+- Your server can now thank buyers in the order chat. Write two messages in **Settings**, **Messages**: a thank-you for when the buyer clicks Received, and a nudge for an order still waiting for Received an hour after you deliver. Each order gets each message once.
+- Messages start off. When you switch them on, buyers of earlier orders get nothing.
+- If you or the buyer wrote in that chat in the last 3 hours, the message drops the greeting. The nudge also waits until the chat has been quiet for 15 minutes.
+- The server needs the new `talk` container, which sends through TalkJS, the chat service Eldorado uses. Run `docker compose up -d --build`. [Configuration](docs/configuration.md#chat-messages) has the details.
+
 ## 1.19.2
 
 - More than 50 orders waiting at once now all show and all ring. The app and the server used to read only the first page of paid and disputed orders.

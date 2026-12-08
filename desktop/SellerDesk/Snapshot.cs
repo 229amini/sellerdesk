@@ -44,17 +44,23 @@ namespace SellerDesk
                 foreach (var part in new[] { "general", "alarms", "key" })
                 {
                     form.Open(part);
-                    settings.Measure(new Size(620, double.PositiveInfinity));
-                    settings.Arrange(new Rect(new Size(620, settings.DesiredSize.Height)));
+                    settings.Measure(new Size(660, double.PositiveInfinity));
+                    settings.Arrange(new Rect(new Size(660, settings.DesiredSize.Height)));
                     settings.UpdateLayout();
                     Save(settings, Path.Combine(folder, "settings-" + part + ".png"), null, 48);
                 }
                 form.PreviewAlerts(false, new[] { "boosting", "news", "connection", "other" });
                 form.Open("alerts");
-                settings.Measure(new Size(620, double.PositiveInfinity));
-                settings.Arrange(new Rect(new Size(620, settings.DesiredSize.Height)));
+                settings.Measure(new Size(660, double.PositiveInfinity));
+                settings.Arrange(new Rect(new Size(660, settings.DesiredSize.Height)));
                 settings.UpdateLayout();
                 Save(settings, Path.Combine(folder, "settings-alerts.png"), null, 48);
+                form.PreviewMessages();
+                form.Open("messages");
+                settings.Measure(new Size(660, double.PositiveInfinity));
+                settings.Arrange(new Rect(new Size(660, settings.DesiredSize.Height)));
+                settings.UpdateLayout();
+                Save(settings, Path.Combine(folder, "settings-messages.png"), null, 48);
             }
         }
 

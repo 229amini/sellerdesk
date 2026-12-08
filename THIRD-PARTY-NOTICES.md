@@ -1,5 +1,9 @@
 # Third-party notices
 
+## TalkJS core
+
+The `talk` container installs [@talkjs/core](https://www.npmjs.com/package/@talkjs/core) from npm when you build it. This repository doesn't include it. It is proprietary software under the [TalkJS terms](https://talkjs.com/terms).
+
 ## Microsoft WebView2 SDK
 
 [Microsoft.Web.WebView2](https://www.nuget.org/packages/Microsoft.Web.WebView2):

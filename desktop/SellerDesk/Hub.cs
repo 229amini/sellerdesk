@@ -80,6 +80,12 @@ namespace SellerDesk
         public Dictionary<string, object> SetAlertSwitches(bool paused, IEnumerable<string> off) =>
             Call("PUT", "/api/alerts", new Dictionary<string, object> { ["paused"] = paused, ["off"] = off.ToArray() });
 
+        /// <summary>The thank-you messages the server writes in the order chat: on or off, and the texts.</summary>
+        public Dictionary<string, object> Thanks() => Call("GET", "/api/thanks", null);
+
+        public Dictionary<string, object> SaveThanks(Dictionary<string, object> settings) =>
+            Call("PUT", "/api/thanks", settings);
+
         public Dictionary<string, object> SetBuyerNote(string buyer, string note) =>
             Call("PUT", "/api/ledger/buyers/" + Uri.EscapeDataString(buyer), new Dictionary<string, object> { ["note"] = note });
 

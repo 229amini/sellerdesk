@@ -64,6 +64,9 @@ class Settings:
     rivals_star_minutes: int = 10     # how often a starred shop is read
     rivals_file: str = "/data/rivals.json"
 
+    thanks_talk_url: str = ""          # the talk/ helper; empty turns chat messages off
+    thanks_file: str = "/data/thanks.json"
+
     @classmethod
     def from_env(cls, env=None) -> "Settings":
         env = os.environ if env is None else env
@@ -115,4 +118,6 @@ class Settings:
             rivals_pass_minutes=max(5, int(get("RIVALS_PASS_MINUTES", "60"))),
             rivals_star_minutes=max(2, int(get("RIVALS_STAR_MINUTES", "10"))),
             rivals_file=get("RIVALS_FILE") or os.path.join(os.path.dirname(state_file), "rivals.json"),
+            thanks_talk_url=get("TALK_URL").rstrip("/"),
+            thanks_file=get("THANKS_FILE") or os.path.join(os.path.dirname(state_file), "thanks.json"),
         )
