@@ -209,17 +209,18 @@
       },
     },
   };
-  for (const o of state.orders) Object.assign(o, { amount: parseFloat(o.total), currency: 'USD', sale: o.state !== 'Canceled', category: o.title.includes('Coins') ? 'Currency' : 'CustomItem', request: o.id === 'o6' || o.id === 'o7' });
+  for (const o of state.orders) Object.assign(o, { amount: parseFloat(o.total), currency: 'USD', sale: o.state !== 'Canceled', category: o.title.includes('Coins') ? 'Currency' : 'CustomItem', request: o.id === 'o6' || o.id === 'o7', offer: ((state.offers || []).find(x => x.title === o.title) || {}).id || '' });
   // Fees, worked out like the server does: every order pays every fee. ?fees starts with them on.
   Object.assign(state.finance.ledger, {
-    feesOn: location.search.includes('fees'), orderEach: {},
+    feesOn: location.search.includes('fees'), orderEach: {}, offerEach: {},
     fees: [{ id: 'eldorado', name: 'Eldorado', items: 0.15, currency: 0.1 }, { id: 'withdraw', name: 'Withdrawal', items: 0.02, currency: 0.02 }, { id: 'manage', name: 'Management', items: 0.05, currency: 0.05 }],
   });
   const reprice = book => {
     for (const [id, o] of Object.entries(book.orders)) {
       if (o.frozen) continue;
       if (!book.feesOn) { o.base = o.total; o.cuts = [{ fee: 'eldorado', name: 'Eldorado', amount: +(o.total - o.net).toFixed(4) }]; o.pay = o.net; continue; }
-      const each = book.orderEach[id];
+      const live = state.orders.find(x => x.id === id);
+      const each = book.orderEach[id] != null ? book.orderEach[id] : live && live.offer != null ? book.offerEach[live.offer] : undefined;
       const base = each != null ? each * o.quantity : o.total;
       o.cuts = book.fees.map(f => ({ fee: f.id, name: f.name, rate: f.items, amount: +(base * f.items).toFixed(4) }));
       o.base = base;
@@ -290,7 +291,8 @@
     if (type === 'setCost') { if (data.cost.trim()) book.costs[data.offer] = { cost: +data.cost, title: data.title }; else delete book.costs[data.offer]; }
     if (type === 'saveFees') Object.assign(book, { fees: data.fees, feesOn: true });
     if (type === 'orderEach') { if (data.each) book.orderEach[data.order] = +data.each; else delete book.orderEach[data.order]; }
-    if (/^(saveFees|orderEach)$/.test(type)) { reprice(book); state.finance.ledger = Object.assign({}, book, { revision: book.revision + 1 }); state.finance.note = 'Saved'; }
+    if (type === 'offerEach') { if (data.each) book.offerEach[data.offer] = +data.each; else delete book.offerEach[data.offer]; }
+    if (/^(saveFees|orderEach|offerEach)$/.test(type)) { reprice(book); state.finance.ledger = Object.assign({}, book, { revision: book.revision + 1 }); state.finance.note = 'Saved'; }
     if (type === 'buyerNote') { if (data.note.trim()) book.buyers[data.buyer.toLowerCase()] = { name: data.buyer, note: data.note.trim() }; else delete book.buyers[data.buyer.toLowerCase()]; }
     const watch = state.rivals.data;
     if (type === 'rivPrice') { const x = find(data.id); x.livePrice = +data.price; x.priceDraft = (+data.price).toFixed(2); state.rivals.note = `${x.title}: sending.`; }

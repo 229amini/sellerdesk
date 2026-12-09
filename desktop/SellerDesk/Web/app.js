@@ -394,6 +394,9 @@ const baseOf = l => !l ? 0 : l.base !== undefined && feesOn() ? l.base : l.total
 const soldBy = id => Object.values((ledger() || { orders: {} }).orders).reduce((a, o) => a + baseOf(o) * o.shares.filter(s => s.person === id).reduce((x, s) => x + s.units, 0) / Math.max(1, o.quantity), 0);
 const isEstimate = l => !!l && !feesOn() && !l.frozen && !l.netExact;
 const feePct = rate => fmtPercent(rate * 100) + '%';
+// A price per unit set for an offer, for every order of it; an order's own price (orderEach) comes first.
+const offerEach = offerId => { const all = ledger() && ledger().offerEach; return all && offerId && all[offerId] != null ? all[offerId] : null; };
+const eachFor = o => { const own = (ledger().orderEach || {})[o.id]; return own != null ? own : offerEach(o.offer); };
 function priced(o) {
   const l = ledgerOrder(o.id);
   if (l && l.pay !== undefined) return { base: l.base, cuts: l.cuts || [], pay: l.pay, frozen: !!l.frozen, estimate: isEstimate(l) };
@@ -402,7 +405,7 @@ function priced(o) {
     const rate = feeOf({ kind: currency ? 'Currency' : '' }), cut = total * rate;
     return { base: total, cuts: cut > 0 ? [{ fee: 'eldorado', name: 'Eldorado', rate, amount: cut }] : [], pay: total - cut, frozen: false, estimate: true };
   }
-  const each = (ledger().orderEach || {})[o.id];
+  const each = eachFor(o);
   const base = each != null && o.quantity > 0 ? each * o.quantity : total;
   const cuts = feeList().map(f => ({ fee: f.id, name: f.name, rate: currency ? f.currency : f.items }))
     .map(c => Object.assign(c, { amount: Math.round(base * c.rate * 1e4) / 1e4 })).filter(c => c.amount > 0);
@@ -638,7 +641,19 @@ function profitBox(o) {
     cost === null
       ? h('p', { class: 'hint' }, `Add it to see what you keep after the ${fee}% fee.`)
       : h('p', { class: 'keep' + (keep < 0 ? ' loss' : '') }, keep < 0 ? `You lose ${fit(-keep)} a sale` : `You keep ${fit(keep)} a sale`,
-          h('small', {}, `at ${fit(o.livePrice)}, after the ${fee}% fee`)));
+          h('small', {}, `at ${fit(o.livePrice)}, after the ${fee}% fee`)),
+    offerEachBox(o));
+}
+
+// A price per unit for every order of this offer, like 1.10 for guns that sell at 1.20. An order's own price
+// (Finance, order panel) still wins. Saved on Enter; blank counts each order at what the buyer paid.
+function offerEachBox(o) {
+  if (!feesOn()) return null;
+  const own = offerEach(o.id);
+  return h('label', {}, h('span', {}, 'Price per unit for the fees'),
+    h('input', { class: 'cost', 'data-offer-each': o.id, 'data-key': 'offerEach:' + o.id, value: own == null ? '' : String(own),
+      placeholder: 'Sale price', inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false',
+      title: 'Every order of this offer is counted at this price per unit when you settle, unless the order has its own. Orders already settled keep their numbers. Press Enter to save, clear it to remove.' }));
 }
 
 function bulkPanel() {
@@ -1301,9 +1316,10 @@ function eachBox(o) {
   if (!feesOn()) return null;
   const own = (ledger().orderEach || {})[o.id];
   const frozen = !!(ledgerOrder(o.id) || {}).frozen;
+  const fromOffer = offerEach(o.offer);
   return h('label', { class: 'field each' }, 'Price per unit for the fees',
     h('input', { 'data-each-order': o.id, 'data-key': 'each:' + o.id, value: own == null ? '' : String(own), disabled: frozen,
-      placeholder: `${eachText((Number(o.amount) || 0) / Math.max(1, o.quantity))}, what the buyer paid`,
+      placeholder: fromOffer != null ? `${eachText(fromOffer)}, set on the offer` : `${eachText((Number(o.amount) || 0) / Math.max(1, o.quantity))}, what the buyer paid`,
       inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false',
       title: frozen ? 'This order is settled, so its numbers stay as paid.' : 'The fees and the shares use this price for each unit of this order instead of the sale price. Press Enter to save, clear it to remove.' }));
 }
@@ -1384,7 +1400,7 @@ function personList(p) {
           h('td', {}, dollars((feesOn() ? baseOf(o) : payOf(o)) * theirs / Math.max(1, o.quantity)), isEstimate(o) ? h('small', { class: 'quiet', title: 'Estimate until Eldorado clears the order' }, ' est') : null),
           h('td', {}, others.length ? h('div', { class: 'tags' }, others.map(s => h('span', { class: 'pill' }, `${personName(s.person)} ${fmtUnits(s.units)}`))) : h('span', { class: 'quiet' }, 'Nobody'))),
         open ? h('tr', { class: 'fix-row', 'data-key': id + '-fix' }, h('td', { colspan: innerWidth <= 1240 ? 5 : 6 },   // style.css hides Buyer at 1240
-          h('div', { class: 'fix-box' }, shareEditor(order, true), h('p', { class: 'note', role: 'status' }, state.finance.note)))) : null].filter(Boolean);
+          h('div', { class: 'fix-box' }, eachBox(order), shareEditor(order, true), h('p', { class: 'note', role: 'status' }, state.finance.note)))) : null].filter(Boolean);
       })))) : h('p', { class: 'hint' }, 'Nothing assigned to them yet.'));
 }
 
@@ -3562,6 +3578,11 @@ document.addEventListener('change', event => {
     editing = null;
     const own = ((ledger() && ledger().orderEach) || {})[node.dataset.eachOrder];
     if (node.value.trim() !== (own == null ? '' : String(own))) send('orderEach', { order: node.dataset.eachOrder, each: node.value.trim().replace(',', '.') });
+  }
+  else if (node.dataset.offerEach) {
+    editing = null;
+    const own = offerEach(node.dataset.offerEach);
+    if (node.value.trim() !== (own == null ? '' : String(own))) send('offerEach', { offer: node.dataset.offerEach, each: node.value.trim().replace(',', '.') });
   }
   else if (node.dataset.feeField) editing = null;
   else if (node.dataset.buyerNote !== undefined) {

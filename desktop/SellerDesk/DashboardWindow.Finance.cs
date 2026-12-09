@@ -108,6 +108,18 @@ namespace SellerDesk
                     var eachOrder = text("order");
                     Change(() => hub.SetOrderEach(eachOrder, one), one == null ? "Price per unit removed" : "Price per unit saved");
                     return true;
+                case "offerEach":
+                    double? all = null;
+                    var allText = text("each").Trim().TrimStart('$').Replace(',', '.');
+                    if (allText.Length > 0)
+                    {
+                        if (!double.TryParse(allText, NumberStyles.Float, CultureInfo.InvariantCulture, out var offerEach) || offerEach <= 0)
+                            return Told("Enter the price of one unit, like 1 or 0.05.");
+                        all = offerEach;
+                    }
+                    var eachOffer = text("offer");
+                    Change(() => hub.SetOfferEach(eachOffer, all, KnownOrders()), all == null ? "Price per unit removed" : "Price per unit saved");
+                    return true;
                 case "deletePayment":
                     Change(() => hub.DeletePayment(text("payment")), "Payment removed");
                     return true;

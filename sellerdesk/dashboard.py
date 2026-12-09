@@ -236,6 +236,7 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
             cost = re.fullmatch(r"/api/ledger/costs/([\w-]+)", self._path)
             buyer = re.fullmatch(r"/api/ledger/buyers/([^/]+)", self._path)
             each = re.fullmatch(r"/api/ledger/each/([\w-]+)", self._path)
+            offer_each = re.fullmatch(r"/api/ledger/offer-each/([\w-]+)", self._path)
             hidden = re.fullmatch(r"/api/requests/([\w-]+)/hidden", self._path)
             skipped = re.fullmatch(r"/api/requests/([\w-]+)/skipped", self._path)
             starred = re.fullmatch(r"/api/rivals/sellers/([^/]+)/starred", self._path)
@@ -278,6 +279,8 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
                 self._ledger(lambda body: ledger.set_fees(body))
             elif each:
                 self._ledger(lambda body: ledger.set_order_each(each.group(1), body))
+            elif offer_each:
+                self._ledger(lambda body: ledger.set_offer_each(offer_each.group(1), body))
             else:
                 self._send(404, b'{"error":"not found"}')
 

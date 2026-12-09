@@ -247,11 +247,12 @@ class Ledger:
     def _empty() -> dict:
         # costs: what one sold unit of an offer costs you, by offer id. buyers: your notes, by lower-cased name.
         # feesOn: False keeps the old rule (people share the order's net after Eldorado's fee). Once fees are
-        # saved, every order pays every fee: its share base is its total (or units times the price per unit set
-        # for that order in orderEach, by order id) less each fee's rate for items or currency.
+        # saved, every order pays every fee: its share base is its total (or units times a price per unit: the
+        # order's own in orderEach, by order id, else its offer's in offerEach, by offer id) less each fee's rate
+        # for items or currency.
         return {"revision": 0, "people": [], "orders": {}, "payments": [], "feeRates": dict(FALLBACK_FEES),
                 "costs": {}, "buyers": {}, "feesOn": False, "fees": copy.deepcopy(DEFAULT_FEES),
-                "orderEach": {}}
+                "orderEach": {}, "offerEach": {}}
 
     def _load(self) -> dict:
         data = self._empty()
@@ -281,7 +282,7 @@ class Ledger:
             dropped += len(data[key]) - len(kept)
             data[key] = kept
         for part, valid in (("orders", _valid_order), ("costs", _valid_cost), ("buyers", _valid_buyer),
-                            ("orderEach", _is_units)):
+                            ("orderEach", _is_units), ("offerEach", _is_units)):
             for key in [key for key, item in data[part].items() if not valid(item)]:
                 data[part].pop(key)
                 dropped += 1
@@ -336,7 +337,7 @@ class Ledger:
         return {"revision": data["revision"], "people": data["people"], "orders": data["orders"],
                 "payments": data["payments"], "summary": self._summary(data), "feeRates": data["feeRates"],
                 "costs": data["costs"], "buyers": data["buyers"], "feesOn": data["feesOn"], "fees": data["fees"],
-                "orderEach": data["orderEach"]}
+                "orderEach": data["orderEach"], "offerEach": data["offerEach"]}
 
     def summary(self) -> list[dict]:
         with self._lock:
@@ -531,6 +532,21 @@ class Ledger:
 
         return self._change(edit)
 
+    def set_offer_each(self, offer_id: str, body: dict) -> tuple[dict, int]:
+        """A price per unit for every order of one offer; an order's own price still wins. Null forgets it."""
+        offer_id = _string(offer_id, "offer", required=True)[:100]
+        each = _each(body.get("each"))
+
+        def edit(data):
+            self._stamp(data, body.get("known"))   # older orders need their offer id to pick the price up
+            if each is None:
+                data["offerEach"].pop(offer_id, None)
+            else:
+                data["offerEach"][offer_id] = each
+            return {"offer": offer_id, "each": each}
+
+        return self._change(edit)
+
     @classmethod
     def _reprice(cls, data: dict) -> None:
         """Each order's share base: base (what the fees are worked on), cuts (each fee taken) and pay (what's shared).
@@ -551,6 +567,8 @@ class Ledger:
                 continue
             quantity = order.get("quantity") or 0
             each = data["orderEach"].get(order_id)
+            if each is None and order.get("offer"):
+                each = data["offerEach"].get(order["offer"])
             base = each * quantity if each is not None and quantity > 0 else total
             group = "currency" if fee_group(order.get("category", "")) == "Currency" else "items"
             cuts = []

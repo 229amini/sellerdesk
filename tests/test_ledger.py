@@ -167,7 +167,7 @@ class LedgerTests(unittest.TestCase):
             self.assertEqual(json.load(file)["revision"], 2)
         again = Ledger(self.path)
         self.assertEqual([p["name"] for p in again.snapshot()["people"]], ["Ann", "Bob"])
-        self.assertEqual(set(again.snapshot()), {"revision", "people", "orders", "payments", "summary", "feeRates", "costs", "buyers", "feesOn", "fees", "orderEach"})
+        self.assertEqual(set(again.snapshot()), {"revision", "people", "orders", "payments", "summary", "feeRates", "costs", "buyers", "feesOn", "fees", "orderEach", "offerEach"})
 
     def test_missing_shares_is_refused(self):
         self.ledger.put_order("o1", order(shares=[{"person": self.ann["id"], "units": 1}]))
@@ -342,6 +342,23 @@ class FeeTests(unittest.TestCase):
         for bad in (0, -1, "x"):
             with self.assertRaises(ValueError):
                 self.ledger.set_order_each("o1", {"each": bad})
+
+    def test_price_per_unit_for_an_offer(self):
+        self.ledger.set_fees({"fees": FEES})
+        self.put("o1", total=12.0, quantity=10, offer="gun")
+        self.put("o2", total=24.0, quantity=20, offer="gun")
+        self.put("o3", total=12.0, quantity=10, offer="other")
+        self.put("o4", total=12.0, quantity=10, offer="")   # an older order the desktop knows the offer of
+        self.ledger.set_offer_each("gun", {"each": 1.1, "known": {"o4": {"offer": "gun"}}})
+        self.assertEqual([self.stored(i)["base"] for i in ("o1", "o2", "o3", "o4")], [11.0, 22.0, 12.0, 11.0])
+        self.ledger.set_order_each("o2", {"each": 1.0})       # the order's own price wins
+        self.assertEqual(self.stored("o2")["base"], 20.0)
+        self.put("o5", total=6.0, quantity=5, offer="gun")    # later orders pick it up too
+        self.assertEqual(self.stored("o5")["base"], 5.5)
+        self.ledger.set_offer_each("gun", {"each": None})
+        self.assertEqual((self.stored("o1")["base"], self.stored("o2")["base"]), (12.0, 20.0))
+        with self.assertRaises(ValueError):
+            self.ledger.set_offer_each("gun", {"each": 0})
 
     def test_settled_orders_keep_their_numbers(self):
         self.put("o1", placed="2026-11-01T22:00:00Z")   # 2 Nov in Tehran (+3:30)

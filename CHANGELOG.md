@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.22.0
+
+- Offers have a **Price per unit for the fees** box again. Set it once and every order of that offer, old and new, counts at that price. Orders you settled keep what you paid.
+- An order's own price still comes first.
+- A person's orders on Finance now show the price box too when you click an order, not only orders still to assign.
+
 ## 1.21.2
 
 - Finance lists show each order's own amount again, or the price per unit you set for it. Fees no longer come off in the lists or the order panel.
