@@ -139,6 +139,9 @@ namespace SellerDesk
                     if (buyer.Length == 0) return true;
                     Change(() => hub.SetBuyerNote(buyer, text("note").Trim()), "Note saved");
                     return true;
+                case "personImage":
+                    SavePicture(text("name"), text("from"), text("until"), text("png"));
+                    return true;
                 case "exportFinance":
                     Export(text("person"), text("from"), text("until"));
                     return true;
@@ -293,6 +296,61 @@ namespace SellerDesk
             {
                 financeNote = "Couldn't save it: " + error.Message;
             }
+            Later();
+        }
+
+        /// <summary>
+        /// A person's orders drawn by the page as a PNG: copied to the clipboard to paste into a chat, and saved in
+        /// Downloads so it can be sent as a file too.
+        /// </summary>
+        private void SavePicture(string name, string fromText, string untilText, string dataUrl)
+        {
+            const string prefix = "data:image/png;base64,";
+            byte[] png;
+            try
+            {
+                if (!dataUrl.StartsWith(prefix, StringComparison.Ordinal)) throw new FormatException();
+                png = Convert.FromBase64String(dataUrl.Substring(prefix.Length));
+            }
+            catch (FormatException)
+            {
+                financeNote = "Couldn't make the picture.";
+                Later();
+                return;
+            }
+            var safe = string.Concat((name.Length > 0 ? name : "person").Split(Path.GetInvalidFileNameChars()));
+            var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+            var file = Path.Combine(folder, $"{safe} {Span(fromText, untilText)}.png");
+            var notes = new List<string>();
+            try
+            {
+                Directory.CreateDirectory(folder);
+                File.WriteAllBytes(file, png);
+                notes.Add("saved " + Path.GetFileName(file) + " in Downloads");
+            }
+            catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
+            {
+                notes.Add("couldn't save it: " + error.Message);
+            }
+            try
+            {
+                var picture = new System.Windows.Media.Imaging.BitmapImage();
+                using (var stream = new MemoryStream(png))
+                {
+                    picture.BeginInit();
+                    picture.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                    picture.StreamSource = stream;
+                    picture.EndInit();
+                }
+                picture.Freeze();
+                System.Windows.Clipboard.SetImage(picture);
+                notes.Insert(0, "Copied, paste it in the chat");
+            }
+            catch (Exception error) when (error is System.Runtime.InteropServices.ExternalException || error is NotSupportedException)
+            {
+                notes.Insert(0, "Couldn't copy it (another app holds the clipboard)");
+            }
+            financeNote = string.Join("; ", notes) + ".";
             Later();
         }
 

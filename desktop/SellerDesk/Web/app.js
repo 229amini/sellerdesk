@@ -1421,7 +1421,7 @@ function settleRange(p) {
     const units = roundUnits(o.shares.filter(s => s.person === p.id).reduce((a, s) => a + s.units, 0));
     const share = units / Math.max(1, o.quantity);
     // Unrounded, like the server's balance, so settling everything leaves exactly zero.
-    return { day: localDay(Date.parse(o.placed)), units, part: payOf(o) * share, exact: !isEstimate(o),
+    return { day: localDay(Date.parse(o.placed)), placed: o.placed, title: o.title, quantity: o.quantity, units, part: payOf(o) * share, exact: !isEstimate(o),
       base: (o.base !== undefined ? o.base : o.total) * share, cuts: (o.cuts || []).map(c => [c.name, c.amount * share]) };
   }).filter(r => r.units > 0);
   const today = localDay(Date.now());
@@ -1433,7 +1433,7 @@ function settleRange(p) {
   const fees = new Map(feeList().map(f => [f.name, 0]));
   for (const r of inside) for (const [name, amount] of r.cuts) fees.set(name, (fees.get(name) || 0) + amount);
   return {
-    from, until, last,
+    from, until, last, rows: inside,
     base: inside.reduce((a, r) => a + r.base, 0),
     fees: [...fees].filter(([, amount]) => amount > 0.00005),
     orders: inside.length,
@@ -1468,8 +1468,70 @@ function settleSection(p) {
     h('p', { class: r.overlap.length ? 'note bad' : 'note quiet' }, warn),
     h('div', { class: 'acts' },
       h('button', { type: 'button', class: 'solid', 'data-do': 'settle', disabled: backwards || r.amount <= 0 || state.finance.busy }, `Settle ${dollars(r.amount)}`),
-      h('button', { type: 'button', class: 'line', 'data-do': 'exportPerson' }, 'Export to Excel')),
+      h('button', { type: 'button', class: 'line', 'data-do': 'exportPerson' }, 'Export to Excel'),
+      h('button', { type: 'button', class: 'line', 'data-do': 'personImage', disabled: backwards || !r.orders,
+        title: 'Copies a picture of these orders, with what they earned and their share after fees, and saves it in Downloads' }, 'Copy as image')),
   ];
+}
+
+// A picture of a person's orders on the settle days, to send them: each order, then what they earned and
+// their share after fees. White and opaque, so it reads the same in any chat app.
+function personImage(p, r) {
+  const font = getComputedStyle(document.body).fontFamily || 'Segoe UI, sans-serif';
+  const W = 760, pad = 32, rowH = 34, headH = 96, tableHead = 34, footH = 120;
+  const rows = r.rows.slice().sort((a, b) => Date.parse(a.placed) - Date.parse(b.placed));
+  const H = headH + tableHead + rows.length * rowH + footH;
+  const scale = H * 2 > 30000 ? 1 : 2;   // browsers refuse very tall canvases
+  const canvas = document.createElement('canvas');
+  canvas.width = W * scale;
+  canvas.height = H * scale;
+  const g = canvas.getContext('2d');
+  g.scale(scale, scale);
+  const ink = '#111827', muted = '#6b7280', line = '#e5e7eb', stripe = '#f6f7fb', accent = '#4338ca';
+  const text = (s, x, y, { size = 14, weight = 400, color = ink, align = 'left', max = 0 } = {}) => {
+    g.font = `${weight} ${size}px ${font}`;
+    g.fillStyle = color;
+    g.textAlign = align;
+    let t = String(s);
+    if (max && g.measureText(t).width > max) {
+      while (t.length > 1 && g.measureText(t + '…').width > max) t = t.slice(0, -1);
+      t += '…';
+    }
+    g.fillText(t, x, y);
+  };
+  const longDay = day => { const [y, m, d] = day.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }); };
+  g.fillStyle = '#ffffff';
+  g.fillRect(0, 0, W, H);
+
+  text(p.name, pad, 46, { size: 24, weight: 700 });
+  text(`${r.overlap.length ? 'Orders' : 'Not settled yet'}, ${longDay(r.from)} to ${longDay(r.until)}`, pad, 72, { color: muted });
+  text(`${plural(r.orders, 'order')}, ${plural(Number(fmtUnits(r.units)), 'unit')}`, W - pad, 72, { color: muted, align: 'right' });
+
+  const cols = { date: pad, item: pad + 120, units: W - pad - 140, money: W - pad };
+  let y = headH;
+  g.fillStyle = line;
+  g.fillRect(pad, y + tableHead - 1, W - pad * 2, 1);
+  text('Date', cols.date, y + 22, { size: 12, weight: 600, color: muted });
+  text('Order', cols.item, y + 22, { size: 12, weight: 600, color: muted });
+  text('Units', cols.units, y + 22, { size: 12, weight: 600, color: muted, align: 'right' });
+  text('Amount', cols.money, y + 22, { size: 12, weight: 600, color: muted, align: 'right' });
+  y += tableHead;
+  rows.forEach((row, i) => {
+    if (i % 2) { g.fillStyle = stripe; g.fillRect(pad - 8, y, W - pad * 2 + 16, rowH); }
+    text(dayOf(Date.parse(row.placed)), cols.date, y + 22, { size: 13, color: muted });
+    text(row.title, cols.item, y + 22, { size: 14, max: cols.units - cols.item - 70 });
+    text(row.units < row.quantity - UNIT_EPS ? `${fmtUnits(row.units)} of ${row.quantity}` : fmtUnits(row.units), cols.units, y + 22, { size: 14, align: 'right' });
+    text(dollars(row.base), cols.money, y + 22, { size: 14, align: 'right' });
+    y += rowH;
+  });
+
+  g.fillStyle = line;
+  g.fillRect(pad, y + 12, W - pad * 2, 1);
+  text('Earned', pad, y + 48, { size: 16, color: muted });
+  text(dollars(r.base), W - pad, y + 48, { size: 16, weight: 600, align: 'right' });
+  text('Yours after fees', pad, y + 88, { size: 20, weight: 700 });
+  text(dollars(r.amount), W - pad, y + 88, { size: 24, weight: 700, color: accent, align: 'right' });
+  return canvas.toDataURL('image/png');
 }
 
 function personPanel(p) {
@@ -2159,6 +2221,13 @@ const CLICKS = {
     if (!p) return;
     const r = settleRange(p);
     send('exportFinance', { person: p.id, from: r.from, until: r.until });
+  },
+  personImage() {
+    const p = people(true).find(x => x.id === financePick.id);
+    if (!p) return;
+    const r = settleRange(p);
+    if (r.from > r.until || !r.orders) return;
+    send('personImage', { name: p.name, from: r.from, until: r.until, png: personImage(p, r) });
   },
   exportAll: () => send('exportFinance', { person: '', from: finDraft.from, until: finDraft.until }),
   editPerson() {

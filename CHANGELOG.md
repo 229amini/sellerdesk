@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.23.0
+
+- **Copy as image** on a person's Finance panel: a picture of their orders on the settle days (by default, everything since their last settlement), with what they earned and what's theirs after fees. It goes to the clipboard, ready to paste into a chat, and is saved in Downloads.
+
 ## 1.22.0
 
 - Offers have a **Price per unit for the fees** box again. Set it once and every order of that offer, old and new, counts at that price. Orders you settled keep what you paid.
