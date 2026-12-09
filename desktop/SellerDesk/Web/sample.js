@@ -293,7 +293,7 @@
     if (type === 'orderEach') { if (data.each) book.orderEach[data.order] = +data.each; else delete book.orderEach[data.order]; }
     if (type === 'offerEach') { if (data.each) book.offerEach[data.offer] = +data.each; else delete book.offerEach[data.offer]; }
     if (/^(saveFees|orderEach|offerEach)$/.test(type)) { reprice(book); state.finance.ledger = Object.assign({}, book, { revision: book.revision + 1 }); state.finance.note = 'Saved'; }
-    if (type === 'personImage') { window.lastPicture = data.png; state.finance.note = 'Copied, paste it in the chat; saved in Downloads.'; }
+    if (type === 'personImage') { window.lastPicture = data.png; state.finance.note = 'Picture copied: paste it in the chat with Ctrl+V; saved in Downloads.'; }
     if (type === 'buyerNote') { if (data.note.trim()) book.buyers[data.buyer.toLowerCase()] = { name: data.buyer, note: data.note.trim() }; else delete book.buyers[data.buyer.toLowerCase()]; }
     const watch = state.rivals.data;
     if (type === 'rivPrice') { const x = find(data.id); x.livePrice = +data.price; x.priceDraft = (+data.price).toFixed(2); state.rivals.note = `${x.title}: sending.`; }

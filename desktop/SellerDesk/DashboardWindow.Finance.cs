@@ -326,7 +326,13 @@ namespace SellerDesk
             {
                 Directory.CreateDirectory(folder);
                 File.WriteAllBytes(file, png);
-                notes.Add("saved " + Path.GetFileName(file) + " in Downloads");
+                notes.Add("saved as " + Path.GetFileName(file) + " in Downloads");
+                // Open it in the default viewer so the user sees exactly what they are about to send.
+                try { Process.Start(new ProcessStartInfo(file) { UseShellExecute = true }); }
+                catch (Exception error) when (error is System.ComponentModel.Win32Exception || error is InvalidOperationException)
+                {
+                    notes.Add("couldn't open it: " + error.Message);
+                }
             }
             catch (Exception error) when (error is IOException || error is UnauthorizedAccessException)
             {
@@ -344,7 +350,7 @@ namespace SellerDesk
                 }
                 picture.Freeze();
                 System.Windows.Clipboard.SetImage(picture);
-                notes.Insert(0, "Copied, paste it in the chat");
+                notes.Insert(0, "Picture copied: paste it in the chat with Ctrl+V");
             }
             catch (Exception error) when (error is System.Runtime.InteropServices.ExternalException || error is NotSupportedException)
             {

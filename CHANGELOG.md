@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.23.1
+
+- **Copy as image** now opens the picture as soon as it's made, so you can check it before you send it. It's still copied to the clipboard and saved in Downloads.
+
 ## 1.23.0
 
 - **Copy as image** on a person's Finance panel: a picture of their orders on the settle days (by default, everything since their last settlement), with what they earned and what's theirs after fees. It goes to the clipboard, ready to paste into a chat, and is saved in Downloads.
