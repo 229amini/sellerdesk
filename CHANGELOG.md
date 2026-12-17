@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.24.0
 
 - Sort any table by clicking a column heading: numbers and dates go highest first, names A to Z. Click again to flip it, a third time to go back to the usual order. Each table keeps its order after a restart. On **Offers** the headings and **Order by** are the same setting, which now also covers Lowest, Others sold at and You sold at.
 - Fixed: an unread Eldorado notification (for example "received by buyer after dispute") could alert again every 30 seconds until you read it on Eldorado. Pressing done didn't help, because each repeat was a new alert.
