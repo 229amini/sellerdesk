@@ -34,6 +34,16 @@ When it fires, SellerDesk calls `switchOffline` once and alerts you. SellerDesk 
 
 Going offline doesn't cancel or deliver the order that triggered it.
 
+## Hand over
+
+An order you mark Delivered on Eldorado goes on the **Hand over** list (desktop app, **Orders**) until you press **Done**, meaning you gave it to the buyer in the game. If you haven't pressed Done 10 minutes after you marked it Delivered, it rings like a new order on every channel. **Got it** quiets it for another 10 minutes; only Done ends it. When the buyer clicks Received, or the order leaves Delivered any other way, it drops off the list by itself.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `HANDOVER_MINUTES` | `10` | How long after Delivered the alarm starts. `0` turns the list and the alarm off |
+
+Orders delivered before the server started watching never ring, and an order still waiting a day after delivery stays on the list but stops ringing. Scripts can read the list at `GET /api/handover` and press Done with `POST /api/handover/<order id>/done` (token and `X-Manager: 1` header).
+
 ## Dashboard
 
 | Variable | Default | Meaning |
@@ -88,6 +98,7 @@ You pick which alerts the server sends in the desktop app: **Settings**, **Alert
 |---|---|---|
 | `order` | on | A new order |
 | `deadline` | on | Deadline close, order late |
+| `handover` | on | An order marked Delivered is still waiting for Done |
 | `dispute` | on | A dispute opens, admin messages about it |
 | `boosting` | off | Boosting requests |
 | `news` | off | Announcements Eldorado writes, such as new games |
@@ -116,9 +127,11 @@ When a message goes:
 - **Nudge:** an order is still Delivered 60 minutes after you delivered it. It goes within a day of delivery only, and waits while someone wrote in the chat in the last 15 minutes.
 - The greeting is left out when you or the buyer wrote in that chat in the last 3 hours.
 - Each order gets each message once, and the server sends at most 5 per check. A failed send gets 3 tries.
+- A buyer with several orders gets each kind of message once an hour. Their other orders in that hour get nothing.
+- A buyer who ordered from you before gets the **back** greeting and texts. The server learns who ordered before from your Completed orders: all of them the first time, then the newest page every hour. Leave a back text empty to send the usual one.
 - Orders delivered or received before you switched messages on get nothing.
 
-Scripts can read and change the settings at `GET` and `PUT /api/thanks` with `{"enabled": true, "greeting": "Hey!", "received": "...", "confirm": "...", "confirmMinutes": 60}`. A `PUT` needs the token and the `X-Manager: 1` header.
+Scripts can read and change the settings at `GET` and `PUT /api/thanks` with `{"enabled": true, "greeting": "Hey!", "received": "...", "confirm": "...", "greetingBack": "Oh hi again!", "receivedBack": "...", "confirmBack": "...", "confirmMinutes": 60, "repeatMinutes": 60}`. `repeatMinutes` (0 to 1440, 0 turns it off) is how long a buyer's other orders get no second message of the same kind. A `PUT` needs the token and the `X-Manager: 1` header.
 
 ## Docker build
 

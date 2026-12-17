@@ -99,6 +99,12 @@ namespace SellerDesk
         public Dictionary<string, object> SaveThanks(Dictionary<string, object> settings) =>
             Call("PUT", "/api/thanks", settings);
 
+        /// <summary>Orders marked Delivered that wait for Done: {minutes, orders: [{id, title, buyer, delivered, due, ringing}]}.</summary>
+        public Dictionary<string, object> Handover() => Call("GET", "/api/handover", null);
+
+        public Dictionary<string, object> HandoverDone(string orderId) =>
+            Call("POST", "/api/handover/" + Uri.EscapeDataString(orderId) + "/done", new Dictionary<string, object>());
+
         public Dictionary<string, object> SetBuyerNote(string buyer, string note) =>
             Call("PUT", "/api/ledger/buyers/" + Uri.EscapeDataString(buyer), new Dictionary<string, object> { ["note"] = note });
 

@@ -4,6 +4,10 @@ Two moments: the buyer clicks Received (a thank-you), and an order sits Delivere
 thank-you that asks the buyer to confirm). Each order gets each message once. Orders delivered or received before
 the switch went on get nothing, so turning it on never messages old buyers.
 
+So it doesn't read like a bot: a buyer who just got a message gets no second one of the same kind for their other
+orders (repeatMinutes), and a buyer who ordered from us before gets the "Back" version of the text. Who ordered
+before comes from the Completed orders, read in full once and then a page an hour.
+
 Eldorado's chat is TalkJS. The seller token buys a chat token, and the helper in talk/ (TalkJS sends only through its
 own SDK) reads the chat and sends with it.
 """
@@ -34,8 +38,12 @@ RECENT_SECONDS = 3 * 3600      # a chat this fresh skips the greeting
 MAX_SENDS = 5                  # per pass, so a surprise can't flood buyers
 MAX_TRIES = 3
 KEEP_DAYS = 14
+HISTORY_PAGES = 20             # Completed orders read the first time (50 a page)
+HISTORY_EVERY = 3600           # then the newest page this often
 
 TEXT_LIMIT = 1000
+TEXTS = ("greeting", "received", "confirm", "greetingBack", "receivedBack", "confirmBack")
+BACK = {"greeting": "greetingBack", "received": "receivedBack", "confirm": "confirmBack"}
 
 
 def default_settings() -> dict:
@@ -44,7 +52,11 @@ def default_settings() -> dict:
         "greeting": "Hey!",
         "received": "Thanks a ton for the order 🙌 Hope to see you again!",
         "confirm": "Your order's all set 🙌 If everything looks good, a quick click on \"Received\" would help us a lot. Thanks!",
+        "greetingBack": "Oh hi again!",
+        "receivedBack": "Glad to see you back, my friend 🙌 Thanks for ordering again!",
+        "confirmBack": "All done on your order 🙌 When you get a sec, a click on \"Received\" would be great. Thanks again!",
         "confirmMinutes": 60,
+        "repeatMinutes": 60,
     }
 
 
@@ -57,7 +69,7 @@ def clean_settings(raw, base: dict) -> dict:
         if not isinstance(raw["enabled"], bool):
             raise ValueError("enabled must be true or false")
         out["enabled"] = raw["enabled"]
-    for key in ("greeting", "received", "confirm"):
+    for key in TEXTS:
         if key in raw:
             value = raw[key]
             if not isinstance(value, str) or len(value) > TEXT_LIMIT:
@@ -71,13 +83,21 @@ def clean_settings(raw, base: dict) -> dict:
         if isinstance(minutes, bool) or not isinstance(minutes, (int, float)) or not 10 <= minutes <= 720:
             raise ValueError("confirmMinutes must be 10 to 720")
         out["confirmMinutes"] = int(minutes)
+    if "repeatMinutes" in raw:
+        minutes = raw["repeatMinutes"]
+        if isinstance(minutes, bool) or not isinstance(minutes, (int, float)) or not 0 <= minutes <= 1440:
+            raise ValueError("repeatMinutes must be 0 to 1440")
+        out["repeatMinutes"] = int(minutes)
     return out
 
 
-def compose(settings: dict, kind: str, last_at: float | None, now: float) -> str:
-    """The message: the greeting first, unless someone wrote in this chat in the last few hours."""
-    body = settings[kind]
-    greeting = settings.get("greeting", "")
+def compose(settings: dict, kind: str, last_at: float | None, now: float, back: bool = False) -> str:
+    """The message: the greeting first, unless someone wrote in this chat in the last few hours.
+
+    A returning buyer gets the Back text; an empty Back text means the usual one.
+    """
+    body = (back and settings.get(BACK[kind])) or settings[kind]
+    greeting = (back and settings.get("greetingBack")) or settings.get("greeting", "")
     if greeting and (last_at is None or now - last_at >= RECENT_SECONDS):
         return f"{greeting} {body}"
     return body
@@ -94,6 +114,16 @@ def moment(order: dict, state: str) -> float | None:
     if isinstance(current, dict) and current.get("state") == state:
         return parse_time(current.get("createdDate"))
     return None
+
+
+def buyer_of(order: dict) -> str:
+    name = order.get("buyerUsername")
+    return name.strip().lower() if isinstance(name, str) else ""
+
+
+def placed(order: dict) -> float | None:
+    """When the buyer placed the order."""
+    return parse_time(order.get("createdDate")) or moment(order, "Paid")
 
 
 def claims_of(token: str) -> dict:
@@ -135,7 +165,10 @@ class ThankYou:
     # --- storage ---
 
     def _load(self) -> dict:
-        data = {"settings": default_settings(), "since": None, "sent": {}, "tries": {}}
+        # buyers: lower-cased name -> when their first known order was placed. lastTo: name -> {kind: sent at}.
+        # history: when the Completed orders were last read (None: never, so read them in full).
+        data = {"settings": default_settings(), "since": None, "sent": {}, "tries": {},
+                "buyers": {}, "lastTo": {}, "history": None}
         try:
             with open(self.path, encoding="utf-8") as file:
                 saved = json.load(file)
@@ -151,9 +184,11 @@ class ThankYou:
                 log.error("thanks: saved settings refused (%s); using the defaults", error)
             if isinstance(saved.get("since"), (int, float)):
                 data["since"] = saved["since"]
-            for key in ("sent", "tries"):
+            for key in ("sent", "tries", "buyers", "lastTo"):
                 if isinstance(saved.get(key), dict):
                     data[key] = saved[key]
+            if isinstance(saved.get("history"), (int, float)):
+                data["history"] = saved["history"]
         if not data["settings"]["enabled"]:
             data["since"] = None
         return data
@@ -168,6 +203,9 @@ class ThankYou:
                              if isinstance(v, dict) and max((abs(t) for t in v.values()
                                                              if isinstance(t, (int, float))), default=0) >= oldest}
         self.data["tries"] = dict(list(self.data["tries"].items())[-500:])
+        self.data["lastTo"] = {name: marks for name, marks in self.data["lastTo"].items()
+                               if isinstance(marks, dict) and max((t for t in marks.values()
+                                                                   if isinstance(t, (int, float))), default=0) >= oldest}
         fresh = self.path + ".new"
         with open(fresh, "w", encoding="utf-8") as file:
             json.dump(self.data, file, ensure_ascii=False)
@@ -212,10 +250,59 @@ class ThankYou:
                       "exp": float(claims.get("exp") or now + 1800)}
         return self._chat
 
+    def _rows(self, state: str, pages: int = 1) -> list[dict]:
+        found, cursor = [], ""
+        for _ in range(pages):
+            query = {"orderState": state, "pageSize": 50}
+            if cursor:
+                query.update(pageDirection="Next", cursorValue=cursor)
+            reply = self.api.signed_read(ORDERS, query)
+            rows = reply.get("results") if isinstance(reply, dict) else None
+            found.extend(r for r in rows or [] if isinstance(r, dict) and r.get("id"))
+            cursor = reply.get("nextPageCursor") if isinstance(reply, dict) else ""
+            if not rows or not cursor:
+                break
+        return found
+
     def _orders(self, state: str) -> list[dict]:
-        reply = self.api.signed_read(ORDERS, {"orderState": state, "pageSize": 50})
-        rows = reply.get("results") if isinstance(reply, dict) else None
-        return [r for r in rows or [] if isinstance(r, dict) and r.get("id") and r.get("talkJsConversationId")]
+        orders = [r for r in self._rows(state) if r.get("talkJsConversationId")]
+        self._learn(orders)
+        return orders
+
+    def _learn(self, orders: list[dict]) -> None:
+        """Keeps each buyer's first known order time."""
+        with self._lock:
+            buyers = self.data["buyers"]
+            for order in orders:
+                name, when = buyer_of(order), placed(order)
+                if name and when and (not isinstance(buyers.get(name), (int, float)) or when < buyers[name]):
+                    buyers[name] = when
+
+    def _history(self, now: float) -> None:
+        """Reads Completed orders: all of them the first time, then the newest page once an hour."""
+        last = self.data["history"]
+        if last is not None and now - last < HISTORY_EVERY:
+            return
+        try:
+            rows = self._rows("Completed", HISTORY_PAGES if last is None else 1)
+        except Exception as error:   # without it everyone looks new; the messages still go
+            log.warning("thanks: could not read past orders: %s", error)
+            return
+        self._learn(rows)
+        with self._lock:
+            self.data["history"] = now
+            self._save()
+
+    def _returning(self, order: dict) -> bool:
+        """The buyer placed another order with us before this one."""
+        first, when = self.data["buyers"].get(buyer_of(order)), placed(order)
+        return isinstance(first, (int, float)) and when is not None and first < when
+
+    def _recently_told(self, buyer: str, kind: str, now: float, settings: dict) -> bool:
+        """This buyer got this kind of message within repeatMinutes (for another order)."""
+        window = settings.get("repeatMinutes", 60) * 60
+        last = self.data["lastTo"].get(buyer, {}).get(kind) if buyer else None
+        return bool(window) and isinstance(last, (int, float)) and 0 <= now - last < window
 
     def _due(self, now: float) -> list[tuple[str, dict, float]]:
         """(kind, order, when) for every message that should go now, oldest first."""
@@ -241,11 +328,17 @@ class ThankYou:
         if not settings["enabled"] or since is None:
             return 0
         now = self.clock()
+        self._history(now)
         due = self._due(now)
         sent_now = 0
         for kind, order, _ in due:
             if sent_now >= MAX_SENDS:
                 break
+            buyer = buyer_of(order)
+            if self._recently_told(buyer, kind, now, settings):
+                self._mark(order["id"], kind, -now)   # their other order just got it: never this one
+                log.info("thanks: %s message skipped for order %s, same buyer got one already", kind, order["id"])
+                continue
             auth = self._chat_auth()
             chat = {k: auth[k] for k in ("appId", "userId", "token")}
             chat["conversationId"] = order["talkJsConversationId"]
@@ -256,26 +349,31 @@ class ThankYou:
             last_at = seen["lastAt"] / 1000 if isinstance(seen.get("lastAt"), (int, float)) else None
             if kind == "confirm" and last_at is not None and now - last_at < QUIET_SECONDS:
                 continue                              # they are still talking; next pass
-            text = compose(settings, kind, last_at, now)
+            back = self._returning(order)
+            text = compose(settings, kind, last_at, now, back)
             # Marked and saved before sending: a crash mid-send must not send it twice.
-            self._mark(order["id"], kind, now)
+            self._mark(order["id"], kind, now, buyer)
             try:
                 self.post(f"{self.talk_url}/send", {**chat, "text": text})
             except Exception:
-                self._unmark(order["id"], kind)
+                self._unmark(order["id"], kind, buyer)
                 raise
             sent_now += 1
-            log.info("thanks: %s message sent for order %s", kind, order["id"])
+            log.info("thanks: %s message sent for order %s%s", kind, order["id"], " (returning buyer)" if back else "")
         return sent_now
 
-    def _mark(self, order_id: str, kind: str, when: float) -> None:
+    def _mark(self, order_id: str, kind: str, when: float, buyer: str = "") -> None:
         with self._lock:
             self.data["sent"].setdefault(order_id, {})[kind] = when
+            if buyer and when > 0:
+                self.data["lastTo"].setdefault(buyer, {})[kind] = when
             self._save()
 
-    def _unmark(self, order_id: str, kind: str) -> None:
+    def _unmark(self, order_id: str, kind: str, buyer: str = "") -> None:
         """A send that failed: try again on a later pass, up to MAX_TRIES times."""
         with self._lock:
+            if buyer:
+                self.data["lastTo"].get(buyer, {}).pop(kind, None)
             key = f"{order_id}:{kind}"
             tries = self.data["tries"].get(key, 0) + 1
             self.data["tries"][key] = tries

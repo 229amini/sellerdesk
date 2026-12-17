@@ -26,6 +26,8 @@ class Settings:
     deadman_enabled: bool = False
     deadman_minutes: int = 10
 
+    handover_minutes: int = 10        # an order Delivered this long without Done rings; 0 turns it off
+
     ntfy_url: str = ""
     ntfy_public_url: str = ""
     ntfy_topic: str = "eldorado"
@@ -87,6 +89,7 @@ class Settings:
             unhealthy_after_seconds=int(get("UNHEALTHY_AFTER_SECONDS", "600")),
             deadman_enabled=_bool(get("DEADMAN_ENABLED", "false")),
             deadman_minutes=int(get("DEADMAN_MINUTES", "10")),
+            handover_minutes=int(get("HANDOVER_MINUTES", "10")),
             ntfy_url=get("NTFY_URL").rstrip("/"),
             ntfy_public_url=(get("NTFY_PUBLIC_URL") or get("NTFY_URL")).rstrip("/"),
             ntfy_topic=get("NTFY_TOPIC", "eldorado"),

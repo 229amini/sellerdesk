@@ -20,27 +20,47 @@ def chat_token(exp):
     return "e30." + body.decode().rstrip("=") + ".sig"
 
 
-def order(oid, delivered=None, received=None, conv="c-"):
+def order(oid, delivered=None, received=None, conv="c-", buyer=None):
     logs = [{"state": "Paid", "createdDate": iso((delivered or received) - 60)}]
     if delivered:
         logs.append({"state": "Delivered", "createdDate": iso(delivered)})
     if received:
         logs.append({"state": "Received", "createdDate": iso(received)})
-    return {"id": oid, "talkJsConversationId": conv + oid if conv else None, "stateLogs": logs,
-            "state": {"state": logs[-1]["state"], "createdDate": logs[-1]["createdDate"]}}
+    row = {"id": oid, "talkJsConversationId": conv + oid if conv else None, "stateLogs": logs,
+           "state": {"state": logs[-1]["state"], "createdDate": logs[-1]["createdDate"]},
+           "createdDate": logs[0]["createdDate"]}
+    if buyer:
+        row["buyerUsername"] = buyer
+    return row
+
+
+def past(oid, at, buyer):
+    """A Completed order placed at `at`."""
+    return {"id": oid, "buyerUsername": buyer, "createdDate": iso(at), "talkJsConversationId": "c-" + oid}
 
 
 class FakeApi:
     def __init__(self):
-        self.orders = {"Received": [], "Delivered": []}
+        self.orders = {"Received": [], "Delivered": [], "Completed": []}
         self.token_reads = 0
+        self.reads = []         # (state, cursor)
+        self.broken = set()
 
     def signed_read(self, path, query=None):
         if path == CHAT_TOKEN:
             self.token_reads += 1
             return {"token": chat_token(T0 + 7200)}
         assert path == ORDERS
-        return {"results": self.orders[query["orderState"]]}
+        state, cursor = query["orderState"], query.get("cursorValue")
+        self.reads.append((state, cursor))
+        if state in self.broken:
+            raise RuntimeError("Eldorado: 500")
+        rows = self.orders[state]
+        if state != "Completed":
+            return {"results": rows}
+        start = int(cursor or 0)              # two rows a page, so paging shows
+        page = rows[start:start + 2]
+        return {"results": page, "nextPageCursor": str(start + 2) if start + 2 < len(rows) else None}
 
 
 class FakeTalk:
@@ -213,6 +233,110 @@ class ThanksTest(unittest.TestCase):
         view = self.desk.view()
         self.assertEqual((view["available"], view["sentToday"], view["settings"]["enabled"]), (True, 1, True))
 
+    def test_same_buyer_gets_one_thank_you_for_a_burst_of_orders(self):
+        self.switch_on()
+        self.api.orders["Received"] = [order(f"o{i}", delivered=T0 + 5, received=T0 + 10 + i * 600, buyer="Bob")
+                                       for i in range(3)] + [order("x", delivered=T0 + 5, received=T0 + 20, buyer="ann")]
+        self.clock.t = T0 + 1500
+        self.assertEqual(self.desk.run_pass(), 2)
+        self.assertEqual([c for c, _ in self.talk.sent], ["c-o0", "c-x"])
+        self.clock.t = T0 + 1800
+        self.assertEqual(self.desk.run_pass(), 0)                     # skipped ones stay skipped
+
+    def test_same_buyer_is_thanked_again_after_the_window(self):
+        self.switch_on()
+        self.api.orders["Received"] = [order("o1", delivered=T0 + 5, received=T0 + 10, buyer="bob")]
+        self.clock.t = T0 + 60
+        self.desk.run_pass()
+        self.api.orders["Received"].append(order("o2", delivered=T0 + 3000, received=T0 + 3700, buyer="BOB"))
+        self.clock.t = T0 + 3720
+        self.assertEqual(self.desk.run_pass(), 1)
+        self.assertEqual(self.make().data["lastTo"]["bob"]["received"], T0 + 3720)
+
+    def test_repeat_window_counts_per_kind(self):
+        self.switch_on()
+        self.api.orders["Received"] = [order("o1", delivered=T0 + 5, received=T0 + 10, buyer="bob")]
+        self.api.orders["Delivered"] = [order("o2", delivered=T0 + 20, buyer="bob")]
+        self.clock.t = T0 + 3700
+        self.assertEqual(self.desk.run_pass(), 2)                     # a thank-you and a nudge are not repeats
+
+    def test_repeat_window_off(self):
+        self.desk.save_settings({"enabled": True, "repeatMinutes": 0})
+        self.api.orders["Received"] = [order(f"o{i}", delivered=T0 + 5, received=T0 + 10 + i, buyer="bob")
+                                       for i in range(2)]
+        self.clock.t = T0 + 60
+        self.assertEqual(self.desk.run_pass(), 2)
+
+    def test_a_failed_send_does_not_block_the_buyers_other_order(self):
+        self.switch_on()
+        self.api.orders["Received"] = [order("o1", delivered=T0 + 5, received=T0 + 10, buyer="bob")]
+        self.clock.t = T0 + 60
+        self.talk.fail = True
+        with self.assertRaises(RuntimeError):
+            self.desk.run_pass()
+        self.talk.fail = False
+        self.api.orders["Received"] = [order("o2", delivered=T0 + 5, received=T0 + 20, buyer="bob")]
+        self.assertEqual(self.desk.run_pass(), 1)
+
+    def test_returning_buyer_gets_the_back_text(self):
+        self.api.orders["Completed"] = [past(f"p{i}", T0 - 5 * 86400 + i, f"other{i}") for i in range(4)] + \
+                                       [past("p9", T0 - 3 * 86400, "Bob")]
+        self.switch_on()
+        self.api.orders["Received"] = [order("o1", delivered=T0 + 5, received=T0 + 10, buyer="bob"),
+                                       order("o2", delivered=T0 + 5, received=T0 + 11, buyer="new")]
+        self.clock.t = T0 + 60
+        self.assertEqual(self.desk.run_pass(), 2)
+        s = default_settings()
+        self.assertEqual(self.talk.sent, [("c-o1", "Oh hi again! " + s["receivedBack"]), ("c-o2", "Hey! " + s["received"])])
+        self.assertEqual(len([r for r in self.api.reads if r[0] == "Completed"]), 3)   # every page, the first time
+
+    def test_any_earlier_order_makes_a_returning_buyer(self):
+        self.desk.save_settings({"enabled": True, "repeatMinutes": 0})
+        self.api.orders["Delivered"] = [order("o1", delivered=T0 + 5, buyer="new"),
+                                        order("o2", delivered=T0 + 1800, buyer="new")]
+        self.clock.t = T0 + 1800 + 3600
+        self.desk.run_pass()
+        s = default_settings()
+        self.assertEqual([t for _, t in self.talk.sent], ["Hey! " + s["confirm"], "Oh hi again! " + s["confirmBack"]])
+
+    def test_returning_buyer_from_an_earlier_pass(self):
+        self.switch_on()
+        self.api.orders["Received"] = [order("o1", delivered=T0 + 5, received=T0 + 10, buyer="bob")]
+        self.clock.t = T0 + 60
+        self.desk.run_pass()
+        later = T0 + 2 * 86400
+        self.api.orders["Received"] = [order("o2", delivered=later, received=later + 10, buyer="bob")]
+        self.clock.t = later + 60
+        self.make().run_pass()
+        self.assertEqual(self.talk.sent[-1][1], "Oh hi again! " + default_settings()["receivedBack"])
+
+    def test_empty_back_text_uses_the_usual_one(self):
+        self.api.orders["Completed"] = [past("p", T0 - 3 * 86400, "bob")]
+        self.desk.save_settings({"enabled": True, "receivedBack": "", "greetingBack": ""})
+        self.api.orders["Received"] = [order("o1", delivered=T0 + 5, received=T0 + 10, buyer="bob")]
+        self.clock.t = T0 + 60
+        self.desk.run_pass()
+        self.assertEqual(self.talk.sent[0][1], "Hey! " + default_settings()["received"])
+
+    def test_history_is_read_in_full_once_then_a_page_an_hour(self):
+        self.api.orders["Completed"] = [past(f"p{i}", T0 - 86400 * 3, f"b{i}") for i in range(5)]
+        self.switch_on()
+        self.desk.run_pass()
+        self.clock.t = T0 + 600
+        self.desk.run_pass()
+        self.clock.t = T0 + 3700
+        self.make().run_pass()
+        reads = [c for s, c in self.api.reads if s == "Completed"]
+        self.assertEqual(reads, [None, "2", "4", None])
+
+    def test_history_failure_still_sends(self):
+        self.api.broken.add("Completed")
+        self.switch_on()
+        self.api.orders["Received"] = [order("o1", delivered=T0 + 5, received=T0 + 10, buyer="bob")]
+        self.clock.t = T0 + 60
+        self.assertEqual(self.desk.run_pass(), 1)
+        self.assertIsNone(self.desk.data["history"])                  # tried again next pass
+
     def test_damaged_file_starts_off(self):
         with open(self.path, "w") as file:
             file.write("{nope")
@@ -224,7 +348,8 @@ class HelpersTest(unittest.TestCase):
         base = default_settings()
         self.assertEqual(clean_settings({"greeting": " Yo! "}, base)["greeting"], "Yo!")
         for bad in ({"enabled": "yes"}, {"received": ""}, {"confirm": "x" * 1001}, {"confirmMinutes": 5},
-                    {"confirmMinutes": True}, []):
+                    {"confirmMinutes": True}, {"repeatMinutes": -1}, {"repeatMinutes": 2000},
+                    {"receivedBack": "x" * 1001}, []):
             with self.assertRaises(ValueError):
                 clean_settings(bad, base)
 

@@ -43,6 +43,19 @@ def format_details(values) -> str:
                           if isinstance(v, dict) and str(v.get("label") or "").strip().lower() not in NOT_IN_TITLE)
 
 
+def _entered(raw: dict, state: str) -> float | None:
+    """When the order last entered this state, from its state log."""
+    times = []
+    for entry in raw.get("stateLogs") or []:
+        if isinstance(entry, dict) and entry.get("state") == state:
+            try:
+                times.append(parse_time(entry.get("createdDate")))
+            except ValueError:
+                pass
+    times = [t for t in times if t is not None]
+    return max(times) if times else None
+
+
 @dataclass(frozen=True)
 class Order:
     id: str
@@ -56,6 +69,7 @@ class Order:
     window: int | None  # guaranteed delivery time in seconds, None if the offer has none
     kind: str = ""        # Eldorado's category title, e.g. "Custom Request" on a request order
     request_id: str = ""  # boosting and custom requests: the buyer's request behind the order
+    delivered_at: float | None = None   # when it turned Delivered, from its state log
 
     def with_request(self, asked: str) -> "Order":
         """A request order names what the buyer asked for: "Custom Request | 100 herbals | PC"."""
@@ -96,6 +110,7 @@ class Order:
             window=GUARANTEE_SECONDS.get(offer.get("guaranteedDeliveryTime")),
             kind=offer.get("gameCategoryTitle") or "",
             request_id=offer.get("boostingRequestId") or "",
+            delivered_at=_entered(raw, "Delivered"),
         )
 
 

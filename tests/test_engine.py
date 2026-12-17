@@ -4,7 +4,9 @@ from sellerdesk.channels import Alert, Channel
 from sellerdesk.config import Settings
 from sellerdesk.deadline import Stage, parse_time, repeat_interval, stage_for
 from sellerdesk.eldorado import Notice, Order, format_details, format_request
-from sellerdesk.engine import DEFAULT_OFF, Engine, alert_kind, clean_prefs
+from dataclasses import replace
+
+from sellerdesk.engine import DEFAULT_OFF, HANDOVER_PREFIX, Engine, alert_kind, clean_prefs
 
 
 class FakeClock:
@@ -17,7 +19,7 @@ class FakeClock:
 
 class FakeApi:
     def __init__(self):
-        self.paid, self.disputed, self.notices = [], [], []
+        self.paid, self.disputed, self.notices, self.delivered = [], [], [], []
         self.offline_calls = 0
         self.requests, self.request_lookups = {}, []
         self.details, self.detail_reads = {}, []
@@ -31,7 +33,7 @@ class FakeApi:
         return {i: self.requests[i] for i in request_ids if i in self.requests}
 
     def orders(self, state):
-        return self.paid if state == "Paid" else self.disputed
+        return {"Paid": self.paid, "Disputed": self.disputed, "Delivered": self.delivered}[state]
 
     def unread_notices(self):
         return self.notices
@@ -217,6 +219,16 @@ class Delivery(Harness):
         self.advance(30)
         self.assertEqual(self.channel.titles, ["Fresh"])
 
+    def test_full_notice_memory_keeps_a_new_low_id(self):
+        # Ids are UUIDs, so a new one can sort below everything remembered; it must still alert only once.
+        self.engine.state["alert_prefs"] = {"paused": False, "off": []}
+        self.engine.state["notices"] = [f"m{i:04d}" for i in range(2000)]
+        self.engine.state["started"] = True
+        self.api.notices = [Notice("a0", "OrderReceivedByBuyerAfterDispute", "Received", "x", None)]
+        self.engine.tick()
+        self.advance(120)
+        self.assertEqual(self.channel.titles, ["Received"])
+
 
 class DeadMan(Harness):
     def setUp(self):
@@ -391,6 +403,103 @@ class RequestOrders(Harness):
         self.api.find_requests = lambda ids: (_ for _ in ()).throw(OSError("down"))
         self.engine.tick()
         self.assertNotIn("q4", self.engine.state["requests"])
+
+
+class Handover(Harness):
+    """Delivered on Eldorado, not yet handed over in the game: rings after 10 minutes until Done."""
+
+    def setUp(self):
+        super().setUp()
+        self.engine.tick()                       # the first look: from here on, deliveries count
+        self.clock.now += 3600
+
+    def deliver(self, order_id="o1", ago=0):
+        self.api.delivered.append(replace(order(self.clock, order_id=order_id), delivered_at=self.clock.now - ago))
+
+    def handover_titles(self):
+        return [a.title for a in self.channel.sent if a.headline == "Hand over"]
+
+    def test_listed_at_once_rings_after_ten_minutes(self):
+        self.deliver()
+        self.advance(30)
+        self.assertEqual([o["id"] for o in self.engine.handover_view()["orders"]], ["o1"])
+        self.advance(9 * 60)
+        self.assertEqual(self.handover_titles(), [])
+        self.advance(60)
+        self.assertEqual(len(self.handover_titles()), 1)
+        alert = self.channel.sent[-1]
+        self.assertEqual((alert.ack_id, alert.level, alert_kind(alert)), (HANDOVER_PREFIX + "o1", 5, "handover"))
+        self.assertIn("Delivered 10 min ago", alert.title)
+        self.advance(60)
+        self.assertEqual(len(self.handover_titles()), 2)          # repeats like an order alarm
+        self.assertTrue(self.channel.sent[-1].repeat)
+
+    def test_done_takes_it_off_and_stops_the_alarm(self):
+        self.deliver(ago=11 * 60)
+        self.advance(30)
+        self.assertEqual(len(self.handover_titles()), 1)
+        self.assertTrue(self.engine.handover_done("o1"))
+        self.assertEqual(self.engine.handover_view()["orders"], [])   # at once, before the poll thread runs
+        self.advance(30)
+        self.advance(5 * 60)
+        self.assertEqual(len(self.handover_titles()), 1)
+        self.assertEqual(self.engine.handover_view()["orders"], [])
+        self.assertFalse(self.engine.handover_done("o1"))
+
+    def test_got_it_buys_another_ten_minutes(self):
+        self.deliver(ago=10 * 60)
+        self.advance(30)
+        self.channel.acks.add(HANDOVER_PREFIX + "o1")
+        self.advance(30)
+        rang = len(self.handover_titles())
+        self.advance(9 * 60)
+        self.assertEqual(len(self.handover_titles()), rang)
+        self.advance(60)
+        self.assertEqual(len(self.handover_titles()), rang + 1)
+        self.assertEqual([o["id"] for o in self.engine.handover_view()["orders"]], ["o1"])   # still on the list
+
+    def test_received_takes_it_off_the_list(self):
+        self.deliver(ago=20 * 60)
+        self.advance(30)
+        self.api.delivered = []
+        self.advance(30)
+        self.assertEqual(self.engine.handover_view()["orders"], [])
+
+    def test_orders_delivered_before_the_first_look_never_ring(self):
+        api = FakeApi()
+        api.delivered = [replace(order(self.clock), delivered_at=self.clock.now - 60)]
+        self.api = api
+        engine = self.build()
+        engine.tick()
+        self.clock.now += 3600
+        engine.tick()
+        self.assertEqual((engine.handover_view()["orders"], [a for a in self.channel.sent if a.headline == "Hand over"]), ([], []))
+
+    def test_unanswered_rests_then_rings_again(self):
+        self.deliver(ago=10 * 60)
+        for _ in range(31):
+            self.advance(60)
+        rang = len(self.handover_titles())
+        self.assertLessEqual(rang, 31)
+        self.advance(5 * 60)
+        self.assertEqual(len(self.handover_titles()), rang)
+        self.advance(5 * 60)
+        self.assertEqual(len(self.handover_titles()), rang + 1)
+
+    def test_off_with_zero_minutes(self):
+        engine = self.build(handover_minutes=0)
+        engine.tick()
+        self.deliver(ago=3600)
+        self.clock.now += 60
+        engine.tick()
+        self.assertEqual(engine.handover_view()["orders"], [])
+
+    def test_new_order_ack_does_not_touch_handover(self):
+        self.deliver(ago=10 * 60)
+        self.advance(30)
+        self.channel.acks.add("o1")
+        self.advance(60)
+        self.assertTrue(self.channel.sent[-1].repeat)
 
 
 class StateFile(unittest.TestCase):

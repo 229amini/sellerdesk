@@ -66,7 +66,7 @@ namespace SellerDesk
         // The kinds of alert, in the server's names. The server keeps the choice, so every PC and channel follows it.
         private static readonly (string Id, string Label)[] AlertKinds =
         {
-            ("order", "New order"), ("deadline", "Deadline"), ("dispute", "Dispute"), ("boosting", "Boosting"),
+            ("order", "New order"), ("deadline", "Deadline"), ("handover", "Hand over"), ("dispute", "Dispute"), ("boosting", "Boosting"),
             ("news", "Eldorado news"), ("connection", "Connection"), ("other", "Other events"),
         };
         private readonly Dictionary<string, ToggleButton> kindButtons = new Dictionary<string, ToggleButton>();
@@ -184,6 +184,11 @@ namespace SellerDesk
             GreetingBox.Text = Text("greeting");
             ReceivedBox.Text = Text("received");
             ConfirmBox.Text = Text("confirm");
+            GreetingBackBox.Text = Text("greetingBack");
+            ReceivedBackBox.Text = Text("receivedBack");
+            ConfirmBackBox.Text = Text("confirmBack");
+            backKnown = settings.ContainsKey("greetingBack");   // an older server has no Back texts
+            GreetingBackBox.IsEnabled = ReceivedBackBox.IsEnabled = ConfirmBackBox.IsEnabled = backKnown;
             var on = settings.TryGetValue("enabled", out var e) && e is bool b && b;
             (on ? MessagesOn : MessagesOff).IsChecked = true;
             messagesLoaded = true;
@@ -200,10 +205,15 @@ namespace SellerDesk
                 ["greeting"] = "Hey!",
                 ["received"] = "Thanks a ton for the order \U0001F64C Hope to see you again!",
                 ["confirm"] = "Your order's all set \U0001F64C If everything looks good, a quick click on \"Received\" would help us a lot. Thanks!",
+                ["greetingBack"] = "Oh hi again!",
+                ["receivedBack"] = "Glad to see you back, my friend \U0001F64C Thanks for ordering again!",
+                ["confirmBack"] = "All done on your order \U0001F64C When you get a sec, a click on \"Received\" would be great. Thanks again!",
             });
         }
 
-        private const string MessagesAbout = "Your SellerDesk server writes in the order chat: a thank-you when the buyer clicks Received, and a nudge when an order is still waiting for Received an hour after you deliver. The greeting is left out if anyone wrote in that chat in the last 3 hours.";
+        private bool backKnown;
+
+        private const string MessagesAbout = "Your SellerDesk server writes in the order chat: a thank-you when the buyer clicks Received, and a nudge when an order is still waiting for Received an hour after you deliver. A buyer with several orders in an hour gets each message once. Buyers who ordered from you before get the \"back\" texts (leave one empty to use the usual text).";
 
         private void SetMessagesEnabled(bool on)
         {
@@ -223,12 +233,21 @@ namespace SellerDesk
         {
             if (!messagesLoaded || !config.HasHub) return null;
             Dictionary<string, object> settings = null;
-            Dispatcher.Invoke(() => settings = new Dictionary<string, object>
+            Dispatcher.Invoke(() =>
             {
-                ["enabled"] = MessagesOn.IsChecked == true,
-                ["greeting"] = GreetingBox.Text.Trim(),
-                ["received"] = ReceivedBox.Text.Trim(),
-                ["confirm"] = ConfirmBox.Text.Trim(),
+                settings = new Dictionary<string, object>
+                {
+                    ["enabled"] = MessagesOn.IsChecked == true,
+                    ["greeting"] = GreetingBox.Text.Trim(),
+                    ["received"] = ReceivedBox.Text.Trim(),
+                    ["confirm"] = ConfirmBox.Text.Trim(),
+                };
+                if (backKnown)
+                {
+                    settings["greetingBack"] = GreetingBackBox.Text.Trim();
+                    settings["receivedBack"] = ReceivedBackBox.Text.Trim();
+                    settings["confirmBack"] = ConfirmBackBox.Text.Trim();
+                }
             });
             try
             {

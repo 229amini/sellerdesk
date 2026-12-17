@@ -22,6 +22,17 @@ class FakeEngine:
     def go_online(self):
         pass
 
+    waiting = {"o1"}
+
+    def handover_view(self):
+        return {"minutes": 10, "orders": [{"id": i} for i in sorted(self.waiting)]}
+
+    def handover_done(self, order_id):
+        if order_id not in self.waiting:
+            return False
+        self.waiting = self.waiting - {order_id}
+        return True
+
     prefs = {"paused": False, "off": ["news"]}
 
     def alert_prefs(self):
@@ -84,6 +95,13 @@ class Dashboard(unittest.TestCase):
         self.assertEqual((status, reply), (200, {"paused": True, "off": ["boosting"]}))
         self.assertEqual(self.call("GET", "/api/alerts")[1]["off"], ["boosting"])
         self.assertEqual(self.call("PUT", "/api/alerts", {"off": ["nope"]})[0], 400)
+
+    def test_handover_routes(self):
+        self.assertEqual(self.call("GET", "/api/handover", token="")[0], 401)
+        self.assertEqual(self.call("GET", "/api/handover")[1], {"minutes": 10, "orders": [{"id": "o1"}]})
+        self.assertEqual(self.call("POST", "/api/handover/o1/done", manager=False)[0], 401)
+        self.assertEqual(self.call("POST", "/api/handover/o1/done"), (200, {"minutes": 10, "orders": []}))
+        self.assertEqual(self.call("POST", "/api/handover/o1/done")[0], 404)
 
     def test_market(self):
         status, reply = self.call("GET", "/api/market")

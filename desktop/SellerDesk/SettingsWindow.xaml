@@ -278,7 +278,7 @@
                 </StackPanel>
 
                 <StackPanel x:Name="MessagesPart">
-                    <TextBlock x:Name="MessagesHint" Style="{StaticResource Hint}" Text="Your SellerDesk server writes in the order chat: a thank-you when the buyer clicks Received, and a nudge when an order is still waiting for Received an hour after you deliver. The greeting is left out if anyone wrote in that chat in the last 3 hours." />
+                    <TextBlock x:Name="MessagesHint" Style="{StaticResource Hint}" Text="Your SellerDesk server writes in the order chat: a thank-you when the buyer clicks Received, and a nudge when an order is still waiting for Received an hour after you deliver. A buyer with several orders in an hour gets each message once. Buyers who ordered from you before get the &quot;back&quot; texts (leave one empty to use the usual text)." />
                     <UniformGrid x:Name="MessagesSwitch" Rows="1" Margin="0,0,-8,14">
                         <RadioButton x:Name="MessagesOn" Style="{StaticResource Choice}" GroupName="messages" Content="On" Checked="MessagesChanged" />
                         <RadioButton x:Name="MessagesOff" Style="{StaticResource Choice}" GroupName="messages" Content="Off" Checked="MessagesChanged" />
@@ -290,11 +290,23 @@
                         </DockPanel>
                         <DockPanel>
                             <TextBlock Style="{StaticResource RowLabel}" Text="After Received" VerticalAlignment="Top" Margin="0,8,0,10" />
-                            <TextBox x:Name="ReceivedBox" MaxLength="1000" TextWrapping="Wrap" Height="76" VerticalScrollBarVisibility="Auto" />
+                            <TextBox x:Name="ReceivedBox" MaxLength="1000" TextWrapping="Wrap" Height="72" VerticalScrollBarVisibility="Auto" />
                         </DockPanel>
                         <DockPanel>
                             <TextBlock Style="{StaticResource RowLabel}" Text="Ask to confirm" VerticalAlignment="Top" Margin="0,8,0,10" />
-                            <TextBox x:Name="ConfirmBox" MaxLength="1000" TextWrapping="Wrap" Height="76" VerticalScrollBarVisibility="Auto" />
+                            <TextBox x:Name="ConfirmBox" MaxLength="1000" TextWrapping="Wrap" Height="72" VerticalScrollBarVisibility="Auto" />
+                        </DockPanel>
+                        <DockPanel>
+                            <TextBlock Style="{StaticResource RowLabel}" Text="Greeting (back)" />
+                            <TextBox x:Name="GreetingBackBox" MaxLength="1000" />
+                        </DockPanel>
+                        <DockPanel>
+                            <TextBlock Style="{StaticResource RowLabel}" Text="Received (back)" VerticalAlignment="Top" Margin="0,8,0,10" />
+                            <TextBox x:Name="ReceivedBackBox" MaxLength="1000" TextWrapping="Wrap" Height="72" VerticalScrollBarVisibility="Auto" />
+                        </DockPanel>
+                        <DockPanel>
+                            <TextBlock Style="{StaticResource RowLabel}" Text="Confirm (back)" VerticalAlignment="Top" Margin="0,8,0,10" />
+                            <TextBox x:Name="ConfirmBackBox" MaxLength="1000" TextWrapping="Wrap" Height="72" VerticalScrollBarVisibility="Auto" />
                         </DockPanel>
                     </StackPanel>
                 </StackPanel>

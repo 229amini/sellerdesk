@@ -159,6 +159,13 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
                     self._send(401, b'{"error":"token required"}')
                 else:
                     self._json(200, thanks.view() if thanks else {"available": False})
+            elif path == "/api/handover":
+                if not self._shared():
+                    return
+                if not self._authorized():
+                    self._send(401, b'{"error":"token required"}')
+                else:
+                    self._json(200, engine.handover_view())
             elif path == "/api/rivals":
                 if not self._shared():
                     return
@@ -202,8 +209,15 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
                 return
             path = self._path
             ack = re.fullmatch(r"/api/ack/([\w-]+)", path)
+            done = re.fullmatch(r"/api/handover/([\w-]+)/done", path)
             if ack:
                 engine.acknowledge(ack.group(1))
+            elif done:
+                if not engine.handover_done(done.group(1)):
+                    self._error(404, "that order isn't waiting to be handed over")
+                    return
+                self._json(200, engine.handover_view())
+                return
             elif path == "/api/online":
                 engine.go_online()
             elif path == "/api/ledger/people":

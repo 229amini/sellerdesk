@@ -19,8 +19,12 @@ log = logging.getLogger("sellerdesk")
 # The order polls already cover these two, so the notification feed skips them.
 COVERED_EVENTS = {"OrderCreated", "OrderDisputed"}
 # The kinds of alert a person can switch on or off, and the ones that start off.
-ALERT_KINDS = ("order", "deadline", "dispute", "boosting", "news", "connection", "other")
+ALERT_KINDS = ("order", "deadline", "handover", "dispute", "boosting", "news", "connection", "other")
 DEFAULT_OFF = ("boosting", "news", "connection", "other")
+# A hand-over alarm's ack id: the order's own id is taken by its new-order alarm on the Windows app.
+HANDOVER_PREFIX = "h-"
+HANDOVER_HEADLINE = "Hand over"
+HANDOVER_KEEP = 86400   # an order Delivered longer ago than this never rings
 # Channels that forward to another alert app, which has its own switches, get every alert.
 FORWARDERS = {"webhook"}
 
@@ -28,6 +32,8 @@ FORWARDERS = {"webhook"}
 def alert_kind(alert: Alert) -> str | None:
     """Which switchable kind an alert is. None for the one alert that must always get through: SellerDesk
     took the account offline, which only the person can undo."""
+    if alert.kind == "order" and alert.headline == HANDOVER_HEADLINE:
+        return "handover"
     if alert.kind == "order":
         return "order" if (alert.headline or alert.title).startswith("New order") else "deadline"
     if alert.kind == "dispute":
@@ -98,6 +104,10 @@ class Engine:
         self.state.setdefault("notices", [])
         self.state.setdefault("requests", {})   # boosting request id -> what the buyer wrote ("" = not found)
         self.state.setdefault("requests_full", {})   # the same from the request's details page, every field
+        # Orders you marked Delivered, until you press Done (you handed it over in the game) or they leave
+        # Delivered. order id -> record; see _watch_handover.
+        self.state.setdefault("handover", {})
+        self.done_now: set[str] = set()       # Done pressed, not yet taken by the poll thread
         self.commands: queue.SimpleQueue = queue.SimpleQueue()  # filled by the dashboard thread
         self.wake = threading.Event()
         self.health = {channel.name: {"ok": None, "error": ""} for channel in channels}
@@ -114,6 +124,20 @@ class Engine:
     def acknowledge(self, order_id: str) -> None:
         self.commands.put(("ack", order_id))
         self.wake.set()
+
+    def handover_done(self, order_id: str) -> bool:
+        """Done pressed on a PC. False when the order isn't waiting to be handed over."""
+        record = self.state["handover"].get(order_id)
+        if not record or record.get("done"):
+            return False
+        self.done_now.add(order_id)
+        self.commands.put(("done", order_id))
+        self.wake.set()
+        return True
+
+    def handover_view(self) -> dict:
+        orders = [o for o in self.snapshot.get("handover", []) if o["id"] not in self.done_now]
+        return {"minutes": self.settings.handover_minutes, "orders": orders}
 
     def go_online(self) -> None:
         self.commands.put(("online", ""))
@@ -143,6 +167,7 @@ class Engine:
         self._watch_notices()   # first, so a request order can name what the buyer asked for
         self._watch_orders(self._with_requests(self.api.orders("Paid")), now)
         self._watch_disputes()
+        self._watch_handover(now)
         self._watch_sales(now)
         self._deadman(now)
         self.state["started"] = True
@@ -155,6 +180,8 @@ class Engine:
             command, value = self.commands.get()
             if command == "ack":
                 self._ack(value)
+            elif command == "done":
+                self._done(value)
             elif command == "online":
                 try:
                     self.api.switch_online()
@@ -178,6 +205,9 @@ class Engine:
                 log.warning("%s ack poll failed: %s", channel.name, error)
 
     def _ack(self, order_id, origin=None):
+        if order_id.startswith(HANDOVER_PREFIX):
+            self._snooze(order_id[len(HANDOVER_PREFIX):], origin)
+            return
         alarm = self.state["alarms"].get(order_id)
         if alarm and alarm.get("acked_stage") is None:
             alarm["acked_stage"] = alarm["stage"]
@@ -225,6 +255,81 @@ class Engine:
         for order_id in [known for known in alarms if known not in open_ids]:
             del alarms[order_id]
             self._closed(order_id)
+
+    # ---- hand over: Delivered on Eldorado, not yet given in the game ----
+
+    def _watch_handover(self, now: float):
+        """An order you marked Delivered waits here until you press Done. If Done doesn't come within
+        handover_minutes it rings, like a new order, until Got it; Got it buys another handover_minutes.
+        The buyer clicking Received (or anything else that moves it out of Delivered) takes it off the list."""
+        minutes = self.settings.handover_minutes
+        records = self.state["handover"]
+        if minutes <= 0:
+            for order_id in [k for k, r in records.items() if r.get("ringing")]:
+                self._closed(HANDOVER_PREFIX + order_id)
+            records.clear()
+            return
+        since = self.state.setdefault("handover_since", now)   # orders delivered before this never ring
+        orders = self._with_requests(self.api.orders("Delivered"))
+        present = {o.id for o in orders}
+        for order_id in [k for k in records if k not in present]:
+            if records[order_id].get("ringing"):
+                self._closed(HANDOVER_PREFIX + order_id)
+            del records[order_id]
+        wait, budget = minutes * 60, self.settings.stage_budget_minutes * 60
+        for order in orders:
+            record = records.get(order.id)
+            if record is None:
+                delivered = order.delivered_at or now
+                if delivered < since or now - delivered > HANDOVER_KEEP:
+                    continue
+                record = records[order.id] = {"delivered": delivered, "due": delivered + wait, "done": None,
+                                              "ringing": None, "last": None}
+            record.update(title=order.title, buyer=order.buyer, quantity=order.quantity, url=order.url,
+                          summary=order.summary)
+            if record["done"]:
+                continue
+            if now - record["delivered"] > HANDOVER_KEEP:   # a day on: it stays on the list, the alarm stops
+                if record["ringing"] is not None:
+                    record["ringing"] = None
+                    self._closed(HANDOVER_PREFIX + order.id)
+                continue
+            if record["ringing"] is None:
+                if now >= record["due"]:
+                    record.update(ringing=now, last=now)
+                    self._dispatch(self._handover_alert(order.id, record, now))
+            elif now - record["ringing"] >= budget:       # nobody answered: rest, then a fresh round
+                record.update(ringing=None, due=now + wait)
+            elif now - record["last"] >= self.settings.repeat_seconds:
+                record["last"] = now
+                self._dispatch(self._handover_alert(order.id, record, now, repeat=True))
+
+    @staticmethod
+    def _handover_alert(order_id: str, record: dict, now: float, repeat=False) -> Alert:
+        waited = max(1, int((now - record["delivered"]) // 60))
+        return Alert("order", 5, f"{HANDOVER_HEADLINE}: Delivered {waited} min ago, not done", record["summary"],
+                     record["url"], HANDOVER_PREFIX + order_id, repeat, headline=HANDOVER_HEADLINE)
+
+    def _snooze(self, order_id: str, origin=None):
+        record = self.state["handover"].get(order_id)
+        if not record or record.get("ringing") is None:
+            return
+        record.update(ringing=None, due=self.clock() + self.settings.handover_minutes * 60)
+        log.info("hand-over alarm for %s answered", order_id)
+        for channel in self.channels:
+            if channel is not origin:
+                try:
+                    channel.acked(HANDOVER_PREFIX + order_id)
+                except Exception as error:
+                    log.warning("%s ack relay failed: %s", channel.name, error)
+
+    def _done(self, order_id: str):
+        record = self.state["handover"].get(order_id)
+        if record and not record.get("done"):
+            record.update(done=self.clock(), ringing=None)
+            log.info("order %s handed over", order_id)
+            self._closed(HANDOVER_PREFIX + order_id)
+        self.done_now.discard(order_id)
 
     @staticmethod
     def _headline(stage: Stage) -> str:
@@ -276,21 +381,27 @@ class Engine:
         for request_id in list(known)[:-keep]:
             del known[request_id]
 
+    # Seen ids are kept in arrival order and trimmed from the oldest end. Ids are random UUIDs: trimming a
+    # sorted list dropped every new id that sorted low, so an unread notice alerted again on every poll.
     def _watch_disputes(self):
-        seen = set(self.state["disputes"])
+        order_seen = self.state["disputes"]
+        seen = set(order_seen)
         for order in self._with_requests(self.api.orders("Disputed")):
             if order.id not in seen:
                 seen.add(order.id)
+                order_seen.append(order.id)
                 self._dispatch(Alert("dispute", 4, "Order disputed", order.summary, order.url))
-        self.state["disputes"] = sorted(seen)[-1000:]
+        self.state["disputes"] = order_seen[-1000:]
 
     def _watch_notices(self):
         first_run = not self.state.get("started")
-        seen = set(self.state["notices"])
+        order_seen = self.state["notices"]
+        seen = set(order_seen)
         for notice in self.api.unread_notices():
             if notice.id in seen:
                 continue
             seen.add(notice.id)
+            order_seen.append(notice.id)
             if notice.request_id and notice.request:
                 self.state["requests"][notice.request_id] = notice.request
                 self._trim_requests()
@@ -298,7 +409,7 @@ class Engine:
             if not first_run and notice.event not in COVERED_EVENTS:
                 self._dispatch(Alert("notice", 3, notice.title, notice.text or notice.event, notice.url,
                                      event=notice.event))
-        self.state["notices"] = sorted(seen)[-2000:]
+        self.state["notices"] = order_seen[-2000:]
 
     def _watch_sales(self, now):
         if now - self.sales_checked < SALES_REFRESH_SECONDS:
@@ -365,7 +476,12 @@ class Engine:
                            "url": order.url, "deadline": order.deadline, "window": order.window,
                            "acked": alarm.get("acked_stage") is not None})
         orders.sort(key=lambda o: (o["deadline"] is None, o["deadline"] or 0))
-        return {"now": self.clock(), "last_poll": self.last_poll, "last_error": self.last_error,
+        handover = sorted(({"id": order_id, "title": r.get("title", ""), "buyer": r.get("buyer", ""),
+                            "quantity": r.get("quantity", 1), "url": r.get("url", ""), "delivered": r["delivered"],
+                            "due": r["due"], "ringing": r["ringing"] is not None}
+                           for order_id, r in self.state["handover"].items() if not r.get("done")),
+                          key=lambda o: o["delivered"])
+        return {"handover": handover,"now": self.clock(), "last_poll": self.last_poll, "last_error": self.last_error,
                 "poll_seconds": self.settings.poll_seconds, "orders": orders, "sales": self.sales,
                 "hurry_at": self.settings.hurry_at, "critical_at": self.settings.critical_at,
                 "channels": [{"name": name, **status} for name, status in self.health.items()],
