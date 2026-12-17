@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Sort any table by clicking a column heading: numbers and dates go highest first, names A to Z. Click again to flip it, a third time to go back to the usual order. Each table keeps its order after a restart. On **Offers** the headings and **Order by** are the same setting, which now also covers Lowest, Others sold at and You sold at.
+- Fixed: an unread Eldorado notification (for example "received by buyer after dispute") could alert again every 30 seconds until you read it on Eldorado. Pressing done didn't help, because each repeat was a new alert.
+- **Hand over** in **Orders**: every order you mark Delivered waits there until you press **Done** (you gave it in the game). Ten minutes after Delivered without Done, it rings on your phone and PCs. Received from the buyer takes it off by itself. Needs the shared server.
+- Chat messages read less like a bot. A buyer who places several orders within an hour gets one thank-you and one nudge, not one per order.
+- Buyers who ordered from you before get their own greeting and texts ("Oh hi again!"): **Greeting (back)**, **Received (back)** and **Confirm (back)** in **Settings**, **Messages**. Leave one empty to send the usual text.
+
 ## 1.23.1
 
 - **Copy as image** now opens the picture as soon as it's made, so you can check it before you send it. It's still copied to the clipboard and saved in Downloads.

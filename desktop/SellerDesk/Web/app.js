@@ -4,7 +4,7 @@
 
 const host = window.chrome && window.chrome.webview;
 const PAGE = 24;
-const SORTS = [['attention', 'Needs attention'], ['site', 'Site place'], ['price', 'Price rank'], ['cost', 'Your price'], ['stock', 'Stock'], ['sold', 'Sold'], ['name', 'Name']];
+const SORTS = [['attention', 'Needs attention'], ['site', 'Site place'], ['price', 'Price rank'], ['lowest', 'Lowest'], ['soldat', 'Others sold at'], ['mine', 'You sold at'], ['cost', 'Your price'], ['stock', 'Stock'], ['sold', 'Sold'], ['name', 'Name']];
 const VIEWS = [['live', 'Live'], ['paused', 'Paused'], ['closed', 'Closed']];
 const PERIODS = [7, 30, 90];
 const EXTEND_TIMES = [['Minute5', '5 min'], ['Minute15', '15 min'], ['Minute30', '30 min'], ['Hour1', '1 hour'], ['Hour3', '3 hours'], ['Hour6', '6 hours']];
@@ -123,6 +123,55 @@ function flip(node) {
     { duration: 420, easing: 'cubic-bezier(.16,1,.3,1)' });
 }
 
+// ---------- sortable tables ----------
+// A click on a column heading sorts that table: numbers and dates most first, words A to Z. A second click turns
+// it round, a third puts the table's own order back. Each table keeps its choice across restarts.
+// Offers is sorted by the host (it holds rows still while an edit is open), so its headings drive the host's sort.
+
+const SORT_STORE = 'sellerdesk.tableSorts';
+const OFFER_SORT_STORE = 'sellerdesk.offerSort';
+const stored = key => { try { return JSON.parse(localStorage.getItem(key)); } catch (e) { return null; } };
+const store = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* storage off: the choice lasts until restart */ } };
+const tableSorts = stored(SORT_STORE) || {};
+const noValue = v => v === null || v === undefined || v === '' || (typeof v === 'number' && !Number.isFinite(v));
+// '$1.23', '0.45', '1,200' -> number; '' or text with no digits -> null.
+const num = v => { if (typeof v === 'number') return v; const n = parseFloat(String(v ?? '').replace(/[^0-9.\-]/g, '')); return Number.isFinite(n) ? n : null; };
+// Rows with no value stay last either way, so turning the order round never puts blanks on top.
+function orderBy(list, value, desc) {
+  const known = [], blank = [];
+  for (const item of list) { const v = value(item); (noValue(v) ? blank : known).push([v, item]); }
+  const dir = desc ? -1 : 1;
+  known.sort((a, b) => dir * (typeof a[0] === 'string' || typeof b[0] === 'string'
+    ? String(a[0]).localeCompare(String(b[0]), undefined, { sensitivity: 'base', numeric: true })
+    : a[0] - b[0]));
+  return known.map(x => x[1]).concat(blank.map(x => x[1]));
+}
+// cols: { column: [value, 'text'?] }. A text column starts A to Z, the rest start at the most.
+function sortRows(table, list, cols) {
+  const s = tableSorts[table];
+  const col = s && cols[s.col];
+  return col ? orderBy(list, col[0], s.desc) : list;
+}
+const headSort = (on, desc) => on ? (desc ? 'descending' : 'ascending') : null;
+function sortHead(table, cols, col, label, attrs) {
+  const s = tableSorts[table], on = !!s && s.col === col;
+  return h('th', Object.assign({ scope: 'col', 'aria-sort': headSort(on, on && s.desc) }, attrs),
+    h('button', { type: 'button', class: 'sort-head' + (on ? ' on' : ''), 'data-do': 'tableSort', 'data-table': table, 'data-col': col, 'data-text': cols[col][1] ? '1' : null },
+      label, on ? triangle(!s.desc) : null));
+}
+// Offers' columns the host can't order by: the page sorts these on top of the host's default order.
+const OFFER_PAGE_SORTS = {
+  lowest: o => o.lowest,
+  soldat: o => { const p = priceOf(o); return p && p.soldAt ? p.soldAt : null; },
+  mine: o => { const m = mineOf(o); return m && m.orders ? m.last : null; },
+};
+function offerHead(col, label, tip) {
+  const on = state.sort === col;
+  return h('th', { scope: 'col', title: tip || null, 'aria-sort': headSort(on, state.descending) },
+    h('button', { type: 'button', class: 'sort-head' + (on ? ' on' : ''), 'data-do': 'offerSort', 'data-col': col }, label, on ? triangle(!state.descending) : null));
+}
+const setOfferSort = next => { store(OFFER_SORT_STORE, next); send('sortBy', next); };
+
 // ---------- derived values ----------
 
 const isLive = o => o.listed || o.stateText === 'Offline';
@@ -137,7 +186,9 @@ const inView = o => ({
 
 function shown() {
   const word = filter.toLowerCase();
-  return state.offers.filter(o => inView(o) && (!word || o.title.toLowerCase().includes(word) || o.kind.toLowerCase().includes(word)));
+  const list = state.offers.filter(o => inView(o) && (!word || o.title.toLowerCase().includes(word) || o.kind.toLowerCase().includes(word)));
+  const pageSort = OFFER_PAGE_SORTS[state.sort];
+  return pageSort ? orderBy(list, pageSort, !!state.descending) : list;
 }
 
 function current(list) {
@@ -145,10 +196,32 @@ function current(list) {
 }
 
 const openOrders = () => state.orders.filter(o => o.open);
+// Hand over: orders marked Delivered that wait for Done (you gave it in the game). The list is the server's.
+const handoverOn = () => !!(state.handover && state.handover.list);
+function handoverOrders() {
+  if (!handoverOn()) return [];
+  const sending = new Set(state.handover.sending || []);
+  return (state.handover.list.orders || []).filter(w => !sending.has(w.id)).map(w => Object.assign({},
+    state.orders.find(o => o.id === w.id) || { id: w.id, title: w.title, buyer: w.buyer, quantity: w.quantity, each: '', total: '', state: 'Delivered', review: '' },
+    { handover: w }));
+}
+const handoverLate = w => w.due * 1000 <= Date.now();
 const shownOrders = () => {
   const word = orderFilter.trim().toLowerCase();
-  const list = ordersShown === 'open' ? openOrders() : state.orders.filter(o => o.placed >= Date.now() - 30 * 864e5);
-  return word ? list.filter(o => (o.title || '').toLowerCase().includes(word)) : list;
+  if (ordersShown === 'handover' && !handoverOn()) ordersShown = 'open';
+  const list = ordersShown === 'open' ? openOrders() : ordersShown === 'handover' ? handoverOrders() : state.orders.filter(o => o.placed >= Date.now() - 30 * 864e5);
+  return sortRows('orders', word ? list.filter(o => (o.title || '').toLowerCase().includes(word)) : list, ORDER_COLS);
+};
+// Time left: the deadline while open, how long ago it was marked Delivered on Hand over; closed orders go last.
+const ORDER_COLS = {
+  due: [o => o.handover ? -o.handover.delivered : o.open ? o.deadline : null],
+  order: [o => o.title, 'text'],
+  buyer: [o => o.buyer, 'text'],
+  qty: [o => o.quantity],
+  each: [o => num(o.each)],
+  total: [o => o.amount],
+  state: [o => o.handover ? null : o.state, 'text'],
+  review: [o => o.review, 'text'],
 };
 
 function ago(stamp) {
@@ -275,6 +348,8 @@ function attention() {
   const paid = open.length - disputed;
   if (paid) push('paid', paid === 1 ? '1 order to deliver' : `${paid} orders to deliver`, { 'data-do': 'tab', 'data-value': 'orders' }, true);
   if (disputed) push('disputed', disputed === 1 ? '1 dispute' : `${disputed} disputes`, { 'data-do': 'tab', 'data-value': 'orders' }, true);
+  const waiting = handoverOrders().filter(o => handoverLate(o.handover)).length;
+  if (waiting) push('handover', waiting === 1 ? '1 order to hand over' : `${waiting} orders to hand over`, { 'data-do': 'handoverView' }, true);
   const slipped = state.offers.filter(o => o.move < 0).length;
   if (slipped) push('slipped', slipped === 1 ? '1 offer slipped' : `${slipped} offers slipped`, { 'data-do': 'view', 'data-value': 'slipped' });
   const empty = state.offers.filter(o => isLive(o) && Number(o.stockDraft) === 0).length;
@@ -352,9 +427,9 @@ function offerTable(list, pick) {
   }
   return h('div', { class: 'scroll' }, h('table', { class: 'offers' },
     h('colgroup', {}, ['offer', 'place', 'rank', 'low', 'soldat', 'mine', 'price', 'stock', 'sold'].map(c => h('col', { class: 'c-' + c }))),
-    h('thead', {}, h('tr', {}, [['Offer'], ['Place'], ['Price rank'], ['Lowest'], ['Others sold at', 'The typical price other sellers sold this item for this week. Green: your price is in the usual range. Red: it is outside it.'],
-      ['You sold at', 'Your own last sale in 30 days, and the highest price that still sold. Red: your price is above every price you have sold at.'], ['Your price'], ['Stock'], ['Sold 30 d']]
-      .map(([t, tip]) => h('th', { scope: 'col', title: tip || null }, t)))),
+    h('thead', {}, h('tr', {}, [['name', 'Offer'], ['site', 'Place'], ['price', 'Price rank'], ['lowest', 'Lowest'], ['soldat', 'Others sold at', 'The typical price other sellers sold this item for this week. Green: your price is in the usual range. Red: it is outside it.'],
+      ['mine', 'You sold at', 'Your own last sale in 30 days, and the highest price that still sold. Red: your price is above every price you have sold at.'], ['cost', 'Your price'], ['stock', 'Stock'], ['sold', 'Sold 30 d']]
+      .map(([col, t, tip]) => offerHead(col, t, tip)))),
     h('tbody', {}, list.flatMap(o => [h('tr', {
       'data-key': o.id, 'data-do': 'pick', 'data-id': o.id, tabindex: 0,
       class: [pick && o.id === pick.id ? 'on' : '', o.unsaved ? 'unsaved' : ''].join(' ').trim() || null,
@@ -699,6 +774,10 @@ function offersPage() {
 // ---------- orders ----------
 
 function dueCell(o) {
+  if (o.handover) {
+    const minutes = Math.max(0, Math.floor((Date.now() / 1000 - o.handover.delivered) / 60));
+    return h('span', { class: handoverLate(o.handover) ? 'due late' : 'due', title: 'Since you marked it Delivered' }, minutes + ' min ago');
+  }
   if (!o.open) return h('span', { class: 'quiet' }, o.took ? 'took ' + o.took : '');
   const late = o.deadline && o.deadline < Date.now() / 1000;
   return h('span', { class: late ? 'due late' : 'due', 'data-due': o.id }, clock(o));
@@ -711,24 +790,29 @@ function ordersPage() {
   if ((pick ? pick.id : null) !== pickedOrder) asking = null;
   pickedOrder = pick ? pick.id : null;
   return [
-    h('div', { class: 'bar' }, segment('Show orders', [['open', `To do ${openOrders().length}`], ['all', 'Last 30 days']], ordersShown, 'ordersShown'),
+    h('div', { class: 'bar' }, segment('Show orders', [['open', `To do ${openOrders().length}`]]
+      .concat(handoverOn() ? [['handover', `Hand over ${handoverOrders().length}`]] : [], [['all', 'Last 30 days']]), ordersShown, 'ordersShown'),
       h('input', { class: 'filter', id: 'orderFilter', 'data-order-filter': '1', value: orderFilter, placeholder: 'Find an item', title: 'Ctrl+F', 'aria-label': 'Find orders by item', autocomplete: 'off', spellcheck: 'false' })),
     h('div', { class: 'work' },
       h('div', { class: 'list' }, list.length ? h('div', { class: 'scroll' }, h('table', { class: 'orders' },
         h('colgroup', {}, ['due', 'item', 'buyer', 'qty', 'each', 'total', 'state', 'review'].map(c => h('col', { class: 'c-' + c }))),
-        h('thead', {}, h('tr', {}, [['Time left'], ['Order'], ['Buyer'], ['Qty'], ['Each', 'What the buyer paid for one unit: the total divided by the quantity'], ['Total'], ['State'], ['Review']]
-          .map(([t, tip]) => h('th', { scope: 'col', title: tip || null }, t)))),
+        h('thead', {}, h('tr', {}, [ordersShown === 'handover' ? ['due', 'Delivered', 'How long ago you marked it Delivered'] : ['due', 'Time left'], ['order', 'Order'], ['buyer', 'Buyer'], ['qty', 'Qty'], ['each', 'Each', 'What the buyer paid for one unit: the total divided by the quantity'], ['total', 'Total'], ordersShown === 'handover' ? ['state', 'Handed over?'] : ['state', 'State'], ['review', 'Review']]
+          .map(([col, t, tip]) => ordersShown === 'handover' && col === 'state' ? h('th', { scope: 'col' }, t)   // only Done buttons there
+            : sortHead('orders', ORDER_COLS, col, t, { title: tip || null })))),
         h('tbody', {}, list.map(o => h('tr', {
           'data-key': o.id, 'data-do': 'pickOrder', 'data-order': o.id, tabindex: 0,
           class: pick && o.id === pick.id ? 'on' : null, 'aria-selected': String(!!pick && o.id === pick.id),
         },
           h('td', {}, dueCell(o)), h('td', {}, h('div', { class: 'it' }, orderPicture(o), h('b', { title: o.title }, o.title))), h('td', {}, o.buyer, buyerNote(o.buyer) ? h('small', { class: 'buyer-tag', title: buyerNote(o.buyer) }, buyerNote(o.buyer)) : null), h('td', {}, o.quantity), h('td', { class: 'each' }, o.each), h('td', {}, o.total),
-          h('td', {}, o.state === 'Disputed' ? h('span', { class: 'pill warn' }, 'Disputed') : o.state), h('td', { class: o.review === 'Negative' ? 'bad' : null }, o.review))))))
-        : h('p', { class: 'empty' }, orderFilter.trim() ? `No orders for “${orderFilter.trim()}” here.` : ordersShown === 'open' ? 'Nothing to deliver right now.' : 'Reading your orders.')),
+          h('td', {}, o.handover ? h('button', { type: 'button', class: 'solid small', 'data-do': 'handoverDone', 'data-id': o.id, title: 'You gave it to the buyer in the game' }, 'Done')
+            : o.state === 'Disputed' ? h('span', { class: 'pill warn' }, 'Disputed') : o.state), h('td', { class: o.review === 'Negative' ? 'bad' : null }, o.review))))))
+        : h('p', { class: 'empty' }, orderFilter.trim() ? `No orders for “${orderFilter.trim()}” here.` : ordersShown === 'open' ? 'Nothing to deliver right now.'
+          : ordersShown === 'handover' ? 'Nothing to hand over. An order you mark Delivered waits here until you press Done.' : 'Reading your orders.')),
       pick ? orderPanel(pick) : null)];
 }
 
 function orderPanel(o) {
+  if (o.handover) return handoverPanel(o);
   const facts = [['Buyer', o.buyer], ['Quantity', o.quantity], ['Each', o.each], ['Total', o.total], ['Placed', o.placed ? dayOf(o.placed) : ''], ['State', o.state], ['Review', o.review], ['Dispute', o.dispute]];
   return h('aside', { 'aria-label': 'Selected order' },
     h('div', { class: 'head' }, orderPicture(o), h('div', {}, h('h2', {}, o.title))),
@@ -738,6 +822,20 @@ function orderPanel(o) {
       h('textarea', { 'data-buyer-note': o.buyer, 'data-key': 'note:' + o.buyer.toLowerCase(), rows: 2, maxlength: 300, placeholder: 'Like: big orders, or slow to reply. Every PC sees it.', spellcheck: 'false' }, buyerNote(o.buyer))) : null,
     o.state === 'Paid' ? orderActions() : null,
     h('p', { class: 'note', role: 'status' }, o.note),
+    h('div', { class: 'acts' }, h('button', { type: 'button', class: 'line', 'data-do': 'openOnSite' }, 'Open on Eldorado')));
+}
+
+function handoverPanel(o) {
+  const w = o.handover;
+  const minutes = Math.max(0, Math.floor((Date.now() / 1000 - w.delivered) / 60));
+  const left = Math.ceil((w.due * 1000 - Date.now()) / 60000);
+  const facts = [['Buyer', o.buyer], ['Quantity', o.quantity], ['Total', o.total], ['Delivered', minutes + ' min ago'],
+    ['Alarm', handoverLate(w) ? 'Ringing until you press Done' : `In ${left} min if not done`]];
+  return h('aside', { 'aria-label': 'Selected order' },
+    h('div', { class: 'head' }, orderPicture(o), h('div', {}, h('h2', {}, o.title))),
+    h('dl', { class: 'facts' }, facts.concat(askedFacts(o)).filter(([, value]) => value).map(([label, value]) => [h('dt', {}, label), h('dd', {}, value)])),
+    h('div', { class: 'acts' }, h('button', { type: 'button', class: 'solid', 'data-do': 'handoverDone', 'data-id': o.id }, 'Done, handed over')),
+    h('p', { class: 'note', role: 'status' }, state.handover.note || ''),
     h('div', { class: 'acts' }, h('button', { type: 'button', class: 'line', 'data-do': 'openOnSite' }, 'Open on Eldorado')));
 }
 
@@ -816,15 +914,27 @@ function profitCell(offer, item) {
   return h('td', { class: 'n i-profit ' + (profit < 0 ? 'loss' : 'gain') }, (profit < 0 ? '−' : '') + inCurrency(Math.abs(profit).toFixed(2), item.currency));
 }
 
+const itemOffer = item => state.offers.find(o => o.id === item.offer);
+const ITEM_COLS = {
+  item: [i => i.title, 'text'],
+  orders: [i => i.orders],
+  amount: [i => num(i.amount)],
+  profit: [i => { const offer = itemOffer(i), cost = offer ? costOf(offer) : null; return cost === null ? null : Number(i.amount) * (1 - feeOf(offer)) - cost * i.units; }],
+  last: [i => +new Date(i.last)],
+  now: [i => i.why || 'Live', 'text'],
+};
+
 function itemCard(title, note, items, blank) {
+  const table = 'items:' + title;
+  const head = (col, label, attrs) => sortHead(table, ITEM_COLS, col, label, attrs);
   return h('section', { class: 'card items' },
     h('header', {}, h('h3', {}, title), note ? h('span', {}, note) : null),
     items.length ? h('table', {},
       h('colgroup', {}, ['item', 'orders', 'amount', 'profit', 'last', 'now'].map(c => h('col', { class: 'i-' + c }))),
-      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Item'), ['Orders', 'Amount'].map(t => h('th', { scope: 'col', class: 'n' }, t)),
-        h('th', { scope: 'col', class: 'n i-profit', title: 'After Eldorado’s fee and your cost. Add a cost in the offer’s panel.' }, 'Profit'),
-        h('th', { scope: 'col', class: 'n' }, 'Last sold'), h('th', { scope: 'col', class: 'n' }, 'Now'))),
-      h('tbody', {}, items.map(item => {
+      h('thead', {}, h('tr', {}, head('item', 'Item'), head('orders', 'Orders', { class: 'n' }), head('amount', 'Amount', { class: 'n' }),
+        head('profit', 'Profit', { class: 'n i-profit', title: 'After Eldorado’s fee and your cost. Add a cost in the offer’s panel.' }),
+        head('last', 'Last sold', { class: 'n' }), head('now', 'Now', { class: 'n' }))),
+      h('tbody', {}, sortRows(table, items, ITEM_COLS).map(item => {
         const offer = state.offers.find(o => o.id === item.offer);
         return h('tr', { 'data-key': title + item.title, 'data-do': offer ? 'openOffer' : null, 'data-offer': offer ? offer.id : null, class: offer ? 'link' : null },
           h('td', {}, h('div', { class: 'it' }, offer ? picture(offer, 'thumb') : h('span', { class: 'thumb none' }), h('b', {}, item.title))),
@@ -898,6 +1008,17 @@ function moveList(moves) {
     }) : h('p', { class: 'hint' }, 'Nothing stands out right now.'));
 }
 
+// Most sales sorts by how many sales the top offer had, the number that names the column.
+const MARKET_COLS = {
+  item: [r => r.name, 'text'],
+  sellers: [r => r.movers],
+  falls: [r => r.drops],
+  low: [r => num(r.low)],
+  sold: [r => num(r.soldAt)],
+  top: [r => r.topLink ? r.topSales : null],
+  yours: [r => r.offer ? num(r.yours) : null],
+};
+
 function marketCard(market) {
   const all = market.rows || [];
   const rows = marketShown === 'missing' ? all.filter(r => !r.offer) : all;
@@ -911,11 +1032,11 @@ function marketCard(market) {
       h('p', { class: 'hint' }, 'Estimate from rival stock falls, 7 days')),
     rows.length ? h('table', {},
       h('colgroup', {}, ['item', 'sellers', 'falls', 'low', 'sold', 'top', 'yours'].map(c => h('col', { class: 'm-' + c }))),
-      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Item'),
-        [['Sellers moving'], ['Stock falls'], ['Cheapest now', 'The lowest price listed right now'], ['Typical sale', 'The middle price of the sales seen, one vote per sale'], ['Most sales', 'The offer with the most sales seen. Click to open it on Eldorado']]
-          .map(([t, tip]) => h('th', { scope: 'col', class: 'n', title: tip || null }, t)),
-        h('th', { scope: 'col', class: 'n' }, 'You'))),
-      h('tbody', {}, rows.map(r => h('tr', { 'data-key': r.key, 'data-do': r.offer ? 'openOffer' : null, 'data-offer': r.offer || null, class: r.offer ? 'link' : null },
+      h('thead', {}, h('tr', {}, sortHead('market', MARKET_COLS, 'item', 'Item'),
+        [['sellers', 'Sellers moving'], ['falls', 'Stock falls'], ['low', 'Cheapest now', 'The lowest price listed right now'], ['sold', 'Typical sale', 'The middle price of the sales seen, one vote per sale'], ['top', 'Most sales', 'The offer with the most sales seen. Click to open it on Eldorado']]
+          .map(([col, t, tip]) => sortHead('market', MARKET_COLS, col, t, { class: 'n', title: tip || null })),
+        sortHead('market', MARKET_COLS, 'yours', 'You', { class: 'n' }))),
+      h('tbody', {}, sortRows('market', rows, MARKET_COLS).map(r => h('tr', { 'data-key': r.key, 'data-do': r.offer ? 'openOffer' : null, 'data-offer': r.offer || null, class: r.offer ? 'link' : null },
         h('td', {}, h('div', { class: 'it' }, r.picture ? h('img', { class: 'thumb', src: r.picture, alt: '', draggable: 'false' }) : h('span', { class: 'thumb none' }), h('div', { class: 'named' }, h('b', {}, r.name), r.kind || r.per > 1 ? h('small', {}, [r.kind, r.per > 1 ? `prices for ${r.per}` : ''].filter(Boolean).join(', ')) : null))),
         h('td', { class: 'n' }, r.movers), h('td', { class: 'n' }, r.drops),
         h('td', { class: 'n' }, r.low ? '$' + r.low : h('span', { class: 'quiet' }, 'Next check')),
@@ -927,6 +1048,15 @@ function marketCard(market) {
         h('td', { class: 'n' }, r.offer ? h('span', { class: r.above ? 'above' : null, title: r.above ? 'Above the price these sales happened at' : null }, '$' + r.yours) : h('span', { class: 'pill' }, 'Not listed')))))) : h('p', { class: 'hint' }, blank));
 }
 
+// Price change sorts by the percent moved, Orders by the orders after it, Result by after minus before.
+const CHANGE_COLS = {
+  item: [c => c.title, 'text'],
+  price: [c => { const a = num(c.from), b = num(c.to); return a ? (b - a) / a : null; }],
+  orders: [c => c.early ? null : c.soldAfter],
+  place: [c => c.placeNow || null],
+  result: [c => c.early ? null : c.soldAfter - c.soldBefore],
+};
+
 // Each price change against the orders before and after it, said as a plain result.
 function changeCard(changes) {
   const verdict = c => c.early ? ['quiet', 'Too soon'] : c.soldAfter > c.soldBefore ? ['up', 'Helped'] : c.soldAfter < c.soldBefore ? ['warn', 'Fewer orders'] : ['', 'No change'];
@@ -936,8 +1066,8 @@ function changeCard(changes) {
     h('p', { class: 'hint' }, 'Each row counts an offer’s orders in the days before a price change and the same number of days after it, up to a week. Other things move sales too, so take it as a hint.'),
     changes.length ? h('table', {},
       h('colgroup', {}, ['item', 'price', 'orders', 'place', 'verdict'].map(c => h('col', { class: 'p-' + c }))),
-      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Item'), ['Price change', 'Orders', 'Site place', 'Result'].map(t => h('th', { scope: 'col' }, t)))),
-      h('tbody', {}, changes.map(c => {
+      h('thead', {}, h('tr', {}, [['item', 'Item'], ['price', 'Price change'], ['orders', 'Orders'], ['place', 'Site place'], ['result', 'Result']].map(([col, t]) => sortHead('changes', CHANGE_COLS, col, t)))),
+      h('tbody', {}, sortRows('changes', changes, CHANGE_COLS).map(c => {
         const [tone, word] = verdict(c);
         return h('tr', { 'data-key': c.key, 'data-do': 'openOffer', 'data-offer': c.offer, class: 'link' },
           h('td', {}, h('b', {}, c.title)),
@@ -1076,12 +1206,26 @@ function heatmap(grid) {
       ])));
 }
 
+// "5 h", "3.5 days", "2 weeks" (Customers.cs Span) as days; '' means they bought once, which goes last.
+const spanDays = text => { const n = num(text); return n === null ? null : /h$/.test(text) ? n / 24 : /week/.test(text) ? n * 7 : n; };
+const BUYER_COLS = {
+  buyer: [b => b.name, 'text'],
+  orders: [b => b.orders],
+  spent: [b => b.spent],
+  every: [b => b.every ? spanDays(b.every) : null],
+  last: [b => +new Date(b.last)],
+  buys: [b => b.items.join(', '), 'text'],
+};
+
 function buyerTable(title, note, list, blank) {
+  const table = 'buyers:' + title;
   return h('section', { class: 'card items buyers' },
     h('header', {}, h('h3', {}, title), note ? h('span', {}, note) : null),
     list.length ? h('table', {},
-      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Buyer'), ['Orders', 'Spent', 'Buys every', 'Last'].map(t => h('th', { scope: 'col', class: 'n' }, t)), h('th', { scope: 'col' }, 'Buys'))),
-      h('tbody', {}, list.map(b => h('tr', { 'data-key': title + b.name },
+      h('thead', {}, h('tr', {}, sortHead(table, BUYER_COLS, 'buyer', 'Buyer'),
+        [['orders', 'Orders'], ['spent', 'Spent'], ['every', 'Buys every'], ['last', 'Last']].map(([col, t]) => sortHead(table, BUYER_COLS, col, t, { class: 'n' })),
+        sortHead(table, BUYER_COLS, 'buys', 'Buys'))),
+      h('tbody', {}, sortRows(table, list, BUYER_COLS).map(b => h('tr', { 'data-key': title + b.name },
         h('td', {}, h('b', {}, b.name), buyerNote(b.name) ? h('small', { class: 'buyer-tag', title: buyerNote(b.name) }, buyerNote(b.name)) : null, b.problems.length ? h('div', { class: 'tags' }, b.problems.map(p => h('span', { class: 'pill warn' }, p))) : null),
         h('td', { class: 'n' }, b.orders), h('td', { class: 'n' }, dollars(b.spent)),
         h('td', { class: 'n quiet' }, b.every || 'Once'), h('td', { class: 'n quiet' }, shortDay(b.last)),
@@ -1188,10 +1332,20 @@ const sales90 = () => state.orders.filter(o => o.sale && o.placed >= Date.now() 
 
 function financeOrders() {
   const list = sales90();
-  if (financeShown === 'open') return finOpenOrders();
+  if (financeShown === 'open') return sortRows('finance', finOpenOrders(), financeCols());
   if (financeShown === 'people' || financeShown === 'fees') return [];
-  return list;
+  return sortRows('finance', list, financeCols());
 }
+// The last column is Give to on To assign (sorts by units still to give) and Whose on All (by names).
+const financeCols = () => ({
+  placed: [o => o.placed],
+  order: [o => o.title, 'text'],
+  buyer: [o => o.buyer, 'text'],
+  qty: [o => o.quantity],
+  total: [o => feesOn() ? priced(o).base : o.amount],
+  whose: financeShown === 'open' ? [o => leftOf(o)]
+    : [o => ((ledgerOrder(o.id) || {}).shares || []).map(s => personName(s.person)).join(', '), 'text'],
+});
 
 // Orders carry their offer id; older ones fall back to the title, so the finance rows can show the item's picture.
 const offerFor = o => state.offers.find(x => x.id === o.offer) || state.offers.find(x => x.title === o.title) || null;
@@ -1375,10 +1529,20 @@ function shareEditor(o, withAsked) {
 
 // A person's work, newest first, in the wide part of the page. Clicking a row opens the split under it,
 // so a unit given to the wrong person moves without leaving the list.
+// One person's orders: rows are { id, o: ledger order, units: theirs }.
+const personOrderCols = p => ({
+  placed: [r => Date.parse(r.o.placed)],
+  order: [r => r.o.title, 'text'],
+  buyer: [r => (orderById(r.id) || {}).buyer, 'text'],
+  units: [r => r.units],
+  part: [r => (feesOn() ? baseOf(r.o) : payOf(r.o)) * r.units / Math.max(1, r.o.quantity)],
+  with: [r => r.o.shares.filter(s => s.person !== p.id).map(s => personName(s.person)).join(', '), 'text'],
+});
+
 function personList(p) {
   const l = ledger();
-  const rows = Object.entries(l.orders).map(([id, o]) => ({ id, o, units: roundUnits(o.shares.filter(s => s.person === p.id).reduce((a, s) => a + s.units, 0)) }))
-    .filter(r => r.units > 0).sort((a, b) => Date.parse(b.o.placed) - Date.parse(a.o.placed));
+  const rows = sortRows('personOrders', Object.entries(l.orders).map(([id, o]) => ({ id, o, units: roundUnits(o.shares.filter(s => s.person === p.id).reduce((a, s) => a + s.units, 0)) }))
+    .filter(r => r.units > 0).sort((a, b) => Date.parse(b.o.placed) - Date.parse(a.o.placed)), personOrderCols(p));
   const units = roundUnits(rows.reduce((a, r) => a + r.units, 0));
   const money = rows.reduce((a, r) => a + (feesOn() ? baseOf(r.o) : payOf(r.o)) * r.units / Math.max(1, r.o.quantity), 0);
   return h('section', { class: 'card person-list', 'data-key': 'pl' + p.id },
@@ -1387,7 +1551,8 @@ function personList(p) {
       h('span', { class: 'who' }, h('b', {}, `${p.name}'s orders`), h('small', {}, `${plural(rows.length, 'order')}, ${plural(Number(fmtUnits(units)), 'unit')}, ${dollars(money)}${feesOn() ? ' in orders, before fees' : ' earned'}. Click an order to change whose units it is.`))),
     rows.length ? h('div', { class: 'scroll' }, h('table', { class: 'orders finance mine' },
       h('colgroup', {}, ['placed', 'item', 'buyer', 'qty', 'total', 'whose'].map(c => h('col', { class: 'f-' + c }))),
-      h('thead', {}, h('tr', {}, ['Placed', 'Order', 'Buyer', 'Units', feesOn() ? 'Their part' : 'Their share', 'Shared with'].map(t => h('th', { scope: 'col' }, t)))),
+      h('thead', {}, h('tr', {}, [['placed', 'Placed'], ['order', 'Order'], ['buyer', 'Buyer'], ['units', 'Units'], ['part', feesOn() ? 'Their part' : 'Their share'], ['with', 'Shared with']]
+        .map(([col, t]) => sortHead('personOrders', personOrderCols(p), col, t)))),
       h('tbody', {}, rows.flatMap(({ id, o, units: theirs }) => {
         const order = orderById(id);
         const open = financeFix === id;
@@ -1663,7 +1828,8 @@ function financePage() {
         ? (people(false).length ? h('div', { class: 'person-cols' }, people(false).map(p => personColumn(p, pickOrder))) : h('p', { class: 'empty' }, 'Add a person first.'))
         : list.length ? h('div', { class: 'scroll' }, h('table', { class: financeShown === 'open' ? 'orders finance open' : 'orders finance' },
           h('colgroup', {}, ['placed', 'item', 'buyer', 'qty', 'total', 'whose'].map(c => h('col', { class: 'f-' + c }))),
-          h('thead', {}, h('tr', {}, ['Placed', 'Order', 'Buyer', 'Qty', 'Total', financeShown === 'open' ? 'Give to' : 'Whose'].map(t => h('th', { scope: 'col' }, t)))),
+          h('thead', {}, h('tr', {}, [['placed', 'Placed'], ['order', 'Order'], ['buyer', 'Buyer'], ['qty', 'Qty'], ['total', 'Total'], ['whose', financeShown === 'open' ? 'Give to' : 'Whose']]
+            .map(([col, t]) => sortHead('finance', financeCols(), col, t, financeShown === 'open' && col === 'whose' ? { title: 'Sorts by units still to give' } : null)))),
           h('tbody', {}, list.map(o => h('tr', {
             'data-key': o.id, 'data-do': 'pickFinOrder', 'data-order': o.id, tabindex: 0,
             class: pickOrder && o.id === pickOrder.id ? 'on' : null,
@@ -1727,6 +1893,16 @@ function oppYours(item) {
     h('span', {}, eachText(o.each)), h('small', {}, (o.size > 1 ? `${offerPriceText(o.price)} for ${o.size}` : 'each') + state_));
 }
 
+// Each column sorts by the number it shows: Sold by units, You per item, Suggested by the offer's price.
+const OPP_COLS = {
+  item: [i => i.name || i.key, 'text'],
+  sold: [i => i.units || null],
+  at: [i => i.soldEach || null],
+  low: [i => i.low],
+  yours: [i => i.ours ? i.ours.each : null],
+  suggest: [i => i.suggest || null],
+};
+
 function oppTable(data) {
   const rows = oppRows(data);
   const blank = !data.passes ? 'The first hourly read is running. Sales show after two reads of the same shop.'
@@ -1739,12 +1915,12 @@ function oppTable(data) {
       h('p', { class: 'hint' }, 'Sales are estimated from the shops’ stock falls. Prices are for one item.')),
     rows.length ? h('table', {},
       h('colgroup', {}, ['act', 'item', 'sold', 'at', 'low', 'yours', 'suggest', 'go'].map(c => h('col', { class: 'o-' + c }))),
-      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, ''), h('th', { scope: 'col' }, 'Item'),
-        [['Sold', 'Items the watched shops sold, and what they took for them'], ['Sold at', 'What one item really sold for, on average'],
-          ['Cheapest', 'The cheapest of the watched shops right now, and how many list it'], ['You', 'Your offer, per item'], ['Suggested', 'The new price for your offer']]
-          .map(([t, tip]) => h('th', { scope: 'col', class: 'n', title: tip }, t)),
+      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, ''), sortHead('opp', OPP_COLS, 'item', 'Item'),
+        [['sold', 'Sold', 'Items the watched shops sold, and what they took for them'], ['at', 'Sold at', 'What one item really sold for, on average'],
+          ['low', 'Cheapest', 'The cheapest of the watched shops right now, and how many list it'], ['yours', 'You', 'Your offer, per item'], ['suggest', 'Suggested', 'The new price for your offer']]
+          .map(([col, t, tip]) => sortHead('opp', OPP_COLS, col, t, { class: 'n', title: tip })),
         h('th', { scope: 'col' }, ''))),
-      h('tbody', {}, rows.map(i => {
+      h('tbody', {}, sortRows('opp', rows, OPP_COLS).map(i => {
         const [word, tone] = OPP_ACTIONS[i.action] || ['', ''];
         return h('tr', { 'data-key': i.key },
           h('td', {}, word ? h('span', { class: ('pill ' + tone).trim() }, word) : null),
@@ -1760,16 +1936,32 @@ function oppTable(data) {
       }))) : h('p', { class: 'hint' }, blank));
 }
 
+const SHOP_SOLD_COLS = {
+  item: [i => i.name, 'text'],
+  sold: [i => i.offers],
+  earned: [i => i.usd],
+  each: [i => i.each],
+};
+// Shops you watch. Busiest hours stays unsorted: it lists hours, not an amount.
+const SHOP_COLS = {
+  shop: [s => s.name, 'text'],
+  by: [s => s.by === 'top' ? 'Top shop' : 'You', 'text'],
+  ratings: [s => s.seen ? (s.ratings || 0) : null],
+  online: [s => s.online],
+  offers: [s => s.offers || 0],
+  sold: [s => s.usd || (s.seen > 1 ? 0 : null)],
+};
+
 // What one starred shop sold, best earner first. A bundle is its own row, under its title.
 function oppShopSales(s, starMinutes) {
   const items = s.items || [];
   return h('tr', { class: 'opp-sold-row', 'data-key': 'sold:' + s.id }, h('td', { colspan: 8 },
     h('div', { class: 'opp-sold' },
       items.length ? h('table', {},
-        h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'What it sold'),
-          [['Sold', 'Offer units sold, last 7 days'], ['Earned', 'What those sales took, last 7 days'], ['Each', 'Average price of one offer unit']]
-            .map(([t, tip]) => h('th', { scope: 'col', class: 'n', title: tip }, t)))),
-        h('tbody', {}, items.map(i => h('tr', {},
+        h('thead', {}, h('tr', {}, sortHead('shopSold', SHOP_SOLD_COLS, 'item', 'What it sold'),
+          [['sold', 'Sold', 'Offer units sold, last 7 days'], ['earned', 'Earned', 'What those sales took, last 7 days'], ['each', 'Each', 'Average price of one offer unit']]
+            .map(([col, t, tip]) => sortHead('shopSold', SHOP_SOLD_COLS, col, t, { class: 'n', title: tip })))),
+        h('tbody', {}, sortRows('shopSold', items, SHOP_SOLD_COLS).map(i => h('tr', {},
           h('td', {}, h('div', { class: 'it' }, i.picture ? h('img', { class: 'thumb', src: i.picture, alt: '', draggable: 'false' }) : h('span', { class: 'thumb none' }),
             h('div', { class: 'named' }, h('b', {}, i.name), h('small', {}, i.bundle ? 'Bundle' : (i.kind || ''))))),
           h('td', { class: 'n' }, i.offers.toLocaleString('en-US')),
@@ -1780,7 +1972,7 @@ function oppShopSales(s, starMinutes) {
 }
 
 function oppShops(data) {
-  const list = data.sellers.filter(s => !s.removed);
+  const list = sortRows('shops', data.sellers.filter(s => !s.removed), SHOP_COLS);
   const gone = data.sellers.filter(s => s.removed);
   const by = s => s.by === 'top' ? 'Top shop' : 'You';
   const hours = s => s.busiest && s.busiest.length ? s.busiest.map(x => String(x).padStart(2, '0')).join(', ') : s.online === 100 ? 'Always' : '';
@@ -1813,9 +2005,9 @@ function oppShops(data) {
       h('button', { type: 'button', class: 'solid', 'data-do': 'oppAdd', disabled: state.rivals.busy || !oppName.trim() }, 'Watch shop')),
     h('table', {},
       h('colgroup', {}, ['shop', 'by', 'ratings', 'online', 'hours', 'offers', 'sold', 'go'].map(c => h('col', { class: 's-' + c }))),
-      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Shop'),
-        [['Added by'], ['Ratings'], ['Online', 'Share of hourly reads the shop was listed, last 7 days'], ['Busiest hours', 'Tehran time'], ['Offers'], ['Sold', 'Estimated, last 7 days']]
-          .map(([t, tip]) => h('th', { scope: 'col', class: 'n', title: tip || null }, t)),
+      h('thead', {}, h('tr', {}, sortHead('shops', SHOP_COLS, 'shop', 'Shop'),
+        [['by', 'Added by'], ['ratings', 'Ratings'], ['online', 'Online', 'Share of hourly reads the shop was listed, last 7 days'], [null, 'Busiest hours', 'Tehran time'], ['offers', 'Offers'], ['sold', 'Sold', 'Estimated, last 7 days']]
+          .map(([col, t, tip]) => col ? sortHead('shops', SHOP_COLS, col, t, { class: 'n', title: tip || null }) : h('th', { scope: 'col', class: 'n', title: tip || null }, t)),
         h('th', { scope: 'col' }, ''))),
       h('tbody', {}, rows)),
     gone.length ? h('p', { class: 'hint opp-gone' }, 'Removed: ', gone.map((s, n) => [n ? ', ' : '',
@@ -2012,6 +2204,15 @@ const CLICKS = {
     marketShown = target.dataset.value;
     draw();
   },
+  handoverView() {
+    tab = 'orders';
+    ordersShown = 'handover';
+    asking = null;
+    draw();
+  },
+  handoverDone(target) {
+    send('handoverDone', { id: target.dataset.id });
+  },
   ordersShown(target) {
     ordersShown = target.dataset.value;
     asking = null;
@@ -2032,7 +2233,25 @@ const CLICKS = {
     send(target.dataset.field === 'price' ? 'stepPrice' : 'stepStock', { id: rowOf(target), dir: +target.dataset.dir });
   },
   flipTheme: () => send('theme', { value: state.theme === 'light' ? 'dark' : 'light' }),
-  sortFlip: () => send('sortFlip', {}),
+  sortFlip: () => setOfferSort({ value: state.sort, descending: !state.descending }),
+  // Heading clicks: first click most first (A to Z for words), second turns it round, third clears it.
+  tableSort(target) {
+    const { table, col } = target.dataset;
+    const first = !target.dataset.text;
+    const s = tableSorts[table];
+    if (!s || s.col !== col) tableSorts[table] = { col, desc: first };
+    else if (s.desc === first) s.desc = !first;
+    else delete tableSorts[table];
+    store(SORT_STORE, tableSorts);
+    draw();
+  },
+  offerSort(target) {
+    const col = target.dataset.col;
+    const first = col !== 'name';
+    if (state.sort !== col) setOfferSort({ value: col, descending: first });
+    else if (!!state.descending === first) setOfferSort({ value: col, descending: !first });
+    else setOfferSort({ value: 'attention', descending: false });
+  },
   retry: target => send('retry', { id: rowOf(target) }),
   discard: target => send('cancel', { id: rowOf(target) }),
   retryAll: () => send('retryAll', {}),
@@ -3211,6 +3430,21 @@ function untilMidnight() {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
 }
 
+const REQ_KIND_COLS = {
+  kind: [k => k.kind, 'text'],
+  game: [k => k.game, 'text'],
+  offers: [k => k.offers],
+  won: [k => k.won],
+  rate: [k => k.offers ? k.won / k.offers : null],
+  sold: [k => k.sold],
+};
+const REQ_LOST_COLS = {
+  request: [e => `${e.game} · ${e.category}`, 'text'],
+  yours: [e => e.price != null ? Number(e.price) : null],
+  winner: [e => e.winner && e.winner.price != null ? Number(e.winner.price) : null],
+  seller: [e => (e.winner || {}).seller, 'text'],
+};
+
 function reqStatsView(d) {
   const rp = d.report;
   if (!rp) return h('p', { class: 'empty' }, 'Stats need SellerDesk 1.15 on your server too.');
@@ -3243,8 +3477,9 @@ function reqStatsView(d) {
     kinds.length ? h('section', { class: 'report-table' },
       h('h3', {}, 'By kind of request, last 90 days'),
       h('table', { class: 'plain' },
-        h('thead', {}, h('tr', {}, h('th', {}, 'Kind'), h('th', {}, 'Game'), h('th', { class: 'num' }, 'Offers'), h('th', { class: 'num' }, 'Won'), h('th', { class: 'num' }, 'Win rate'), h('th', { class: 'num' }, 'Sold'))),
-        h('tbody', {}, kinds.map(k => h('tr', {},
+        h('thead', {}, h('tr', {}, [['kind', 'Kind'], ['game', 'Game'], ['offers', 'Offers'], ['won', 'Won'], ['rate', 'Win rate'], ['sold', 'Sold']]
+          .map(([col, t]) => sortHead('reqKinds', REQ_KIND_COLS, col, t, REQ_KIND_COLS[col][1] ? null : { class: 'num' })))),
+        h('tbody', {}, sortRows('reqKinds', kinds, REQ_KIND_COLS).map(k => h('tr', {},
           h('td', {}, k.kind), h('td', { class: 'quiet' }, k.game), h('td', { class: 'num' }, String(k.offers)), h('td', { class: 'num' }, String(k.won)),
           h('td', { class: 'num' }, k.offers ? `${Math.round(k.won / k.offers * 100)}%` : '–'), h('td', { class: 'num up-text' }, dollars(k.sold))))))) : null,
   ];
@@ -3277,8 +3512,9 @@ function reqLosingView(d) {
     L.rivals && L.rivals.length ? h('p', { class: 'quiet rivals' }, 'Beaten most by ', L.rivals.map((r, i) => [i ? ', ' : '', h('b', {}, r.seller), ` (${r.wins})`]), '.') : null,
     rows.length ? h('section', { class: 'report-table' },
       h('table', { class: 'plain lose' },
-        h('thead', {}, h('tr', {}, h('th', {}, 'Request'), h('th', { class: 'num' }, 'Your offer'), h('th', { class: 'num' }, 'Winning offer'), h('th', {}, 'Seller'))),
-        h('tbody', {}, rows.map(e => {
+        h('thead', {}, h('tr', {}, [['request', 'Request'], ['yours', 'Your offer'], ['winner', 'Winning offer'], ['seller', 'Seller']]
+          .map(([col, t]) => sortHead('reqLost', REQ_LOST_COLS, col, t, REQ_LOST_COLS[col][1] ? null : { class: 'num' })))),
+        h('tbody', {}, sortRows('reqLost', rows, REQ_LOST_COLS).map(e => {
           const w = e.winner || {};
           return h('tr', { 'data-key': 'l' + e.id },
             h('td', {}, h('span', {}, `${e.game} · ${e.category}`), e.basis ? h('small', { class: 'quiet' }, ` · ${e.basis.replace(/^levels /, '')}`) : null),
@@ -3632,7 +3868,7 @@ document.addEventListener('input', event => {
 
 document.addEventListener('change', event => {
   const node = event.target;
-  if (node.dataset.sortPick) send('sort', { value: node.value });
+  if (node.dataset.sortPick) setOfferSort({ value: node.value, descending: !!state.descending });
   else if (node.dataset.bundle) {
     editing = null;
     send('bundle', { id: node.dataset.bundle, text: node.value });
@@ -3855,6 +4091,9 @@ if (host) {
   host.addEventListener('message', event => window.managerState(event.data));
   draw();
   send('ready');
+  // The host starts on its default order each run; the order picked last time comes back from here.
+  const offerSort = stored(OFFER_SORT_STORE);
+  if (offerSort && typeof offerSort.value === 'string') send('sortBy', offerSort);
 } else {
   draw();
   const sample = document.createElement('script');

@@ -63,6 +63,8 @@
       order('o4', 'Night Visor', 'dex', 1, '1.90 USD', 'Canceled', 0),
       order('o5', 'Arc Cell', 'hana', 5, '1.10 USD', 'Completed', 0, { took: '12 min', review: 'Negative' }),
       order('o6', 'Custom Request | 40 herbals, any rarity, delivered in one trade | PC', 'rio_k', 1, '6.93 USD', 'Received', 0, { took: '9 min', review: 'Positive' }),
+      order('o8', 'Copper Coil', 'marko_77', 4, '0.88 USD', 'Delivered', 0),
+      order('o9', 'Ember Blade', 'kite', 1, '5.40 USD', 'Delivered', 0),
       order('o7', 'Power Leveling | 1 → 75 | 10 turbine | Xbox', 'pax', 1, '7.00 USD', 'Completed', 0, { asked: [['Current level', '1'], ['Desired level', '75'], ['Platform', 'Xbox'], ['Completion Method', 'Solo'], ['Provide any additional information', '10 turbine']] }),
     ],
     notices: quiet ? [] : [{ id: 'n1', title: 'A buyer messaged you', text: 'Copper Coil, marko_77', link: '/dashboard/orders/sold' }],
@@ -193,6 +195,10 @@
         ],
       };
     })() },
+    handover: quiet ? null : { note: '', sending: [], list: { minutes: 10, orders: [
+      { id: 'o8', title: 'Copper Coil', buyer: 'marko_77', quantity: 4, delivered: now / 1000 - 14 * 60, due: now / 1000 - 4 * 60, ringing: true },
+      { id: 'o9', title: 'Ember Blade', buyer: 'kite', quantity: 1, delivered: now / 1000 - 3 * 60, due: now / 1000 + 7 * 60, ringing: false },
+    ] } },
     finance: {
       ready: true, note: '', busy: false,
       ledger: {
@@ -321,6 +327,18 @@
     if (type === 'updateLater') state.update = null;
     if (type === 'update' && state.update) { state.update.percent = 0; const step = () => { state.update.percent = Math.min(100, state.update.percent + 25); if (state.update.percent < 100) setTimeout(step, 150); else state.update.percent = null, state.update.starting = true; window.managerState(state); }; setTimeout(step, 150); }
     if (type === 'sort') state.sort = data.value;
+    if (type === 'sortBy') {
+      // A stand-in for the host's Resort: blanks last, the page sorts lowest, soldat and mine itself.
+      state.sort = data.value;
+      state.descending = !!data.descending;
+      const pick = { name: o => o.title, site: o => o.site, price: o => o.listed ? o.rank : null, cost: o => o.livePrice, stock: o => Number(o.stockDraft), sold: o => o.sold }[data.value];
+      if (pick) {
+        const dir = state.descending ? -1 : 1;
+        const known = state.offers.filter(o => pick(o) !== null && pick(o) !== undefined);
+        known.sort((a, b) => dir * (typeof pick(a) === 'string' ? pick(a).localeCompare(pick(b)) : pick(a) - pick(b)));
+        state.offers = known.concat(state.offers.filter(o => !known.includes(o)));
+      }
+    }
     if (type === 'sortFlip') {
       state.descending = !state.descending;
       state.offers.reverse();

@@ -56,6 +56,12 @@ tr:focus-visible td { background: var(--tint); }
 .shell { height: 100%; display: flex; flex-direction: column; min-height: 0; }
 .icon { width: 18px; height: 18px; fill: currentColor; display: block; }
 .tri { width: 9px; height: 7px; fill: currentColor; margin-right: 2px; }
+/* Sortable column headings: the heading text is the button; the triangle marks the column in use. */
+.sort-head { display: inline-flex; align-items: center; gap: 4px; padding: 0; border-radius: 4px; color: inherit; font-weight: inherit; text-align: inherit; white-space: nowrap; }
+.sort-head:hover, .sort-head.on { color: var(--ink); }
+.sort-head:active:not(:disabled) { transform: none; }
+.sort-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sort-head .tri { margin: 0; }
 .none { background: var(--raised); }
 .quiet { color: var(--muted); }
 
@@ -107,6 +113,7 @@ aside .line:hover:not(:disabled) { background: var(--line); }
 .flag.update .why { color: var(--down); }
 .flag.update .link { padding: 0 2px; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
 .flag.update .link:hover { color: var(--ink); }
+.orders .solid.small { min-height: 26px; height: 26px; padding: 0 12px; font-size: 13px; border-radius: 7px; }
 .flag.update .solid.small { min-height: 24px; height: 24px; padding: 0 10px; font-size: 13px; font-weight: 600; border-radius: 7px; }
 .update-notes { flex: none; margin: 0 var(--edge) 8px; padding: 10px 14px 10px 30px; max-width: 760px; background: var(--panel); border-radius: var(--r); box-shadow: inset 0 0 0 1px var(--hair); font-size: 13px; line-height: 1.5; color: var(--muted); }
 .update-notes li + li { margin-top: 4px; }

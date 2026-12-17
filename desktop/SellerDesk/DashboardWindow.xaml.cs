@@ -247,6 +247,7 @@ namespace SellerDesk
                 ["customers"] = recentRead ? Customers.Build(orders.Values, DateTime.UtcNow) : null,
                 ["hub"] = hub != null,
                 ["finance"] = FinanceToWeb(),
+                ["handover"] = HandoverToWeb(),
                 ["requests"] = RequestsToWeb(),
                 ["rivals"] = RivalsToWeb(),
                 ["zoom"] = Math.Round(web.ZoomFactor * 100),
@@ -405,6 +406,7 @@ namespace SellerDesk
             if (HandleRivals(Text("type"), Text, message)) return;
             if (HandleRequests(Text("type"), Text, message)) return;
             if (HandleFinance(Text("type"), Text, message)) return;
+            if (HandleHandover(Text("type"), Text)) return;
 
             switch (Text("type"))
             {
@@ -423,6 +425,14 @@ namespace SellerDesk
                     return;
                 case "sortFlip":
                     descending = !descending;
+                    Resort();
+                    Later();
+                    return;
+                case "sortBy":
+                    // A column heading click, or the order saved from the last run: key and direction together.
+                    // Keys the host can't order by (lowest, soldat, mine) keep the default order; the page sorts those.
+                    sort = Text("value");
+                    descending = message.TryGetValue("descending", out var sortDown) && sortDown is bool sortDownOn && sortDownOn;
                     Resort();
                     Later();
                     return;
@@ -689,6 +699,7 @@ namespace SellerDesk
                     Post(() => TakeOrders(open, recent, unread));
                     if (recentPass) FetchSales(salesDays);
                     ReadLedger();
+                    ReadHandover();
                     var shared = hub == null ? null : ReadHub();
                     if (hub == null)
                     {
