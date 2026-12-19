@@ -25,6 +25,10 @@ DEFAULT_OFF = ("boosting", "news", "connection", "other")
 HANDOVER_PREFIX = "h-"
 HANDOVER_HEADLINE = "Hand over"
 HANDOVER_KEEP = 86400   # an order Delivered longer ago than this never rings
+# The Windows widget's tick publishes "done-<order id>" on the ack topic: the same as Done in the dashboard.
+DONE_PREFIX = "done-"
+HANDOVER_RESEND = 3600   # a list that isn't empty goes out again this often, so a PC started later finds it
+HANDOVER_MAX_BYTES = 3500   # ntfy turns a message over 4096 bytes into an attachment
 # Channels that forward to another alert app, which has its own switches, get every alert.
 FORWARDERS = {"webhook"}
 
@@ -108,6 +112,7 @@ class Engine:
         # Delivered. order id -> record; see _watch_handover.
         self.state.setdefault("handover", {})
         self.done_now: set[str] = set()       # Done pressed, not yet taken by the poll thread
+        self.handover_sent: tuple[str, float] | None = None   # the list last published and when
         self.commands: queue.SimpleQueue = queue.SimpleQueue()  # filled by the dashboard thread
         self.wake = threading.Event()
         self.health = {channel.name: {"ok": None, "error": ""} for channel in channels}
@@ -168,6 +173,7 @@ class Engine:
         self._watch_orders(self._with_requests(self.api.orders("Paid")), now)
         self._watch_disputes()
         self._watch_handover(now)
+        self._publish_handover(now)
         self._watch_sales(now)
         self._deadman(now)
         self.state["started"] = True
@@ -205,6 +211,9 @@ class Engine:
                 log.warning("%s ack poll failed: %s", channel.name, error)
 
     def _ack(self, order_id, origin=None):
+        if order_id.startswith(DONE_PREFIX):
+            self._done(order_id[len(DONE_PREFIX):])
+            return
         if order_id.startswith(HANDOVER_PREFIX):
             self._snooze(order_id[len(HANDOVER_PREFIX):], origin)
             return
@@ -260,8 +269,9 @@ class Engine:
 
     def _watch_handover(self, now: float):
         """An order you marked Delivered waits here until you press Done. If Done doesn't come within
-        handover_minutes it rings, like a new order, until Got it; Got it buys another handover_minutes.
-        The buyer clicking Received (or anything else that moves it out of Delivered) takes it off the list."""
+        handover_minutes it pops up a plain notification (not the new-order ring), again every handover_minutes
+        until Got it; Got it buys another handover_minutes. The buyer clicking Received (or anything else that
+        moves it out of Delivered) takes it off the list."""
         minutes = self.settings.handover_minutes
         records = self.state["handover"]
         if minutes <= 0:
@@ -276,7 +286,7 @@ class Engine:
             if records[order_id].get("ringing"):
                 self._closed(HANDOVER_PREFIX + order_id)
             del records[order_id]
-        wait, budget = minutes * 60, self.settings.stage_budget_minutes * 60
+        wait = minutes * 60
         for order in orders:
             record = records.get(order.id)
             if record is None:
@@ -286,7 +296,7 @@ class Engine:
                 record = records[order.id] = {"delivered": delivered, "due": delivered + wait, "done": None,
                                               "ringing": None, "last": None}
             record.update(title=order.title, buyer=order.buyer, quantity=order.quantity, url=order.url,
-                          summary=order.summary)
+                          summary=order.summary, picture=order.picture)
             if record["done"]:
                 continue
             if now - record["delivered"] > HANDOVER_KEEP:   # a day on: it stays on the list, the alarm stops
@@ -298,16 +308,15 @@ class Engine:
                 if now >= record["due"]:
                     record.update(ringing=now, last=now)
                     self._dispatch(self._handover_alert(order.id, record, now))
-            elif now - record["ringing"] >= budget:       # nobody answered: rest, then a fresh round
-                record.update(ringing=None, due=now + wait)
-            elif now - record["last"] >= self.settings.repeat_seconds:
+            elif now - record["last"] >= wait:     # a reminder, not an alarm: pops up again only every wait
                 record["last"] = now
                 self._dispatch(self._handover_alert(order.id, record, now, repeat=True))
 
     @staticmethod
     def _handover_alert(order_id: str, record: dict, now: float, repeat=False) -> Alert:
         waited = max(1, int((now - record["delivered"]) // 60))
-        return Alert("order", 5, f"{HANDOVER_HEADLINE}: Delivered {waited} min ago, not done", record["summary"],
+        # level 4: ntfy shows a heads-up popup without the "keep alerting" loop, the alert hub a plain notification
+        return Alert("order", 4, f"{HANDOVER_HEADLINE}: Delivered {waited} min ago, not done", record["summary"],
                      record["url"], HANDOVER_PREFIX + order_id, repeat, headline=HANDOVER_HEADLINE)
 
     def _snooze(self, order_id: str, origin=None):
@@ -330,6 +339,34 @@ class Engine:
             log.info("order %s handed over", order_id)
             self._closed(HANDOVER_PREFIX + order_id)
         self.done_now.discard(order_id)
+
+    def _publish_handover(self, now: float):
+        """Sends the orders waiting to be handed over, oldest first, when the list changes (and once after a start,
+        so a widget left showing an old list closes). Short keys keep a long list inside one ntfy message."""
+        rows = sorted(((order_id, r) for order_id, r in self.state["handover"].items()
+                       if not r.get("done") and order_id not in self.done_now), key=lambda item: item[1]["delivered"])
+        orders = [{"i": order_id, "t": r.get("title", ""), "q": r.get("quantity", 1), "p": r.get("picture", ""),
+                   "d": int(r["delivered"])} for order_id, r in rows]
+        base = next((r["url"].rsplit("/order/", 1)[0] for _, r in rows if "/order/" in r.get("url", "")), "")
+        payload = {"minutes": self.settings.handover_minutes, "base": base, "orders": orders, "more": 0}
+        text = json.dumps(payload, separators=(",", ":"))
+        while len(text.encode()) > HANDOVER_MAX_BYTES and payload["orders"]:
+            payload["orders"].pop()
+            payload["more"] += 1
+            text = json.dumps(payload, separators=(",", ":"))
+        if self.handover_sent is not None:
+            last, at = self.handover_sent
+            if text == last and (not orders or now - at < HANDOVER_RESEND):
+                return
+        failed = False
+        for channel in self.channels:
+            try:
+                channel.handover_list(text)
+            except Exception as error:   # the list must not stop the alarm
+                failed = True
+                log.warning("%s hand-over list failed: %s", channel.name, error)
+        if not failed:   # a failed send goes again on the next poll
+            self.handover_sent = (text, now)
 
     @staticmethod
     def _headline(stage: Stage) -> str:

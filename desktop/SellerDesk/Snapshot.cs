@@ -39,6 +39,13 @@ namespace SellerDesk
                 Save(window.PreviewTakeover(AlarmWindow.Sample(1200, 1.05), 115), Path.Combine(folder, "late.png"));
                 Island(window, Path.Combine(folder, "island-compact.png"), AlarmWindow.Sample(1200, 0.6), true);
 
+                foreach (var fold in new[] { false, true })
+                {
+                    var widget = new HandoverWidget(_ => true);
+                    Save(widget.Preview(HandoverWidget.Sample(), fold), Path.Combine(folder, fold ? "handover-folded.png" : "handover.png"), null, 28);
+                    widget.Close();
+                }
+
                 var form = new SettingsWindow(new Config { Theme = skin.Name });
                 var settings = (FrameworkElement)form.Content;
                 foreach (var part in new[] { "general", "alarms", "key" })

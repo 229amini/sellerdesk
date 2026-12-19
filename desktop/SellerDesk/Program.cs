@@ -119,9 +119,9 @@ namespace SellerDesk
                     config = settings.Result;
                     welcome = true;
                 }
-                // Silent still runs this process, because the market watch lives in it.
+                // Silent still runs this process, because the market watch and the hand-over widget live in it.
                 var ring = config.HasAlarms && config.Ring;
-                if (ring) window.Listen(config);
+                if (config.HasAlarms) window.Listen(config);   // with ring off it shows only the hand-over widget
                 else Config.ShareOrder(null, "");   // an order left from before would hang on in the dashboard
                 new MarketWatch().Start();
                 BuyerNotes.Start();

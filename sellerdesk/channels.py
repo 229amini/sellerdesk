@@ -53,9 +53,13 @@ class Channel:
     def acked(self, order_id: str) -> None:
         """Someone answered the order's alarm on another channel, so this one can stop ringing it too."""
 
+    def handover_list(self, payload: str) -> None:
+        """The whole hand-over list as JSON, sent when it changes, for an on-screen list (the Windows widget)."""
+
 
 class Ntfy(Channel):
-    """Push to the ntfy app. The "Got it" button publishes the order id to <topic>-ack.
+    """Push to the ntfy app. The "Got it" button publishes the order id to <topic>-ack, and the Windows hand-over
+    widget publishes "done-<order id>" there. The hand-over list itself goes to <topic>-handover.
 
     A phone that was offline gets the server's stored messages when it comes back. So repeats are sent with
     `Cache: no` (only phones online right then get them), each order's alerts share one ntfy sequence id so
@@ -76,6 +80,9 @@ class Ntfy(Channel):
     def send(self, alert):
         message = {"topic": self.topic, "title": alert.title, "message": alert.body,
                    "priority": alert.level, "tags": self.TAGS.get(alert.kind, [])}
+        from .engine import alert_kind
+        if alert_kind(alert) == "handover":
+            message["tags"] = ["package"]   # not the new-order siren icon
         actions = []
         if alert.ack_id:
             headers = dict(self.auth)
@@ -114,6 +121,12 @@ class Ntfy(Channel):
 
     def acked(self, order_id):
         self._answer(order_id)
+
+    def handover_list(self, payload):
+        # Its own topic, so the phone (subscribed to the alarm topic only) never shows it. Cached, so a PC that
+        # starts later reads the latest list; the engine sends it again every hour while it isn't empty.
+        self.transport("POST", self.url, headers=self.auth,
+                       json_body={"topic": f"{self.topic}-handover", "message": payload, "priority": 1})
 
     def poll_acks(self):
         raw = self.transport("GET", f"{self.url}/{self.ack_topic}/json?poll=1&since={self.since}",
@@ -233,6 +246,8 @@ class Webhook(Channel):
                    "ring": alert.kind == "order" and alert.headline != "New order"}
         from .engine import alert_kind     # the alert server sorts alerts with the same names
         kind = alert_kind(alert)
+        if kind == "handover":      # a reminder to finish a trade, so it must not look like a new order
+            message.update(style="notify", ring=False)
         if kind:
             message["category"] = kind
         if alert.event:

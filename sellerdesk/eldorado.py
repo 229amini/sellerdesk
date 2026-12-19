@@ -70,6 +70,7 @@ class Order:
     kind: str = ""        # Eldorado's category title, e.g. "Custom Request" on a request order
     request_id: str = ""  # boosting and custom requests: the buyer's request behind the order
     delivered_at: float | None = None   # when it turned Delivered, from its state log
+    picture: str = ""     # the offer's small image, a bare file name on Eldorado's image host
 
     def with_request(self, asked: str) -> "Order":
         """A request order names what the buyer asked for: "Custom Request | 100 herbals | PC"."""
@@ -111,6 +112,7 @@ class Order:
             kind=offer.get("gameCategoryTitle") or "",
             request_id=offer.get("boostingRequestId") or "",
             delivered_at=_entered(raw, "Delivered"),
+            picture=(offer.get("mainOfferImage") or {}).get("smallImage") or "",
         )
 
 

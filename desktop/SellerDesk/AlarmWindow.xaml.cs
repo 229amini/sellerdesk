@@ -117,14 +117,28 @@ namespace SellerDesk
 
         // ---------- input ----------
 
+        /// <summary>
+        /// Order alarms only with ring on; the hand-over widget either way, since it never rings. Its list replaces the
+        /// Windows hand-over reminder ("h-" ids): a row past the minutes turns red instead.
+        /// </summary>
         public void Listen(Config settings)
         {
             config = settings;
             Config.ShareOrder(null, "");
+            var ring = config.Ring;
+            handover = new HandoverWidget(config.PublishAck);
             new Listener(config,
-                alarm => Dispatcher.BeginInvoke(new Action(() => Add(alarm))),
-                id => Dispatcher.BeginInvoke(new Action(() => Remove(id)))).Start();
+                alarm =>
+                {
+                    if (ring && !(alarm.Id ?? "").StartsWith(HandoverPrefix, StringComparison.Ordinal))
+                        Dispatcher.BeginInvoke(new Action(() => Add(alarm)));
+                },
+                id => { if (ring) Dispatcher.BeginInvoke(new Action(() => Remove(id))); },
+                json => Dispatcher.BeginInvoke(new Action(() => handover.Update(json)))).Start();
         }
+
+        private const string HandoverPrefix = "h-";   // the server's hand-over reminder ids
+        private HandoverWidget handover;
 
         public void Welcome() => Add(new Alarm
         {
@@ -139,6 +153,7 @@ namespace SellerDesk
             exitWhenEmpty = true;
             switch (scene)
             {
+                case "handover": new HandoverWidget(_ => true).PlayDemo(); break;
                 case "calm": Add(Sample(1200, 0.1)); break;
                 case "hurry": Add(Sample(1200, 0.6)); break;
                 case "critical": Add(Sample(1200, 0.9)); break;

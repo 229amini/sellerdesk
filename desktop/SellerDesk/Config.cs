@@ -189,7 +189,10 @@ namespace SellerDesk
             }
         }
 
-        public void PublishAck(string orderId)
+        public string HandoverTopic => Topic + "-handover";
+
+        /// <summary>Publishes an answer to the ack topic: an order id (Got it) or "done-" + order id (handed over).</summary>
+        public bool PublishAck(string orderId)
         {
             try
             {
@@ -200,10 +203,12 @@ namespace SellerDesk
                 var body = Encoding.UTF8.GetBytes(orderId);
                 using (var stream = request.GetRequestStream()) stream.Write(body, 0, body.Length);
                 using (request.GetResponse()) { }
+                return true;
             }
             catch (Exception error)
             {
                 Log("ack failed: " + error.Message);
+                return false;
             }
         }
 

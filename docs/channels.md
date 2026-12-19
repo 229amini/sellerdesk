@@ -21,7 +21,7 @@ NTFY_TOPIC=a-long-random-name
 NTFY_TOKEN=            # only for a server with login
 ```
 
-SellerDesk also uses a second topic, `<NTFY_TOPIC>-ack`, for answers. If your server has access control, grant the token read and write on both. A wildcard such as `eldorado*` covers them.
+SellerDesk also uses two more topics: `<NTFY_TOPIC>-ack` for answers, and `<NTFY_TOPIC>-handover` for the hand-over list the Windows app shows in its corner widget. If your server has access control, grant the token read and write on all three. A wildcard such as `eldorado*` covers them. Don't subscribe your phone to the hand-over topic: it carries data for the app, not alerts.
 
 If your phone reaches ntfy at a different address than SellerDesk does, set `NTFY_PUBLIC_URL` to the address the phone uses.
 

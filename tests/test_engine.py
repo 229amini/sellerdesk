@@ -1,3 +1,4 @@
+import json
 import unittest
 
 from sellerdesk.channels import Alert, Channel
@@ -6,7 +7,7 @@ from sellerdesk.deadline import Stage, parse_time, repeat_interval, stage_for
 from sellerdesk.eldorado import Notice, Order, format_details, format_request
 from dataclasses import replace
 
-from sellerdesk.engine import DEFAULT_OFF, HANDOVER_PREFIX, Engine, alert_kind, clean_prefs
+from sellerdesk.engine import DEFAULT_OFF, DONE_PREFIX, HANDOVER_PREFIX, Engine, alert_kind, clean_prefs
 
 
 class FakeClock:
@@ -54,9 +55,13 @@ class Recorder(Channel):
     def __init__(self):
         self.sent = []
         self.acks = set()
+        self.lists = []
 
     def send(self, alert: Alert):
         self.sent.append(alert)
+
+    def handover_list(self, payload):
+        self.lists.append(json.loads(payload))
 
     def poll_acks(self):
         acks, self.acks = self.acks, set()
@@ -428,10 +433,12 @@ class Handover(Harness):
         self.advance(60)
         self.assertEqual(len(self.handover_titles()), 1)
         alert = self.channel.sent[-1]
-        self.assertEqual((alert.ack_id, alert.level, alert_kind(alert)), (HANDOVER_PREFIX + "o1", 5, "handover"))
+        self.assertEqual((alert.ack_id, alert.level, alert_kind(alert)), (HANDOVER_PREFIX + "o1", 4, "handover"))
         self.assertIn("Delivered 10 min ago", alert.title)
+        self.advance(9 * 60)
+        self.assertEqual(len(self.handover_titles()), 1)          # a popup, not a ring: no minute-by-minute repeat
         self.advance(60)
-        self.assertEqual(len(self.handover_titles()), 2)          # repeats like an order alarm
+        self.assertEqual(len(self.handover_titles()), 2)          # pops up again after another ten minutes
         self.assertTrue(self.channel.sent[-1].repeat)
 
     def test_done_takes_it_off_and_stops_the_alarm(self):
@@ -498,8 +505,87 @@ class Handover(Harness):
         self.deliver(ago=10 * 60)
         self.advance(30)
         self.channel.acks.add("o1")
-        self.advance(60)
-        self.assertTrue(self.channel.sent[-1].repeat)
+        self.advance(10 * 60)
+        self.assertTrue(self.channel.sent[-1].repeat)       # still pops up: the bare id is the new-order alarm
+
+
+class HandoverWidget(Harness):
+    """The Windows widget: the list goes out when it changes, and done-<id> on the ack topic counts as Done."""
+
+    def setUp(self):
+        super().setUp()
+        self.engine.tick()
+        self.clock.now += 3600
+
+    deliver = Handover.deliver
+    handover_titles = Handover.handover_titles
+
+    def test_list_goes_out_on_change_with_picture_and_link_base(self):
+        self.assertEqual(self.channel.lists[-1]["orders"], [])      # the first look sends the empty list once
+        before = len(self.channel.lists)
+        self.advance(30)
+        self.assertEqual(len(self.channel.lists), before)            # unchanged: nothing sent
+        self.api.delivered.append(replace(order(self.clock), quantity=3, picture="a_Small.jpg",
+                                          delivered_at=self.clock.now - 60))
+        self.advance(30)
+        sent = self.channel.lists[-1]
+        self.assertEqual((sent["minutes"], sent["base"], sent["more"]), (10, "https://x", 0))
+        self.assertEqual(sent["orders"], [{"i": "o1", "t": "Gold", "q": 3, "p": "a_Small.jpg",
+                                           "d": int(self.clock.now - 90)}])
+        count = len(self.channel.lists)
+        self.advance(30)
+        self.assertEqual(len(self.channel.lists), count)
+
+    def test_a_waiting_list_goes_out_again_every_hour(self):
+        self.deliver(ago=60)
+        self.advance(30)
+        count = len(self.channel.lists)
+        self.advance(3000)
+        self.assertEqual(len(self.channel.lists), count)
+        self.advance(700)
+        self.assertEqual(len(self.channel.lists), count + 1)
+
+    def test_done_from_the_widget_clears_it_everywhere(self):
+        self.deliver(ago=11 * 60)
+        self.advance(30)
+        self.assertEqual(len(self.handover_titles()), 1)
+        self.channel.acks.add(DONE_PREFIX + "o1")
+        self.advance(30)
+        self.assertEqual(self.engine.handover_view()["orders"], [])
+        self.assertEqual(self.channel.lists[-1]["orders"], [])
+        self.advance(20 * 60)
+        self.assertEqual(len(self.handover_titles()), 1)             # no more reminders
+
+    def test_done_in_the_dashboard_updates_the_widget(self):
+        self.deliver(ago=60)
+        self.advance(30)
+        self.engine.handover_done("o1")
+        self.advance(30)
+        self.assertEqual(self.channel.lists[-1]["orders"], [])
+
+    def test_a_long_list_fits_one_message(self):
+        for n in range(40):
+            self.api.delivered.append(replace(order(self.clock, order_id=f"order-{n:032d}"), title="T" * 80,
+                                              picture="p" * 90 + ".jpg", delivered_at=self.clock.now - 60))
+        self.advance(30)
+        sent = self.channel.lists[-1]
+        self.assertLessEqual(len(json.dumps(sent, separators=(",", ":"))), 3500)
+        self.assertEqual(len(sent["orders"]) + sent["more"], 40)
+        self.assertGreater(sent["more"], 0)
+
+    def test_a_failed_send_goes_again_next_poll(self):
+        failing = Recorder()
+        calls = []
+
+        def broken(payload):
+            calls.append(payload)
+            raise OSError("down")
+        failing.handover_list = broken
+        engine = self.build(failing)
+        engine.tick()
+        self.clock.now += 30
+        engine.tick()
+        self.assertEqual(len(calls), 2)
 
 
 class StateFile(unittest.TestCase):

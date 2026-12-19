@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.26.0
+
+- Hand-over widget on Windows. When you mark an order Delivered on Eldorado, a small list opens in the bottom-right corner, on top of every window, even with the dashboard closed or locked. Each row shows the offer's picture, the item and how many. Tick the round box when you've given it in the game: the row goes away on every PC, like **Done** in **Orders**. When nothing is left, the list closes.
+- Drag the list by its header to put it anywhere; it stays there after a restart. The arrow folds it to one line.
+- After the hand-over minutes (10 by default) a row turns red and says overdue. The Windows reminder popup for hand-over is gone; your phone still gets it.
+- Click an order's picture to open it on Eldorado.
+- The list works with the alarm sound switched off too. It needs the shared server and an ntfy server. With access control, the token needs the new `<topic>-handover` topic (see docs/channels.md).
+- Hand-over reminders on the phone are a plain popup every 10 minutes, no longer a ringing alarm.
+
 ## 1.25.2
 
 - When you type the password in the dashboard's **Settings**, Settings closes by itself and the dashboard fills in where it is. The window no longer closes and opens again.

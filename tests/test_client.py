@@ -104,6 +104,19 @@ class Channels(unittest.TestCase):
         headers = wire.calls[0][2]["json_body"]["actions"][0]["headers"]
         self.assertEqual((headers["X-Manager-Deadline"], headers["X-Manager-Window"]), ("1000.0", "1200.0"))
 
+    def test_ntfy_sends_the_handover_list_to_its_own_quiet_topic(self):
+        wire = Wire()
+        Ntfy("http://ntfy", "https://public", "topic", "tk", transport=wire).handover_list('{"orders":[]}')
+        method, url, options = wire.calls[0]
+        self.assertEqual((method, url), ("POST", "http://ntfy"))
+        self.assertEqual(options["json_body"], {"topic": "topic-handover", "message": '{"orders":[]}', "priority": 1})
+        self.assertNotIn("X-Cache", options["headers"])     # cached, so a PC that starts later reads it
+
+    def test_order_picture_comes_from_the_offer_image(self):
+        raw = {"id": "o1", "orderOfferDetails": {"offerTitle": "Gold", "mainOfferImage": {"smallImage": "a_Small.jpg"}}}
+        self.assertEqual(Order.from_api(raw, "https://e").picture, "a_Small.jpg")
+        self.assertEqual(Order.from_api({"id": "o2", "orderOfferDetails": {"mainOfferImage": None}}, "https://e").picture, "")
+
     def test_ntfy_reads_acks(self):
         line = json.dumps({"id": "m1", "event": "message", "message": "o1"})
         channel = Ntfy("http://ntfy", "", "topic", "", transport=Wire(line))
