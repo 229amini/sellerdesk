@@ -30,8 +30,17 @@ namespace SellerDesk
         public string HubToken = "";       // its DASHBOARD_TOKEN, stored encrypted like the seller secret
         public double Zoom;                // 0 picks a size from the screen
 
+        // With a password, the seller secret and the server token are sealed with it (see Vault). Until the password
+        // is typed in Settings, this process reads them as empty and the sealed copies are written back untouched.
+        public string PassSalt = "", PassCheck = "", SealedSeller = "", SealedHub = "";
+
+        // False when Load couldn't open a sealed secret: Save then hands the sealed copies on instead of sealing blanks.
+        private bool secretsKnown = true;
+
+        public bool HasPassword => PassSalt.Length > 0 && PassCheck.Length > 0;
+        public bool IsLocked => !HasPassword || !Vault.IsOpenFor(PassCheck);   // no password yet counts as locked: one must be set first
         public string AckTopic => Topic + "-ack";
-        public bool HasSellerKey => SellerId.Length > 0 && SellerSecret.Length > 0;
+        public bool HasSellerKey => SellerId.Length > 0 && (SellerSecret.Length > 0 || SealedSeller.Length > 0);
         public bool HasHub => HubUrl.Length > 0;
         public bool HasAlarms => Topic.Length > 0;
         public bool IsSetUp => HasAlarms || HasSellerKey;   // the dashboard works with no alarm server
@@ -44,7 +53,7 @@ namespace SellerDesk
             {
                 var raw = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(ConfigPath));
                 string Get(string key) => raw.TryGetValue(key, out var value) ? value as string ?? "" : "";
-                return new Config
+                var config = new Config
                 {
                     Url = Get("url").TrimEnd('/'),
                     Topic = Get("topic"),
@@ -58,12 +67,37 @@ namespace SellerDesk
                     HubUrl = Get("hubUrl").TrimEnd('/'),
                     HubToken = Unprotect(Get("hubToken")),
                     Zoom = double.TryParse(Get("zoom"), NumberStyles.Float, CultureInfo.InvariantCulture, out var zoom) ? zoom : 0,
+                    PassSalt = Get("passSalt"),
+                    PassCheck = Get("passCheck"),
+                    SealedSeller = Get("sealedSeller"),
+                    SealedHub = Get("sealedHub"),
                 };
+                if (config.HasPassword)
+                {
+                    // Never the old unsealed copies: an older version could have written them back.
+                    var open = Vault.IsOpenFor(config.PassCheck);
+                    config.SellerSecret = open ? Vault.Open(config.SealedSeller) : "";
+                    config.HubToken = open ? Vault.Open(config.SealedHub) : "";
+                    config.secretsKnown = open && (config.SealedSeller.Length == 0 || config.SellerSecret.Length > 0)
+                        && (config.SealedHub.Length == 0 || config.HubToken.Length > 0);
+                }
+                return config;
             }
             catch (Exception)
             {
                 return null;
             }
+        }
+
+        /// <summary>Checks the password against this config and, when it fits, opens the vault for this process.</summary>
+        public bool Unlock(string password) => HasPassword && Vault.Unlock(password, PassSalt, PassCheck);
+
+        /// <summary>Seals the secrets with a new password from now on and opens the vault with it.</summary>
+        public void SetPassword(string password)
+        {
+            var (salt, check) = Vault.Create(password);
+            PassSalt = salt;
+            PassCheck = check;
         }
 
         public void Save()
@@ -79,11 +113,24 @@ namespace SellerDesk
                 ["ring"] = Ring ? "on" : "off",
                 ["theme"] = Theme,
                 ["sellerId"] = SellerId,
-                ["sellerSecret"] = Protect(SellerSecret),
+                ["sellerSecret"] = HasPassword ? "" : Protect(SellerSecret),
                 ["hubUrl"] = HubUrl,
-                ["hubToken"] = Protect(HubToken),
+                ["hubToken"] = HasPassword ? "" : Protect(HubToken),
                 ["zoom"] = Zoom.ToString(CultureInfo.InvariantCulture),
+                ["passSalt"] = PassSalt,
+                ["passCheck"] = PassCheck,
             };
+            if (HasPassword && secretsKnown && Vault.IsOpenFor(PassCheck))
+            {
+                values["sealedSeller"] = Vault.Seal(SellerSecret);
+                values["sealedHub"] = Vault.Seal(HubToken);
+            }
+            else
+            {
+                // Locked: this process never saw the secrets, so it hands the sealed copies on as they were.
+                values["sealedSeller"] = SealedSeller;
+                values["sealedHub"] = SealedHub;
+            }
             WriteWhole(ConfigPath, new JavaScriptSerializer().Serialize(values));
         }
 

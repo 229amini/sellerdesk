@@ -14,14 +14,23 @@ namespace SellerDesk
 {
     public partial class SettingsWindow : Window
     {
-        private readonly Config existing;
+        private Config existing;
         private readonly bool keysOnly;
+        private readonly bool firstRun;
+        private bool locked;
+
+        /// <summary>The settings as they were when the window opened, with the secrets once the password was typed.</summary>
+        public Config Before => existing;
+
+        /// <summary>Raised once the password was typed here, so a dashboard in this process can load right away.</summary>
+        public event Action Unlocked;
 
         /// <param name="keysOnly">Asks only for the Eldorado key, because the dashboard needs nothing else.</param>
         public SettingsWindow(Config existing, bool keysOnly = false)
         {
             this.existing = existing ?? new Config { Topic = "" };   // a shared default topic would ring for strangers' messages
             this.keysOnly = keysOnly;
+            firstRun = this.existing.Topic.Length == 0 || existing == null;
             Skin.Use(this.existing.Theme);
             InitializeComponent();
             foreach (var skin in Skin.All)
@@ -36,6 +45,48 @@ namespace SellerDesk
                 choice.Checked += (_, __) => PickTheme(skin.Name);
                 Themes.Children.Add(choice);
             }
+            // Locked: only the password box, and nothing is read from the PC's secrets or the server until it fits.
+            if (this.existing.HasPassword && this.existing.IsLocked)
+            {
+                locked = true;
+                Tabs.Visibility = Visibility.Collapsed;
+                foreach (var part in new UIElement[] { GeneralPart, AlarmPart, KeyPart, AlertsPart, MessagesPart }) part.Visibility = Visibility.Collapsed;
+                LockPart.Visibility = Visibility.Visible;
+                SaveButton.Content = "Open";
+                Loaded += (_, __) => UnlockBox.Focus();
+                return;
+            }
+            Fill();
+        }
+
+        private async void TryUnlock()
+        {
+            var password = UnlockBox.Password;
+            if (password.Length == 0) return;
+            SaveButton.IsEnabled = false;
+            var salt = existing.PassSalt;
+            var check = existing.PassCheck;
+            var fits = await Task.Run(() => Vault.Unlock(password, salt, check));
+            SaveButton.IsEnabled = true;
+            UnlockBox.Clear();
+            if (!fits)
+            {
+                Show("That password isn't right.");
+                return;
+            }
+            existing = Config.Load() ?? existing;   // read again, now with the secrets
+            locked = false;
+            Status.Visibility = Visibility.Collapsed;
+            LockPart.Visibility = Visibility.Collapsed;
+            if (!keysOnly) Tabs.Visibility = Visibility.Visible;
+            SaveButton.Content = "Save";
+            PartChanged(null, null);
+            Fill();
+            Unlocked?.Invoke();
+        }
+
+        private void Fill()
+        {
             UrlBox.Text = this.existing.Url;
             TopicBox.Text = this.existing.Topic;
             TokenBox.Password = this.existing.Token;
@@ -45,9 +96,11 @@ namespace SellerDesk
             HubTokenBox.Password = this.existing.HubToken;
             VolumeBox.Value = this.existing.Volume;
             (this.existing.Ring ? RingOn : RingOff).IsChecked = true;
-            var firstRun = this.existing.Topic.Length == 0 || existing == null;
+            PasswordHint.Text = existing.HasPassword
+                ? "Password: SellerDesk loads your offers, orders and server data only after it is typed here. Fill these in only to change it."
+                : "Choose a password. SellerDesk will load your offers, orders and server data only after it is typed here in Settings. It never leaves this PC.";
             if (firstRun) SaveButton.Content = "Save and start";
-            Open(keysOnly ? "key" : firstRun ? "alarms" : "general");
+            Open(keysOnly ? "key" : firstRun ? "alarms" : !existing.HasPassword && existing.HasSellerKey ? "key" : "general");
             if (keysOnly)
             {
                 Tabs.Visibility = Visibility.Collapsed;
@@ -307,6 +360,11 @@ namespace SellerDesk
 
         private async void Save(object sender, RoutedEventArgs e)
         {
+            if (locked)
+            {
+                TryUnlock();
+                return;
+            }
             var config = new Config
             {
                 Url = UrlBox.Text.Trim().TrimEnd('/'),
@@ -321,7 +379,23 @@ namespace SellerDesk
                 HubUrl = HubUrlBox.Text.Trim().TrimEnd('/'),
                 HubToken = HubTokenBox.Password.Trim(),
                 Zoom = existing.Zoom,
+                PassSalt = existing.PassSalt,
+                PassCheck = existing.PassCheck,
+                SealedSeller = existing.SealedSeller,
+                SealedHub = existing.SealedHub,
             };
+            var password = NewPassBox.Password;
+            if (password.Length > 0 || (!existing.HasPassword && (config.HasSellerKey || config.HasHub)))
+            {
+                string wrong = password.Length < 6 ? (password.Length == 0 ? "Choose a password under Eldorado key." : "Make the password at least 6 characters.")
+                    : password != RepeatPassBox.Password ? "The two passwords don't match." : null;
+                if (wrong != null)
+                {
+                    Open("key");
+                    Show(wrong);
+                    return;
+                }
+            }
             if (!keysOnly && !config.IsSetUp)
             {
                 Open("alarms");
@@ -347,6 +421,14 @@ namespace SellerDesk
             {
                 Show(error);
                 return;
+            }
+            if (password.Length > 0)
+            {
+                SaveButton.IsEnabled = false;
+                await Task.Run(() => config.SetPassword(password));
+                SaveButton.IsEnabled = true;
+                NewPassBox.Clear();
+                RepeatPassBox.Clear();
             }
             config.Save();
             Result = config;

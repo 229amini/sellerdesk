@@ -65,8 +65,19 @@ namespace SellerDesk
         private List<Sale> sales;
         private bool recentRead;
         private int salesDays = SoldDays;
-        private readonly Logbook book = Logbook.Load();
-        private Watched watched = MarketWatch.Load();
+        private readonly Logbook book;
+        private Watched watched;
+        // Locked: the window opens empty and reads nothing (not even this PC's saved history) until the password is
+        // typed in Settings. Unlocked, it locks itself again after IdleLockMinutes without a touch.
+        private readonly bool locked;
+        private const int IdleLockMinutes = 30;
+        private DateTime lastActive = DateTime.UtcNow;
+        private bool settingsOpen;
+
+        /// <summary>Set before this window is closed to make room for a locked or unlocked one: the app keeps running.</summary>
+        public bool Replaced { get; set; }
+
+        public static DashboardWindow Locked(Config config) => new DashboardWindow(config, null, true);
         private string bulkNote = "";
         private bool bulkBusy;
         private Release update;          // a newer version on GitHub, once a check found one
@@ -79,20 +90,24 @@ namespace SellerDesk
         private readonly AutoResetEvent lookForUpdate = new AutoResetEvent(false);
         private DateTime lastUpdateCheck = DateTime.MinValue;
 
-        public DashboardWindow(Config config, Market market)
+        public DashboardWindow(Config config, Market market, bool locked = false)
         {
             InitializeComponent();
             this.config = config;
             this.market = market;
+            this.locked = locked;
             hasAlarms = config.HasAlarms;
             ring = config.Ring;
-            if (config.HasHub) hub = new Hub(config.HubUrl, config.HubToken);
+            if (config.HasHub && !locked) hub = new Hub(config.HubUrl, config.HubToken);
+            book = locked ? new Logbook() : Logbook.Load();
+            watched = locked ? null : MarketWatch.Load();
             Skin.Use(config.Theme);
             SourceInitialized += (_, __) => Restyle();
             clock.Tick += (_, __) =>
             {
-                ReadOrder();
+                if (!locked) ReadOrder();
                 FollowTheme();
+                LockWhenIdle();
             };
             redraw.Tick += (_, __) =>
             {
@@ -101,7 +116,7 @@ namespace SellerDesk
             };
             Closing += (_, e) =>
             {
-                if (waiting.Count == 0 && outbox.Count == 0) return;
+                if (Replaced || (waiting.Count == 0 && outbox.Count == 0)) return;
                 e.Cancel = true;   // a change is still on its timer, and closing now would lose it
                 closeAsked = true;
                 Later();
@@ -112,6 +127,8 @@ namespace SellerDesk
                 wake.Set();
                 lookForUpdate.Set();
             };
+            PreviewMouseDown += (_, __) => lastActive = DateTime.UtcNow;
+            PreviewKeyDown += (_, __) => lastActive = DateTime.UtcNow;
             Activated += (_, __) =>
             {
                 if (lastUpdateCheck != DateTime.MinValue && DateTime.UtcNow - lastUpdateCheck > TimeSpan.FromMinutes(RecheckOnShowMinutes))
@@ -122,9 +139,12 @@ namespace SellerDesk
         public async void Start()
         {
             clock.Start();
-            new Thread(Watch) { IsBackground = true, Name = "market" }.Start();
-            StartRequests();
-            StartRivals();
+            if (!locked)
+            {
+                new Thread(Watch) { IsBackground = true, Name = "market" }.Start();
+                StartRequests();
+                StartRivals();
+            }
             new Thread(WatchUpdates) { IsBackground = true, Name = "updates" }.Start();
             try
             {
@@ -403,6 +423,11 @@ namespace SellerDesk
             string Text(string key) => message.TryGetValue(key, out var value) ? Convert.ToString(value, CultureInfo.InvariantCulture) ?? "" : "";
             var row = rows.FirstOrDefault(r => r.Offer.Id == Text("id"));
             var direction = message.TryGetValue("dir", out var dir) ? Convert.ToInt32(dir, CultureInfo.InvariantCulture) : 0;
+            var type = Text("type");
+            if (type != "ready" && type != "pageError") lastActive = DateTime.UtcNow;
+            if (type == "active") return;
+            // Locked, the page can change its own look and open Settings; nothing that reads or writes your data.
+            if (locked && !new[] { "ready", "pageError", "zoom", "theme", "settings", "update", "updateLater", "sort", "sortFlip", "sortBy" }.Contains(type)) return;
             if (HandleRivals(Text("type"), Text, message)) return;
             if (HandleRequests(Text("type"), Text, message)) return;
             if (HandleFinance(Text("type"), Text, message)) return;
@@ -438,7 +463,7 @@ namespace SellerDesk
                     return;
                 case "theme": SetTheme(Text("value")); return;
                 case "ring": SetRing(!ring); return;
-                case "settings": Process.Start(Installer.CurrentExe, "--settings"); return;
+                case "settings": OpenSettings(); return;
                 case "ack": Acknowledge(Text("id")); return;
                 case "openOrder": OpenLink(order != null && order.TryGetValue("link", out var link) ? link as string : ""); return;
                 case "openUrl": OpenLink(Text("url")); return;
@@ -524,6 +549,52 @@ namespace SellerDesk
             Skin.Use(name);
             Restyle();
             Later();
+        }
+
+        /// <summary>
+        /// Settings opens in this process, so the password typed there unlocks this window. A Settings opened from
+        /// the tray or the Start menu is its own process: it can change settings but doesn't unlock this window.
+        /// </summary>
+        private void OpenSettings()
+        {
+            if (settingsOpen) return;
+            settingsOpen = true;
+            try
+            {
+                var settings = new SettingsWindow(Config.Load() ?? config) { Owner = this };
+                var saved = settings.ShowDialog() == true;
+                lastActive = DateTime.UtcNow;
+                if (!saved)
+                {
+                    var now = Config.Load();
+                    if (locked && now != null && !now.IsLocked) Program.ShowDashboard(now, this);
+                    return;
+                }
+                var before = settings.Before;
+                var after = settings.Result;
+                Task.Run(() =>
+                {
+                    Installer.StopOthers(keepDashboard: true);   // the alarm reads its settings when it starts
+                    Installer.StartAlarm();
+                });
+                var same = before.SellerId == after.SellerId && before.SellerSecret == after.SellerSecret
+                    && before.HubUrl == after.HubUrl && before.HubToken == after.HubToken;
+                if (locked || !same) Program.ShowDashboard(after, this);
+            }
+            finally
+            {
+                settingsOpen = false;
+            }
+        }
+
+        /// <summary>After IdleLockMinutes without a click or key in this window, forget the password and empty the window.</summary>
+        private void LockWhenIdle()
+        {
+            if (locked || Replaced || settingsOpen || DateTime.UtcNow - lastActive < TimeSpan.FromMinutes(IdleLockMinutes)) return;
+            if (waiting.Count > 0 || outbox.Count > 0 || updateStarting) return;   // a change still on its way: lock once it's sent
+            Vault.Close();
+            Config.Log("locked after " + IdleLockMinutes + " idle minutes");
+            Program.ShowDashboard(Config.Load() ?? config, this);
         }
 
         private void Acknowledge(string id)

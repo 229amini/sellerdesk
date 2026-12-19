@@ -36,6 +36,17 @@ let fresh = null;     // a field just focused by the pointer, whose selection th
 
 const send = (type, data) => host ? host.postMessage(Object.assign({ type }, data)) : window.sampleSend && window.sampleSend(type, data);
 
+// The host locks the dashboard after a while without a touch, and clicks inside the page never reach its window.
+let lastActive = 0;
+for (const kind of ['pointerdown', 'pointermove', 'keydown', 'wheel']) {
+  addEventListener(kind, () => {
+    const now = Date.now();
+    if (now - lastActive < 30000) return;
+    lastActive = now;
+    send('active');
+  }, { capture: true, passive: true });
+}
+
 // ---------- elements ----------
 
 function h(tag, attrs, ...kids) {

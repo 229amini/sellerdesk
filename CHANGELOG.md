@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.25.0
+
+- Password lock. You choose a password under **Settings**, **Eldorado key**. SellerDesk seals your Eldorado secret and server token with it. When you open the app, the dashboard stays empty and reads nothing, not even the history saved on this PC, until you type the password in **Settings** from the dashboard. The app doesn't ask for it at start.
+- The dashboard locks itself again after 30 minutes without a click or key in it, and each time you close the app.
+- Alarms ring with the order's details while the app is locked. The buyer note on an alarm comes from the last time the unlocked dashboard read your server.
+- After you update, the dashboard stays empty until you set a password in **Settings**, **Eldorado key**.
+
 ## 1.24.0
 
 - Sort any table by clicking a column heading: numbers and dates go highest first, names A to Z. Click again to flip it, a third time to go back to the usual order. Each table keeps its order after a restart. On **Offers** the headings and **Order by** are the same setting, which now also covers Lowest, Others sold at and You sold at.

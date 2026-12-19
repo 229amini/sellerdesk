@@ -36,6 +36,7 @@ namespace SellerDesk
             try
             {
                 var fresh = hub.Ledger();
+                BuyerNotes.Keep(fresh);   // for the alarm, which can't read the server while it has no password
                 Post(() =>
                 {
                     ledger = fresh;

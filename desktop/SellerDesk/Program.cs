@@ -65,6 +65,7 @@ namespace SellerDesk
                 if (settings.ShowDialog() == true && System.IO.File.Exists(Installer.InstalledExe))
                 {
                     var after = settings.Result;
+                    before = before == null ? null : settings.Before;   // with the secrets, once the password was typed
                     // A dashboard holds the seller key and the shared server it started with, so a change to either restarts it.
                     var same = before != null && before.SellerId == after.SellerId && before.SellerSecret == after.SellerSecret
                         && before.HubUrl == after.HubUrl && before.HubToken == after.HubToken;
@@ -167,12 +168,37 @@ namespace SellerDesk
                     }
                     config = settings.Result;
                 }
-                var window = new DashboardWindow(config, new Market(config.SellerId, config.SellerSecret));
-                window.Closed += (s, e) => app.Shutdown();
-                window.Show();
-                window.Start();
+                ShowDashboard(config, null);   // right after a first setup the password was just chosen, so it opens
             };
             app.Run();
+        }
+
+        /// <summary>
+        /// The dashboard, locked (empty, reads nothing) until the password is typed in Settings in this process. With
+        /// old set, the new window takes its place and size, and the app keeps running when old closes.
+        /// </summary>
+        public static void ShowDashboard(Config config, DashboardWindow old)
+        {
+            var window = config.IsLocked ? DashboardWindow.Locked(config) : new DashboardWindow(config, new Market(config.SellerId, config.SellerSecret));
+            window.Closed += (s, e) =>
+            {
+                if (!window.Replaced) Application.Current.Shutdown();
+            };
+            if (old != null)
+            {
+                window.WindowStartupLocation = WindowStartupLocation.Manual;
+                var bounds = old.WindowState == WindowState.Normal ? new Rect(old.Left, old.Top, old.Width, old.Height) : old.RestoreBounds;
+                window.Left = bounds.Left;
+                window.Top = bounds.Top;
+                window.Width = bounds.Width;
+                window.Height = bounds.Height;
+                window.WindowState = old.WindowState == WindowState.Minimized ? WindowState.Minimized : old.WindowState;
+            }
+            window.Show();
+            window.Start();
+            if (old == null) return;
+            old.Replaced = true;
+            old.Close();
         }
 
         /// <summary>

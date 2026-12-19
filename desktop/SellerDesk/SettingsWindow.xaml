@@ -264,6 +264,22 @@
                         <TextBlock Style="{StaticResource RowLabel}" Text="Server token" />
                         <PasswordBox x:Name="HubTokenBox" />
                     </DockPanel>
+                    <TextBlock x:Name="PasswordHint" Style="{StaticResource Hint}" Margin="0,10,0,10" />
+                    <DockPanel>
+                        <TextBlock Style="{StaticResource RowLabel}" Text="New password" />
+                        <PasswordBox x:Name="NewPassBox" />
+                    </DockPanel>
+                    <DockPanel>
+                        <TextBlock Style="{StaticResource RowLabel}" Text="Repeat it" />
+                        <PasswordBox x:Name="RepeatPassBox" />
+                    </DockPanel>
+                </StackPanel>
+
+                <StackPanel x:Name="LockPart" Visibility="Collapsed">
+                    <DockPanel>
+                        <TextBlock Style="{StaticResource RowLabel}" Text="Password" />
+                        <PasswordBox x:Name="UnlockBox" />
+                    </DockPanel>
                 </StackPanel>
 
                 <StackPanel x:Name="AlertsPart">

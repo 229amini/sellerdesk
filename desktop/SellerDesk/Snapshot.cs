@@ -61,6 +61,14 @@ namespace SellerDesk
                 settings.Arrange(new Rect(new Size(660, settings.DesiredSize.Height)));
                 settings.UpdateLayout();
                 Save(settings, Path.Combine(folder, "settings-messages.png"), null, 48);
+
+                // A config with a password while this process's vault is shut: the window shows only the password box.
+                var lockedForm = new SettingsWindow(new Config { Theme = skin.Name, PassSalt = "AAAAAAAAAAAAAAAAAAAAAA==", PassCheck = "locked" });
+                var lockedView = (FrameworkElement)lockedForm.Content;
+                lockedView.Measure(new Size(660, double.PositiveInfinity));
+                lockedView.Arrange(new Rect(new Size(660, lockedView.DesiredSize.Height)));
+                lockedView.UpdateLayout();
+                Save(lockedView, Path.Combine(folder, "settings-locked.png"), null, 48);
             }
         }
 
