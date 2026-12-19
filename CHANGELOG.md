@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.25.1
+
+- Fixed: after you typed the password, the dashboard stayed blank. Close and open it again once after this update.
+
 ## 1.25.0
 
 - Password lock. You choose a password under **Settings**, **Eldorado key**. SellerDesk seals your Eldorado secret and server token with it. When you open the app, the dashboard stays empty and reads nothing, not even the history saved on this PC, until you type the password in **Settings** from the dashboard. The app doesn't ask for it at start.

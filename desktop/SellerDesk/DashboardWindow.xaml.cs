@@ -148,9 +148,7 @@ namespace SellerDesk
             new Thread(WatchUpdates) { IsBackground = true, Name = "updates" }.Start();
             try
             {
-                WebHost.Unpack();
-                CoreWebView2Environment.SetLoaderDllFolderPath(WebHost.LoaderFolder);
-                var environment = await CoreWebView2Environment.CreateAsync(null, WebHost.DataFolder);
+                var environment = await WebEnvironment();
                 var surface = Skin.Current.Surface;
                 web = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.FromArgb(surface.R, surface.G, surface.B) };
                 Host.Children.Add(web);
@@ -165,6 +163,20 @@ namespace SellerDesk
                 if (web != null) Host.Children.Remove(web);
                 Missing.Visibility = Visibility.Visible;
             }
+        }
+
+        private static Task<CoreWebView2Environment> environmentTask;
+
+        /// <summary>
+        /// One WebView2 environment per process: the loader folder can be set only before the first one, and the
+        /// locked and unlocked dashboards follow each other in the same process.
+        /// </summary>
+        private static Task<CoreWebView2Environment> WebEnvironment()
+        {
+            if (environmentTask != null && !environmentTask.IsFaulted) return environmentTask;
+            WebHost.Unpack();
+            if (environmentTask == null) CoreWebView2Environment.SetLoaderDllFolderPath(WebHost.LoaderFolder);
+            return environmentTask = CoreWebView2Environment.CreateAsync(null, WebHost.DataFolder);
         }
 
         /// <summary>
