@@ -37,8 +37,8 @@ namespace SellerDesk
         private readonly DispatcherTimer clock = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         private readonly DispatcherTimer redraw = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
         private readonly AutoResetEvent wake = new AutoResetEvent(false);
-        private readonly Config config;
-        private readonly Market market;
+        private Config config;
+        private Market market;
         private List<OfferRow> rows = new List<OfferRow>();
         private WebView2 web;
         private bool ready;
@@ -65,11 +65,11 @@ namespace SellerDesk
         private List<Sale> sales;
         private bool recentRead;
         private int salesDays = SoldDays;
-        private readonly Logbook book;
+        private Logbook book;
         private Watched watched;
         // Locked: the window opens empty and reads nothing (not even this PC's saved history) until the password is
         // typed in Settings. Unlocked, it locks itself again after IdleLockMinutes without a touch.
-        private readonly bool locked;
+        private bool locked;
         private const int IdleLockMinutes = 30;
         private DateTime lastActive = DateTime.UtcNow;
         private bool settingsOpen;
@@ -573,13 +573,14 @@ namespace SellerDesk
             settingsOpen = true;
             try
             {
-                var settings = new SettingsWindow(Config.Load() ?? config) { Owner = this };
+                // Locked, Settings closes as soon as the password fits, and this window fills in where it stands.
+                var settings = new SettingsWindow(Config.Load() ?? config) { Owner = this, CloseOnUnlock = locked };
                 var saved = settings.ShowDialog() == true;
                 lastActive = DateTime.UtcNow;
                 if (!saved)
                 {
                     var now = Config.Load();
-                    if (locked && now != null && !now.IsLocked) Program.ShowDashboard(now, this);
+                    if (locked && now != null && !now.IsLocked) Unlock(now);
                     return;
                 }
                 var before = settings.Before;
@@ -591,12 +592,32 @@ namespace SellerDesk
                 });
                 var same = before.SellerId == after.SellerId && before.SellerSecret == after.SellerSecret
                     && before.HubUrl == after.HubUrl && before.HubToken == after.HubToken;
-                if (locked || !same) Program.ShowDashboard(after, this);
+                if (locked && !after.IsLocked) Unlock(after);
+                else if (!same) Program.ShowDashboard(after, this);
             }
             finally
             {
                 settingsOpen = false;
             }
+        }
+
+        /// <summary>The password fit: this same window starts reading, with no new window and no flash.</summary>
+        private void Unlock(Config fresh)
+        {
+            if (!locked || !fresh.HasSellerKey) return;
+            config = fresh;
+            market = new Market(fresh.SellerId, fresh.SellerSecret);
+            hub = fresh.HasHub ? new Hub(fresh.HubUrl, fresh.HubToken) : null;
+            hasAlarms = fresh.HasAlarms;
+            ring = fresh.Ring;
+            book = Logbook.Load();
+            watched = MarketWatch.Load();
+            locked = false;
+            lastActive = DateTime.UtcNow;
+            new Thread(Watch) { IsBackground = true, Name = "market" }.Start();
+            StartRequests();
+            StartRivals();
+            Later();
         }
 
         /// <summary>After IdleLockMinutes without a click or key in this window, forget the password and empty the window.</summary>

@@ -25,6 +25,9 @@ namespace SellerDesk
         /// <summary>Raised once the password was typed here, so a dashboard in this process can load right away.</summary>
         public event Action Unlocked;
 
+        /// <summary>Close (as Cancel) once the password fits, instead of showing the settings. For the dashboard's own Settings.</summary>
+        public bool CloseOnUnlock { get; set; }
+
         /// <param name="keysOnly">Asks only for the Eldorado key, because the dashboard needs nothing else.</param>
         public SettingsWindow(Config existing, bool keysOnly = false)
         {
@@ -75,6 +78,12 @@ namespace SellerDesk
                 return;
             }
             existing = Config.Load() ?? existing;   // read again, now with the secrets
+            if (CloseOnUnlock)
+            {
+                Unlocked?.Invoke();
+                DialogResult = false;
+                return;
+            }
             locked = false;
             Status.Visibility = Visibility.Collapsed;
             LockPart.Visibility = Visibility.Collapsed;

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.25.2
+
+- When you type the password in the dashboard's **Settings**, Settings closes by itself and the dashboard fills in where it is. The window no longer closes and opens again.
+
 ## 1.25.1
 
 - Fixed: after you typed the password, the dashboard stayed blank. Close and open it again once after this update.
