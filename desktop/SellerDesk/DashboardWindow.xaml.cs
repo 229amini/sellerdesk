@@ -144,6 +144,7 @@ namespace SellerDesk
                 new Thread(Watch) { IsBackground = true, Name = "market" }.Start();
                 StartRequests();
                 StartRivals();
+                StartAutoPrice();
             }
             new Thread(WatchUpdates) { IsBackground = true, Name = "updates" }.Start();
             try
@@ -282,6 +283,7 @@ namespace SellerDesk
                 ["handover"] = HandoverToWeb(),
                 ["requests"] = RequestsToWeb(),
                 ["rivals"] = RivalsToWeb(),
+                ["autoprice"] = AutoPriceToWeb(),
                 ["zoom"] = Math.Round(web.ZoomFactor * 100),
                 ["version"] = Updater.Current.ToString(),
                 ["update"] = update == null || (updateHidden && updatePercent == null) ? null : new Dictionary<string, object>
@@ -441,6 +443,7 @@ namespace SellerDesk
             // Locked, the page can change its own look and open Settings; nothing that reads or writes your data.
             if (locked && !new[] { "ready", "pageError", "zoom", "theme", "settings", "update", "updateLater", "sort", "sortFlip", "sortBy" }.Contains(type)) return;
             if (HandleRivals(Text("type"), Text, message)) return;
+            if (HandleAutoPrice(Text("type"), Text)) return;
             if (HandleRequests(Text("type"), Text, message)) return;
             if (HandleFinance(Text("type"), Text, message)) return;
             if (HandleHandover(Text("type"), Text)) return;
@@ -617,6 +620,7 @@ namespace SellerDesk
             new Thread(Watch) { IsBackground = true, Name = "market" }.Start();
             StartRequests();
             StartRivals();
+            StartAutoPrice();
             Later();
         }
 

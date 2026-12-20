@@ -65,6 +65,9 @@ Orders delivered before the server started watching never ring, and an order sti
 | `RIVALS_PASS_MINUTES` | `60` | Time between reads of every watched shop. 5 at least |
 | `RIVALS_STAR_MINUTES` | `10` | Time between reads of a starred shop. 2 at least |
 | `RIVALS_FILE` | `rivals.json` next to `STATE_FILE` | Where the watched shops and their stock history are kept |
+| `AUTOPRICE_ENABLED` | `true` | Auto price for the offers you turn it on for. Needs `MARKET_ENABLED` |
+| `AUTOPRICE_MINUTES` | `30` | Time between auto price passes. 5 at least |
+| `AUTOPRICE_FILE` | `autoprice.json` next to `STATE_FILE` | Where the auto price rules and the log of changes are kept |
 | `LEDGER_FILE` | `ledger.json` next to `STATE_FILE` | Where the finance ledger is kept |
 
 ## G2G webhooks (optional)

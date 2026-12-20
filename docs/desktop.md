@@ -94,6 +94,8 @@ Click a row to open the side panel. It compares your price, delivery time and ra
 
 Type what one unit of the offer costs you in **What one unit costs you** and press Enter. The panel then shows what you keep from a sale after Eldorado's fee, in red if you sell at a loss. While you drag your price mark it shows what you'd keep at the new price. Price checks on Home and **Set price to** stop suggesting a price below your cost. Costs live in the ledger on your shared server, so every PC sees them. Clear the box to remove one.
 
+**Auto price** keeps the offer one cent under the cheapest seller with real stock. Turn it on in the side panel and your server checks every 30 minutes, raising or lowering the price. **Real stock from** decides which sellers count: anyone with less is ignored, since small stocks sell out fast. Blank means 10 when you have fewer than 10, else 100. **Lowest price** is a floor; the price also never goes under your cost or Eldorado's smallest order ($0.05 for the minimum quantity). With no seller above the bar, the price stays. The panel shows the seller it follows and the last move.
+
 **Change many** changes one game's prices by a percentage, or its delivery time. You review the list before it sends.
 
 Eldorado closes an offer when its stock runs out. Under **Closed**, type a price and a stock above 0 on the row, then click **Reopen offer** in the side panel. The app sends the stock first, because Eldorado refuses a price on an offer with none, then the price. Some offers need a minimum stock to meet Eldorado's minimum order value; the red line names it.

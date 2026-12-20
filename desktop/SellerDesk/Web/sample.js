@@ -128,6 +128,13 @@
       trouble: [{ name: 'hana', orders: 1, units: 5, spent: 1.1, first: now - 9 * 864e5, last: now - 9 * 864e5, items: ['Arc Cell'], problems: ['1 bad review'], every: '' }],
       pairs: [{ a: 'Copper Coil', b: 'Plasma Core', buyers: 3 }, { a: 'Arc Cell', b: 'Night Visor', buyers: 2 }],
     },
+    autoprice: { ready: true, note: '', noteFor: '', busy: false, data: {
+      minutes: 30, checked: new Date(Date.now() - 4 * 60000).toISOString(), problem: null,
+      rules: { '5': { on: true, floor: 0.3, big: null, title: 'Plasma Core' } },
+      results: { '5': { at: new Date(Date.now() - 4 * 60000).toISOString(), name: 'Plasma Core', bar: 100, price: 0.42, target: 0.4, limit: null, changed: true,
+        reference: { seller: 'NorthVault', price: 0.41, each: 0.41, stock: 640 } } },
+      log: [{ at: new Date(Date.now() - 4 * 60000).toISOString(), offer: '5', title: 'Plasma Core', from: 0.36, to: 0.4, seller: 'NorthVault', each: 0.41, stock: 640, limit: null }],
+    } },
     rivals: { ready: true, note: '', busy: false, data: {
       days: 7, passes: 30, starMinutes: 10, passMinutes: 60, checked: new Date(Date.now() - 12 * 60000).toISOString(), topChecked: null, running: false, problem: null, self: 'me',
       sellers: [
@@ -304,6 +311,12 @@
     const watch = state.rivals.data;
     if (type === 'rivPrice') { const x = find(data.id); x.livePrice = +data.price; x.priceDraft = (+data.price).toFixed(2); state.rivals.note = `${x.title}: sending.`; }
     if (type === 'rivAdd') { const old = watch.sellers.find(x => x.name.toLowerCase() === data.name.toLowerCase()); if (old) old.removed = false; else watch.sellers.push({ id: 'n' + Date.now(), name: data.name, by: 'you', removed: false, starred: true, items: [], ratings: 0, score: null, offers: 0, seen: 0, online: null, busiest: [], units: 0, usd: 0 }); state.rivals.note = 'Added and starred. Its first read comes within a few minutes.'; }
+    if (type === 'autoSet') {
+      const a = state.autoprice, rule = a.data.rules[data.offer] = a.data.rules[data.offer] || { on: false, title: data.title };
+      if (data.field === 'on') rule.on = data.value === '1';
+      else rule[data.field] = data.value === '' ? null : data.field === 'name' ? data.value : Number(data.value);
+      a.note = 'Saved'; a.noteFor = data.offer;
+    }
     if (type === 'rivStar') { const x = watch.sellers.find(y => y.id === data.id); x.starred = data.on === '1'; x.items = x.items || []; state.rivals.note = x.starred ? 'Starred. It is read every few minutes now, and its sales show after two reads.' : 'Unstarred. It goes back to the hourly read.'; }
     if (type === 'rivRemove') { watch.sellers.find(x => x.id === data.id).removed = true; state.rivals.note = 'Removed. It won’t be added back on its own.'; }
     if (type === 'rivDraft') { state.rivals.draft = { stamp: String(Date.now()), key: data.key, game: '319', name: data.name, kind: data.kind, title: `${data.name} x1 | Sample ${data.kind} | Fast Delivery`, description: `You get: 1 × ${data.name} (${data.kind}).\nDelivery: usually within 20 minutes while we're online.`, delivery: 'Minute20', price: data.price ? (+data.price).toFixed(2) : '', quantity: '', from: 'Medium Gun Parts x1 | Sample Materials | Fast Delivery', picture: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="#090b1b"/><circle cx="48" cy="50" r="26" fill="#e8c547"/></svg>'), pictureNote: '' }; state.rivals.note = ''; }

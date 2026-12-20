@@ -420,6 +420,12 @@ class Ledger:
 
     # ---------- costs and buyer notes ----------
 
+    def cost_of(self, offer_id: str) -> float | None:
+        """What one unit of the offer costs you, or None if you never said."""
+        with self._lock:
+            entry = self._data["costs"].get(offer_id)
+            return entry.get("cost") if isinstance(entry, dict) else None
+
     def set_cost(self, offer_id: str, body: dict) -> tuple[dict, int]:
         """What one sold unit of the offer costs you. A null or missing cost forgets it."""
         offer_id = _string(offer_id, "offer", required=True)

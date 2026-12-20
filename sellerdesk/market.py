@@ -75,6 +75,7 @@ class Offer:
     price: float = 0.0
     currency: str = "USD"
     quantity: int = 0
+    min_quantity: int = 1
     state: str = ""
     picture: str = ""
     large_picture: str = ""
@@ -272,6 +273,7 @@ def to_offer(raw: dict) -> Offer:
         price=float(price.get("amount") or 0) if price else 0.0,
         currency=text(price, "currency") if price else "USD",
         quantity=whole(raw, "quantity"),
+        min_quantity=max(1, whole(raw, "minQuantity")),
         state=text(raw, "offerState"),
         game=title_case(game),
         delivery=text(raw, "guaranteedDeliveryTime"),

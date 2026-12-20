@@ -144,6 +144,12 @@ namespace SellerDesk
 
         public Dictionary<string, object> Rivals() => Call("GET", "/api/rivals", null);
 
+        /// <summary>Auto price rules, the last result per offer and the change log.</summary>
+        public Dictionary<string, object> AutoPrice() => Call("GET", "/api/autoprice", null);
+
+        public Dictionary<string, object> SetAutoPrice(string offerId, Dictionary<string, object> change) =>
+            Call("PUT", "/api/autoprice/" + Uri.EscapeDataString(offerId), change);
+
         public Dictionary<string, object> AddRival(string name) =>
             Call("POST", "/api/rivals/sellers", new Dictionary<string, object> { ["name"] = name });
 

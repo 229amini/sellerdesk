@@ -709,6 +709,7 @@ function panel(o) {
     gaps(o),
     cheaperLine(o),
     profitBox(o),
+    autoBox(o),
     priceBand(o),
     ladder(o),
     h('p', { class: 'note', role: 'status' }, o.note),
@@ -729,6 +730,46 @@ function profitBox(o) {
       : h('p', { class: 'keep' + (keep < 0 ? ' loss' : '') }, keep < 0 ? `You lose ${fit(-keep)} a sale` : `You keep ${fit(keep)} a sale`,
           h('small', {}, `at ${fit(o.livePrice)}, after the ${fee}% fee`)),
     offerEachBox(o));
+}
+
+// Auto price: the server keeps this offer one cent under the cheapest seller with real stock.
+const autoData = () => (state.autoprice && state.autoprice.data) || null;
+const autoAgo = stamp => ago(Date.parse(stamp));
+const autoUsd = p => p >= 0.01 ? p.toFixed(2) : String(fit(p));
+const AUTO_LIMITS = { floor: 'held at your lowest price', cost: 'held at your cost', minimum: "held at Eldorado's $0.05 smallest order" };
+
+function autoBox(o) {
+  const data = autoData();
+  if (!data || o.currency !== 'USD' || o.category === 'Currency') return null;
+  const rule = (data.rules || {})[o.id] || {}, result = (data.results || {})[o.id], on = !!rule.on;
+  const busy = state.autoprice.busy;
+  const field = (name, label, value, placeholder, title) => h('label', {}, h('span', {}, label),
+    h('input', { class: 'cost', 'data-auto': name, 'data-auto-offer': o.id, 'data-title': o.title, 'data-key': 'auto' + name + ':' + o.id,
+      value: value == null ? '' : String(value), placeholder, inputmode: name === 'name' ? 'text' : 'decimal', autocomplete: 'off', spellcheck: 'false', title }));
+  let status = null;
+  if (on && result) {
+    const ref = result.reference;
+    const when = result.at ? ` Checked ${autoAgo(result.at)} ago.` : '';
+    status = ref
+      ? h('p', { class: 'hint' }, `${ref.seller || 'A seller'} has ${ref.stock} at ${autoUsd(ref.each)} each, so yours goes to ${autoUsd(result.target)}`
+          + (result.limit ? ` (${AUTO_LIMITS[result.limit] || result.limit})` : '') + '.' + when)
+      : h('p', { class: 'hint' }, (result.note || '') + when);
+  } else if (on) status = h('p', { class: 'hint' }, 'Waiting for the first check.');
+  const last = on ? (data.log || []).find(e => e.offer === o.id) : null;
+  const note = state.autoprice.noteFor === o.id && state.autoprice.note ? h('p', { class: 'note', role: 'status' }, state.autoprice.note) : null;
+  return h('section', { class: 'profit auto' },
+    h('label', {}, h('span', {}, 'Auto price'),
+      h('button', { type: 'button', class: on ? 'solid' : 'line', 'data-do': 'autoToggle', 'data-id': o.id, 'data-title': o.title, 'data-on': on ? '0' : '1',
+        'aria-pressed': on ? 'true' : 'false', disabled: busy }, on ? 'On' : 'Off')),
+    on ? null : h('p', { class: 'hint' }, `Every ${data.minutes || 30} minutes your server prices this one cent under the cheapest seller with real stock, up or down, never under your lowest price.`),
+    on ? field('floor', 'Lowest price', rule.floor, 'Not set', 'Auto price never goes under this. Press Enter to save, clear it to remove.') : null,
+    on ? field('big', 'Real stock from', rule.big, result && result.bar ? String(result.bar) : 'Auto',
+      'Sellers with less stock than this are ignored: they sell out fast. Blank = 10 when you have under 10, else 100.') : null,
+    on && !String(o.kind || '').includes(', ') ? field('name', 'Item name in titles', rule.name, (result && result.name) || 'From your title',
+      'This kind holds many items, so rival offers are matched by this name in their title.') : null,
+    status,
+    last ? h('p', { class: 'hint' }, `Last move ${autoUsd(last.from)} to ${autoUsd(last.to)}, ${autoAgo(last.at)} ago.`) : null,
+    note);
 }
 
 // A price per unit for every order of this offer, like 1.10 for guns that sell at 1.20. An order's own price
@@ -2206,6 +2247,7 @@ const CLICKS = {
     send('rivRemove', { id: target.dataset.id });
   },
   oppStar: target => send('rivStar', { id: target.dataset.id, on: target.dataset.on }),
+  autoToggle: target => send('autoSet', { offer: target.dataset.id, title: target.dataset.title, field: 'on', value: target.dataset.on }),
   oppShopSales(target) {
     oppOpen = oppOpen === target.dataset.id ? null : target.dataset.id;
     draw();
@@ -3868,7 +3910,7 @@ document.addEventListener('input', event => {
     editing = node;
     const row = draftFees()[Number(node.dataset.index)];
     if (row) row[node.dataset.feeField] = node.value;
-  } else if (node.dataset.bundle || node.dataset.cost || node.dataset.buyerNote !== undefined || node.dataset.eachOrder) {
+  } else if (node.dataset.bundle || node.dataset.cost || node.dataset.buyerNote !== undefined || node.dataset.eachOrder || node.dataset.auto) {
     editing = node;
   } else if (node.dataset.bulk === 'percent') {
     bulk.percent = node.value;
@@ -3883,6 +3925,13 @@ document.addEventListener('change', event => {
   else if (node.dataset.bundle) {
     editing = null;
     send('bundle', { id: node.dataset.bundle, text: node.value });
+  }
+  else if (node.dataset.auto) {
+    editing = null;
+    const rule = ((autoData() || {}).rules || {})[node.dataset.autoOffer] || {};
+    const before = rule[node.dataset.auto];
+    if (node.value.trim() !== (before == null ? '' : String(before)))
+      send('autoSet', { offer: node.dataset.autoOffer, title: node.dataset.title, field: node.dataset.auto, value: node.value.trim() });
   }
   else if (node.dataset.cost) {
     editing = null;

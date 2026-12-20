@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.27.0
+
+- Auto price, in an offer's side panel on **Offers**. Turn it on and your server prices the offer one cent under the cheapest seller with real stock, every 30 minutes. It raises your price as well as lowering it, so an offer no longer sells out at a price far under the market.
+- **Real stock from** sets which sellers count. Sellers with less stock are ignored, because they sell out fast and you would end up at the bottom of the list once they're gone. Leave it blank for 10 when you have fewer than 10, else 100. Very large stocks count like any other: if you sit above them, buyers never get to you.
+- **Lowest price** is a floor the rule never goes under. It also never goes under your cost (if you set one) or Eldorado's smallest order of $0.05.
+- When no seller has enough stock, the price stays where it is. The panel shows which seller the price follows, when it last checked and the last move.
+- Bundles ("x30 ...") are compared per item. For a kind that holds many items, like Other, rival offers are matched by the item's name in their title; you can change the name in the panel.
+- It needs the shared server. `AUTOPRICE_MINUTES` changes how often it runs, `AUTOPRICE_ENABLED=false` turns it off (see docs/configuration.md).
+
 ## 1.26.0
 
 - Hand-over widget on Windows. When you mark an order Delivered on Eldorado, a small list opens in the bottom-right corner, on top of every window, even with the dashboard closed or locked. Each row shows the offer's picture, the item and how many. Tick the round box when you've given it in the game: the row goes away on every PC, like **Done** in **Orders**. When nothing is left, the list closes.

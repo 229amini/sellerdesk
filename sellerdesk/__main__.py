@@ -8,6 +8,7 @@ import sys
 from dataclasses import replace
 
 from . import __version__, dashboard
+from .autoprice import AutoPrice
 from .channels import Alert, build_channels
 from .config import Settings
 from .demo import SCENES, ConsoleChannel, DemoApi
@@ -64,9 +65,17 @@ def run(settings: Settings) -> None:
         thanks_api = MarketApi(settings.base_url, settings.client_id, settings.client_secret)
         thanks = ThankYou(thanks_api, settings.thanks_file, settings.thanks_talk_url)
         thanks.start()
+    autoprice = None
+    if settings.autoprice_enabled and hub:
+        # Its own call gate; it reads your offers from the hub and your costs from the ledger.
+        autoprice_api = MarketApi(settings.base_url, settings.client_id, settings.client_secret)
+        autoprice = AutoPrice(autoprice_api, settings.autoprice_file, hub.own_offers, ledger.cost_of,
+                              settings.autoprice_minutes)
+        autoprice.start()
     if settings.dashboard_port:
         dashboard.start(engine, settings.dashboard_host, settings.dashboard_port, settings.dashboard_token,
-                        market=hub, ledger=ledger, g2g=g2g, desk=desk, rivals=rivals, thanks=thanks)
+                        market=hub, ledger=ledger, g2g=g2g, desk=desk, rivals=rivals, thanks=thanks,
+                        autoprice=autoprice)
     engine.run(save=lambda state: save_state(settings.state_file, state))
 
 

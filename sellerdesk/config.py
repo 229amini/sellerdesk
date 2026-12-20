@@ -66,6 +66,10 @@ class Settings:
     rivals_star_minutes: int = 10     # how often a starred shop is read
     rivals_file: str = "/data/rivals.json"
 
+    autoprice_enabled: bool = True
+    autoprice_minutes: int = 30       # how often offers with Auto price on are repriced
+    autoprice_file: str = "/data/autoprice.json"
+
     thanks_talk_url: str = ""          # the talk/ helper; empty turns chat messages off
     thanks_file: str = "/data/thanks.json"
 
@@ -121,6 +125,9 @@ class Settings:
             rivals_pass_minutes=max(5, int(get("RIVALS_PASS_MINUTES", "60"))),
             rivals_star_minutes=max(2, int(get("RIVALS_STAR_MINUTES", "10"))),
             rivals_file=get("RIVALS_FILE") or os.path.join(os.path.dirname(state_file), "rivals.json"),
+            autoprice_enabled=_bool(get("AUTOPRICE_ENABLED", "true")),
+            autoprice_minutes=max(5, int(get("AUTOPRICE_MINUTES", "30"))),
+            autoprice_file=get("AUTOPRICE_FILE") or os.path.join(os.path.dirname(state_file), "autoprice.json"),
             thanks_talk_url=get("TALK_URL").rstrip("/"),
             thanks_file=get("THANKS_FILE") or os.path.join(os.path.dirname(state_file), "thanks.json"),
         )
