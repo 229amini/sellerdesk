@@ -31,10 +31,40 @@ One JSON file per account, named `<account>.json` or `<account>/latest.json`:
 - `label` is the short name you see on orders. Leave it out and the file name is used.
 - `updatedAt` (or `fetchedAt`) says when you read the inventory from the game, as an ISO time or Unix seconds. Write the time of the read, not the time you saved the file.
 - `items` keys can be anything. Rows with the same `title` add up.
-- `value` is optional. It only sorts the list of items you hold with no offer.
+- `value` is optional. It sorts the list of items you hold with no offer, and prices coin items (see below).
+- `type` is optional. It matters only for `coinItems` in `recipes.json`.
 - `wallet.coins` counts as an item called Coins, for coin offers like "100K Coins".
 
 SellerDesk picks up a changed file by itself, no restart needed. JSON files without an `items` object are skipped, so other files can live there.
+
+## Items you make on demand
+
+Some offers list what you could make, not what you hold: items you craft when an order comes in, or buy from an in-game shop with the account's coins. Put a `recipes.json` in the same folder and SellerDesk counts those too:
+
+```json
+{
+  "craft": {
+    "Yank Grenade": { "makes": 1, "needs": { "Rope": 5, "Explosive Compound": 10 } }
+  },
+  "buy": {
+    "Shield Recharger": { "coins": 1560 },
+    "Medium Shield": { "coins": 6000, "perDay": 3 }
+  },
+  "coinItems": ["Trinket"]
+}
+```
+
+- `craft`: what one craft takes and how many it makes. An account can make as many as its scarcest material allows.
+- `buy`: the shop price in coins, and the shop's daily limit if it has one. An account can buy as many as its coins pay for.
+- `coinItems`: item types or item names whose game value you hand over for coin orders, for games where coins can't be given to another player. Coin offers then count the value of those items, not the wallet, and the wallet goes to buying.
+
+Each account crafts and buys from its own materials and coins. **You hold** on the Stock tab then means held plus what can be made; hover it to see the split. The account columns show free units, then `+` what that account can make.
+
+When an order needs more than the accounts hold, the plan says so, for example "From Main 3 (craft 2)", and the materials or coins it takes are set aside like held units.
+
+Offers that craft from the same material, or buy with the same coins, are each counted as if they had the material to themselves. When all of them together need more than you hold, **Shared materials** on **Over** lists the material, how short you are and which offers use it.
+
+Item types come from the `type` of each row in your inventory files; when your tool doesn't write a useful type, list the item names instead. Crafting counts one step: materials you'd have to craft first count only when you already hold them.
 
 ## Matching offers to items
 

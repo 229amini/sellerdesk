@@ -127,6 +127,93 @@ class Plans(unittest.TestCase):
             self.stock.links("off1", "Rubber Duck")
 
 
+def typed_inventory(folder, name, rows, coins=0, label=None, updated="2026-12-23T02:00:00+00:00"):
+    """rows: {title: (total, value, type)}."""
+    raw = {"updatedAt": updated, "label": label or name, "wallet": {"coins": coins},
+           "items": {f"id-{i}": {"title": t, "total": n, "value": v, "type": k} for i, (t, (n, v, k)) in enumerate(rows.items())}}
+    os.makedirs(os.path.join(folder, name), exist_ok=True)
+    with open(os.path.join(folder, name, "latest.json"), "w", encoding="utf-8") as file:
+        json.dump(raw, file)
+
+
+class Recipes(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.folder = os.path.join(self.dir.name, "inv")
+        self.clock = FakeClock()
+        self.clock.now = ts("2026-12-23T03:00:00+00:00")
+        typed_inventory(self.folder, "main", {"Yank Grenade": (1, 550, "Quick Use"), "Rope": (12, 50, "Material"),
+                                              "Explosive Compound": (25, 300, "Material"), "Rubber Duck": (3, 1000, "Trinket"),
+                                              "Expired Pasta": (2, 500, "Trinket")}, coins=5000, label="Main")
+        typed_inventory(self.folder, "alt", {"Rope": (5, 50, "Material")}, coins=20000, label="Alt")
+        with open(os.path.join(self.folder, "recipes.json"), "w", encoding="utf-8") as file:
+            json.dump({"craft": {"Yank Grenade": {"makes": 1, "needs": {"Rope": 5, "Explosive Compound": 10}},
+                                 "Snap Hook": {"makes": 1, "needs": {"Rope": 3}}},
+                       "buy": {"Shield Recharger": {"coins": 1560}, "Medium Shield": {"coins": 6000, "perDay": 3}},
+                       "coinItems": ["Trinket"]}, file)
+        self.offers = [Offer(id="yank", title="Yank Grenade x1", environment_values=["Quick Use", "Yank Grenade"], quantity=3, state="Active"),
+                       Offer(id="hook", title="Snap Hook x1", environment_values=["Quick Use", "Snap Hook"], quantity=4, state="Active"),
+                       Offer(id="sr", title="Shield Recharger x5", environment_values=["Quick Use", "Shield Recharger"], quantity=2, state="Active"),
+                       Offer(id="cash", title="4K Coins", environment_values=["Coins", "4K Coins"], quantity=1, state="Active")]
+        self.stock = Stock(self.folder, os.path.join(self.dir.name, "stock.json"), lambda: self.offers, clock=self.clock)
+
+    def test_recipes_file_is_not_an_account(self):
+        self.assertEqual({a.label for a in read_accounts(self.folder)}, {"Main", "Alt"})
+
+    def test_view_counts_held_crafted_and_bought(self):
+        rows = {r["offerId"]: r for r in self.stock.view()["offers"]}
+        self.assertEqual(rows["yank"]["from"], {"held": 1, "buy": 0, "craft": 2})       # 12 rope / 5, 25 explosive / 10
+        self.assertEqual(rows["yank"]["real"], 3)
+        self.assertFalse(rows["yank"]["over"])
+        self.assertEqual(rows["sr"]["from"]["buy"], 3 + 12)                            # 5000 // 1560 + 20000 // 1560
+        self.assertEqual(rows["sr"]["real"], 3)                                         # packs of 5
+        self.assertEqual(rows["cash"]["real"], 1)                                       # 3 ducks + 2 pastas = 4000, wallet ignored
+
+    def test_offers_sharing_a_material_are_flagged_together(self):
+        shared = self.stock.view()["shared"]
+        rope = next(g for g in shared if g["resource"] == "Rope")
+        self.assertEqual(rope["need"], 2 * 5 + 4 * 3)                                   # 2 grenades to craft, 4 hooks
+        self.assertEqual(rope["have"], 17)
+        self.assertEqual(rope["offers"], ["Snap Hook", "Yank Grenade"])
+
+    def test_an_order_crafts_and_reserves_the_materials(self):
+        record = self.stock.plan("o1", "yank", "Yank Grenade", 3, 1)
+        self.assertEqual(Stock.describe(record), "From Main 3 (craft 2)")
+        self.assertEqual(record["takes"]["Main"], {"yankgrenade": 1, "rope": 10, "explosivecompound": 20})
+        rows = {r["offerId"]: r for r in self.stock.view()["offers"]}
+        self.assertEqual(rows["yank"]["real"], 0)                                       # 2 rope left on Main, 5 on Alt, no explosive there
+
+    def test_an_order_buys_with_the_account_coins(self):
+        record = self.stock.plan("o1", "sr", "Shield Recharger", 1, 5)
+        self.assertEqual(Stock.describe(record), "From Alt 5 (buy 5)")
+        self.assertEqual(record["takes"]["Alt"], {"coins": 5 * 1560})
+
+    def test_coin_orders_come_from_coin_items(self):
+        record = self.stock.plan("o1", "cash", "4K Coins", 1, 1)
+        self.assertEqual(Stock.describe(record), "From Main 4K")
+        self.assertEqual(Stock.describe(self.stock.plan("o2", "cash", "4K Coins", 1, 1)), "Short 4K: no account holds it")
+
+    def test_coin_items_can_be_named(self):
+        with open(os.path.join(self.folder, "recipes.json"), "w", encoding="utf-8") as file:
+            json.dump({"coinItems": ["Rubber Duck"]}, file)
+        self.stock.seen = ()
+        self.stock.refresh()
+        self.assertEqual({a.label: a.coin_items for a in self.stock.accounts}, {"Main": 3000, "Alt": 0})
+
+    def test_daily_buy_limit_caps_each_account(self):
+        self.offers.append(Offer(id="ms", title="Medium Shield", environment_values=["Shield", "Medium Shield"], quantity=9, state="Active"))
+        rows = {r["offerId"]: r for r in self.stock.view()["offers"]}
+        self.assertEqual(rows["ms"]["from"]["buy"], 3)                                  # Alt: 20000 // 6000 = 3, limit 3; Main: 0
+        self.assertTrue(rows["ms"]["over"])
+
+    def test_old_reservations_still_count(self):
+        self.stock.data["reserved"]["old"] = {"keys": ["rope"], "plan": [["Main", 12]], "short": 0, "units": 12,
+                                              "item": "Rope", "at": self.clock.now, "closed": None}
+        rows = {r["offerId"]: r for r in self.stock.view()["offers"]}
+        self.assertEqual(rows["yank"]["from"]["craft"], 0)
+
+
 class Reports(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()

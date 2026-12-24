@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.30.0
+
+- Stock counts items you make on demand. A `recipes.json` next to the inventory files lists what you craft and from which materials, what you buy in the game's shop and for how many coins (with its daily limit), and which item types you hand over for coin orders (see docs/stock.md).
+- **You hold** is then held plus what each account can craft or buy; hover it for the split. The account columns show `+` what that account can make.
+- Orders plan crafting and buying too, for example "From Main 3 (craft 2)", and set the materials or coins aside so the next order doesn't count them again.
+- **Shared materials** on **Over**: offers that craft from the same material, or buy with the same coins, and can't all be filled at once.
+- With `coinItems` set, coin offers count the game value of those items (trinkets, say) instead of the wallet, for games where coins can't be handed over.
+
 ## 1.29.1
 
 - Windows: an empty `no-password` file in `%LOCALAPPDATA%\SellerDesk` turns the password off on that PC. The dashboard opens without it and never locks; the keys stay encrypted for your Windows user (see docs/desktop.md). Without the file nothing changes.
