@@ -500,6 +500,10 @@ class Engine:
         """Orders no longer paid and not waiting for a hand-over free their units (once the inventory catches up)."""
         if self.stock is None:
             return
+        try:
+            self.stock.refresh()        # also keeps the gain/loss history current with no dashboard open
+        except Exception as error:
+            log.warning("stock refresh failed: %s", error)
         still = {o.id for o in self.open_orders}
         still |= {k for k, r in self.state["handover"].items() if not r.get("done")}
         try:

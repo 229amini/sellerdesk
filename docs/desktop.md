@@ -46,6 +46,8 @@ After that, the alarm starts each time you sign in. Open the dashboard from the 
 
 **Password**, at the end of the Eldorado key tab. SellerDesk seals the Eldorado secret and the server token with it. Each time the app starts, the dashboard opens empty and reads nothing until you click **Settings** in it and type the password. It locks again after 30 minutes without a click or key in the dashboard. A **Settings** window opened from the tray or the Start menu can change settings, but only the dashboard's own **Settings** unlocks the dashboard. If you forget the password, delete `config.json` in `%LOCALAPPDATA%\SellerDesk` and enter your keys again.
 
+On a PC only you use, you can turn the password off: create an empty file named `no-password` in `%LOCALAPPDATA%\SellerDesk`. The keys are then protected by your Windows account alone, Settings stops asking for a password, and the dashboard opens filled in and never locks. If a password was already set, type it once more and SellerDesk drops it. Delete the file to require a password again.
+
 **Alerts**, once the shared server is set. Turn all SellerDesk alerts off, or pick the kinds that reach you: new order, deadline, dispute, boosting, Eldorado news, connection and other events. Your server keeps the choice for your phone, chat apps and every PC. [Configuration](configuration.md#alert-switches) lists what each kind covers.
 
 ## Answer an alarm
@@ -102,7 +104,7 @@ Eldorado closes an offer when its stock runs out. Under **Closed**, type a price
 
 ### Stock
 
-Shows up when your server has Stock turned on (see docs/stock.md). Each offer lists its stock on Eldorado, what your game accounts really hold and one column per account. **Over** shows offers promising more than you hold. **Not matched** shows offers SellerDesk couldn't tie to an inventory item by name: pick the item once from the list. **Held, not listed** shows items you hold with no offer, most valuable first.
+Shows up when your server has Stock turned on (see docs/stock.md). Each offer lists its stock on Eldorado, what your game accounts really hold and one column per account. **Over** shows offers promising more than you hold. **Not matched** shows offers SellerDesk couldn't tie to an inventory item by name: pick the item once from the list. **Held, not listed** shows items you hold with no offer, most valuable first. **Gained and lost** shows what each account gained and lost over a range you pick, with the game value of each change.
 
 ### Orders
 

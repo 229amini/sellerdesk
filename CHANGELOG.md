@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.29.0
+
+- **Gained and lost** on the **Stock** tab: pick today, yesterday, 7 days, 30 days or your own dates and see what each game account gained and lost, item by item, with coins and the game value of each change. **All** adds the accounts up, and items you moved between your own accounts cancel out (see docs/stock.md).
+- Your server writes the history itself each time an inventory file changes, with or without a dashboard open. An inventory file older than the last one it read is skipped.
+
+## Unreleased
+
+- Windows: an empty `no-password` file in `%LOCALAPPDATA%\SellerDesk` turns the password off on that PC. The dashboard opens without it and never locks; the keys stay encrypted for your Windows user (see docs/desktop.md).
+
 ## 1.28.0
 
 - Stock. Point your server at a folder of inventory files, one per game account, and SellerDesk puts what you really hold next to what your offers promise (see docs/stock.md). You keep the files up to date with your own tool; SellerDesk only reads them and changes nothing on Eldorado.

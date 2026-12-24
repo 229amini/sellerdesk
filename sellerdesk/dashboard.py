@@ -176,6 +176,20 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
                     self._error(404, "stock is turned off on the server; see docs/stock.md")
                 else:
                     self._json(200, stock.view())
+            elif path == "/api/stock/report":
+                if not self._shared():
+                    return
+                if not self._authorized():
+                    self._send(401, b'{"error":"token required"}')
+                elif stock is None:
+                    self._error(404, "stock is turned off on the server; see docs/stock.md")
+                else:
+                    query = parse_qs(urlsplit(self.path).query)
+                    try:
+                        start, end = float(query.get("from", [""])[0]), float(query.get("to", [""])[0])
+                        self._json(200, stock.report(start, end))
+                    except ValueError as error:
+                        self._error(400, str(error) if "range" in str(error) else "from and to must be Unix seconds")
             elif path == "/api/autoprice":
                 if not self._shared():
                     return

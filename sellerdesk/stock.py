@@ -27,6 +27,7 @@ COINS = "coins"                 # the key under which an account's wallet coins 
 RELEASE_MARGIN = 60             # seconds an inventory must be newer than a hand-over before its reservation ends
 KEEP_RESERVED = 3 * 86400       # a reservation older than this goes, whatever happened
 SPARE_ROWS = 40                 # items you hold with no offer, most valuable first
+REPORT_DAYS = 400               # longest report range
 
 _WORD_SWAPS = (("magazine", "mag"), ("blueprint", "recipe"))
 
@@ -139,17 +140,19 @@ class Stock:
         self.lock = threading.Lock()
         self.accounts: list[Account] = []
         self.seen: tuple = ()
+        self.history = os.path.splitext(path)[0] + "-history.jsonl"   # one line per account per inventory change
         self.data = self._load()
 
     # ---- files ----
 
     def _load(self) -> dict:
-        data = {"links": {}, "reserved": {}}
+        data = {"links": {}, "reserved": {}, "last": {}}
         try:
             with open(self.path, encoding="utf-8") as file:
                 saved = json.load(file)
             data["links"] = {k: [str(x) for x in v] for k, v in (saved.get("links") or {}).items() if isinstance(v, list)}
             data["reserved"] = {k: v for k, v in (saved.get("reserved") or {}).items() if isinstance(v, dict)}
+            data["last"] = {k: v for k, v in (saved.get("last") or {}).items() if isinstance(v, dict)}
         except FileNotFoundError:
             pass
         except (OSError, ValueError, AttributeError) as error:
@@ -177,6 +180,80 @@ class Stock:
         with self.lock:
             self.accounts, self.seen = accounts, stamp
             self._release()
+            if self._note_changes():
+                self._save()
+
+    # ---- history: what each account gained and lost, for reports ----
+
+    def _note_changes(self) -> bool:
+        """Appends what changed since each account's last inventory to the history file. An inventory older
+        than the last one seen (a stale copy put back) is skipped. True when the saved baselines moved."""
+        moved = False
+        lines = []
+        for account in self.accounts:
+            base = self.data["last"].get(account.label)
+            now = {k: [it["total"], it.get("title") or k, it.get("value") or 0] for k, it in account.items.items()}
+            if base and account.updated <= base.get("at", 0):
+                continue
+            if base:
+                was = base.get("items") or {}
+                items, coins = {}, 0
+                for key in set(was) | set(now):
+                    delta = (now.get(key) or [0])[0] - (was.get(key) or [0])[0]
+                    if not delta:
+                        continue
+                    if key == COINS:
+                        coins = delta
+                    else:
+                        _, title, value = now.get(key) or was[key]
+                        items[title] = [delta, value]
+                if items or coins:
+                    lines.append({"account": account.label, "at": account.updated, "since": base.get("at"),
+                                  "items": items, "coins": coins})
+            self.data["last"][account.label] = {"at": account.updated, "items": now}
+            moved = True
+        if lines:
+            os.makedirs(os.path.dirname(self.history) or ".", exist_ok=True)
+            with open(self.history, "a", encoding="utf-8") as file:
+                for line in lines:
+                    file.write(json.dumps(line, ensure_ascii=False) + "\n")
+        return moved
+
+    def report(self, start: float, end: float) -> dict:
+        """What each account gained and lost between two times (Unix seconds), item by item, with the game value
+        of each change. "All" adds the accounts up, so items moved between your own accounts cancel out."""
+        if not end > start or end - start > REPORT_DAYS * 86400:
+            raise ValueError(f"pick a range of up to {REPORT_DAYS} days, the end after the start")
+        self.refresh()
+        per: dict = {}
+        first = None
+        try:
+            with open(self.history, encoding="utf-8") as file:
+                for raw in file:
+                    try:
+                        line = json.loads(raw)
+                        at = float(line.get("at") or 0)
+                    except (ValueError, TypeError, AttributeError):
+                        continue
+                    first = at if first is None else min(first, at)
+                    if not start < at <= end:
+                        continue
+                    for label in (str(line.get("account") or "?"), None):
+                        acc = per.setdefault(label, {"coins": 0, "items": {}, "changes": 0})
+                        acc["coins"] += int(line.get("coins") or 0)
+                        acc["changes"] += 1
+                        for title, pair in (line.get("items") or {}).items():
+                            delta, value = int(pair[0]), pair[1] or 0
+                            row = acc["items"].setdefault(title, {"title": title, "gained": 0, "lost": 0, "value": 0})
+                            row["gained" if delta > 0 else "lost"] += abs(delta)
+                            row["value"] = value or row["value"]
+        except FileNotFoundError:
+            pass
+        known = [a.label for a in self.accounts]
+        labels = known + sorted(k for k in per if k is not None and k not in known)
+        return {"from": start, "to": end, "first": first,
+                "accounts": [_report_block(label, per.get(label)) for label in labels],
+                "all": _report_block(None, per.get(None))}
 
     # ---- what an offer or order is ----
 
@@ -310,6 +387,25 @@ class Stock:
                            key=str.lower)
         return {"accounts": accounts, "offers": rows, "spare": spare_rows, "orders": open_orders,
                 "names": [COINS] + names}
+
+
+def _report_block(label, acc) -> dict:
+    """One account's report (label None: all accounts, where items moved between them cancel out)."""
+    acc = acc or {"coins": 0, "items": {}, "changes": 0}
+    rows = []
+    for row in acc["items"].values():
+        row = {**row, "net": row["gained"] - row["lost"]}
+        row["netValue"] = row["net"] * row["value"]
+        if label is None:
+            if not row["net"]:
+                continue
+            row["gained"], row["lost"] = max(0, row["net"]), max(0, -row["net"])
+        rows.append(row)
+    rows.sort(key=lambda r: (-abs(r["netValue"]), r["title"].lower()))
+    gained = sum(r["gained"] * r["value"] for r in rows)
+    lost = sum(r["lost"] * r["value"] for r in rows)
+    return {"label": label or "All", "coins": acc["coins"], "changes": acc["changes"],
+            "gainedValue": gained, "lostValue": lost, "netValue": gained - lost + acc["coins"], "items": rows}
 
 
 def _value_name(value) -> str:

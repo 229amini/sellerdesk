@@ -127,6 +127,49 @@ class Plans(unittest.TestCase):
             self.stock.links("off1", "Rubber Duck")
 
 
+class Reports(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.folder = os.path.join(self.dir.name, "inv")
+        self.stock = Stock(self.folder, os.path.join(self.dir.name, "data", "stock.json"))
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def read(self, name, items, updated, coins=0):
+        inventory(self.folder, name, items, updated=updated, coins=coins)
+        self.stock.seen = ()     # same-second writes keep the same mtime
+        self.stock.refresh()
+
+    def test_changes_between_reads_add_up_and_moves_cancel_in_all(self):
+        self.read("main", {"Battery": 10, "Fabric": 5}, "2026-12-24T00:00:00+00:00", coins=1000)
+        self.read("alt", {"Battery": 0}, "2026-12-24T00:00:00+00:00")
+        self.read("main", {"Battery": 4, "Fabric": 9}, "2026-12-24T01:00:00+00:00", coins=1500)
+        self.read("alt", {"Battery": 6}, "2026-12-24T01:00:00+00:00")
+        self.read("main", {"Battery": 4, "Fabric": 7}, "2026-12-24T02:00:00+00:00", coins=1500)
+        report = self.stock.report(ts("2026-12-23T23:00:00+00:00"), ts("2026-12-24T03:00:00+00:00"))
+        main = next(a for a in report["accounts"] if a["label"] == "main")
+        rows = {r["title"]: r for r in main["items"]}
+        self.assertEqual((rows["Battery"]["lost"], rows["Fabric"]["gained"], rows["Fabric"]["lost"]), (6, 4, 2))
+        self.assertEqual(main["coins"], 500)
+        self.assertEqual(main["netValue"], (-6 + 2) * 100 + 500)
+        everyone = {r["title"]: r for r in report["all"]["items"]}
+        self.assertNotIn("Battery", everyone)               # 6 moved from main to alt
+        self.assertEqual(everyone["Fabric"]["net"], 2)
+
+    def test_range_and_stale_copy(self):
+        self.read("main", {"Battery": 10}, "2026-12-24T00:00:00+00:00")
+        self.read("main", {"Battery": 12}, "2026-12-24T01:00:00+00:00")
+        self.read("main", {"Battery": 10}, "2026-12-23T22:00:00+00:00")     # older copy put back: ignored
+        self.read("main", {"Battery": 15}, "2026-12-24T05:00:00+00:00")
+        early = self.stock.report(ts("2026-12-24T00:30:00+00:00"), ts("2026-12-24T02:00:00+00:00"))
+        self.assertEqual(early["accounts"][0]["items"][0]["net"], 2)
+        late = self.stock.report(ts("2026-12-24T02:00:00+00:00"), ts("2026-12-24T06:00:00+00:00"))
+        self.assertEqual(late["accounts"][0]["items"][0]["net"], 3)
+        with self.assertRaises(ValueError):
+            self.stock.report(10, 5)
+
+
 class EngineSource(unittest.TestCase):
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()

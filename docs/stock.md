@@ -60,5 +60,15 @@ Units planned for an order stay set aside from that account until its inventory 
 - **Not matched**: offers with no item tied to them.
 - **All offers**: every offer with its listed stock, the real total and one column per account.
 - **Held, not listed**: items you hold with no offer, most valuable first.
+- **Gained and lost**: what each account gained and lost over a range (today, yesterday, 7 or 30 days, or dates you pick), item by item, with coins and the game value of each change.
+
+## Gained and lost
+
+Each time an account's inventory file gets a newer `updatedAt`, SellerDesk writes down what changed since the last one in `stock-history.jsonl`, next to `STOCK_FILE`. The report adds those changes up for the range you pick, so you can see what a farming session brought in or what a sale took out.
+
+- Values come from `value` in your inventory files, so they're game values, not dollars. Coins count at face value.
+- **All** adds your accounts together. Items you move from one account to another cancel out there.
+- A file with an older `updatedAt` than the last one SellerDesk saw is skipped, so a stale copy put back can't show up as a gain.
+- History starts the first time your server reads the folder with this version. Changes before that don't count.
 
 The tab needs the shared server, like **Hand over**.

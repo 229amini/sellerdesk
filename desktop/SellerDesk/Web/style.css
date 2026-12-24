@@ -943,3 +943,6 @@ select.chip.more { max-width: 64px; }
 .stock small.fall { color: var(--down); }
 .stock .stock-note { font-size: 12px; margin-top: 2px; white-space: normal; }
 .stock .hint .fall { color: var(--down); }
+
+.stock .bar .payform { display: inline-flex; gap: 12px; align-items: end; margin: 0; }
+.stock .bar .payform .tool { width: auto; }

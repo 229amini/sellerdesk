@@ -21,6 +21,9 @@ namespace SellerDesk
         private string stockNoteFor = "";
         private bool stockBusy;
         private bool stockStarted;
+        private Dictionary<string, object> stockReport;
+        private string stockReportNote = "";
+        private int stockReportAsk;      // only the newest report request lands
         private readonly AutoResetEvent stockWake = new AutoResetEvent(false);
 
         private Dictionary<string, object> StockToWeb() => new Dictionary<string, object>
@@ -31,6 +34,8 @@ namespace SellerDesk
             ["note"] = stockNote,
             ["noteFor"] = stockNoteFor,
             ["busy"] = stockBusy,
+            ["report"] = stockReport,
+            ["reportNote"] = stockReportNote,
         };
 
         private void StartStock()
@@ -80,6 +85,13 @@ namespace SellerDesk
                 stockWake.Set();
                 return true;
             }
+            if (type == "stockReport")
+            {
+                long.TryParse(text("from"), out var from);
+                long.TryParse(text("to"), out var to);
+                StockReport(from, to);
+                return true;
+            }
             if (type != "stockLink") return false;
             var id = text("offer");
             var items = message.TryGetValue("items", out var raw) && raw is IEnumerable list && !(raw is string)
@@ -87,6 +99,28 @@ namespace SellerDesk
                 : new List<string>();
             StockLink(id, items);
             return true;
+        }
+
+        private async void StockReport(long from, long to)
+        {
+            if (hub == null) return;
+            var ask = ++stockReportAsk;
+            stockReport = null;
+            stockReportNote = "";
+            Later();
+            try
+            {
+                var fresh = await Task.Run(() => hub.StockReport(from, to));
+                if (ask != stockReportAsk) return;
+                stockReport = fresh;
+            }
+            catch (MarketError error)
+            {
+                if (ask != stockReportAsk) return;
+                Config.Log("stock report: " + error.Message);
+                stockReportNote = error.Status == 404 ? "Your server is older than this app: update it to see reports." : error.Message;
+            }
+            Later();
         }
 
         private async void StockLink(string id, List<string> items)

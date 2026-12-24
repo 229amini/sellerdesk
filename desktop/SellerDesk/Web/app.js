@@ -2129,7 +2129,9 @@ function rivalsPage() {
 // ---------- stock ----------
 
 // Your server reads the game-account inventories; this page lays them next to your offers.
-let stockShown = 'over';       // over | all | unmatched | spare
+let stockShown = 'over';       // over | all | unmatched | spare | report
+let stockRange = { preset: 'today', from: '', to: '' };   // the report's range; from/to as datetime-local text
+let stockWho = 'All';          // the report block shown: All or one account
 const stockData = () => (state.stock && state.stock.data) || null;
 const stockOn = () => !!(state.stock && (state.stock.ready || state.stock.off === false && state.stock.data));
 const stockFrom = id => {
@@ -2171,10 +2173,74 @@ function stockPage() {
       stat('Not matched', unmatched.length, small(unmatched.length ? 'Pick their inventory item below' : 'Every offer knows its item')),
       ...d.accounts.slice(0, 2).map(a => stat(a.label, `${a.items} items`, h('small', { class: stale(a) ? 'fall' : null }, 'Read ' + stockAgo(a.updated))))),
     d.accounts.length > 2 ? h('p', { class: 'hint' }, d.accounts.slice(2).map((a, i) => [i ? '  ·  ' : '', h('span', { class: stale(a) ? 'fall' : null }, `${a.label}: ${a.items} items, read ${stockAgo(a.updated)}`)])) : null,
-    h('div', { class: 'bar' }, segment('Show', [['over', `Over ${over.length}`], ['unmatched', `Not matched ${unmatched.length}`], ['all', `All offers ${live.length}`], ['spare', 'Held, not listed']], stockShown, 'stockShown'),
+    h('div', { class: 'bar' }, segment('Show', [['over', `Over ${over.length}`], ['unmatched', `Not matched ${unmatched.length}`], ['all', `All offers ${live.length}`], ['spare', 'Held, not listed'], ['report', 'Gained and lost']], stockShown, 'stockShown'),
       h('button', { type: 'button', class: 'tool', 'data-do': 'stockRead', title: 'Ask your server for the newest inventory now' }, 'Read again')),
     st.note && !st.noteFor ? h('p', { class: 'note', role: 'status' }, st.note) : null,
-    stockShown === 'spare' ? stockSpare(d, accounts) : stockTable(list, accounts, d.names || []));
+    stockShown === 'spare' ? stockSpare(d, accounts) : stockShown === 'report' ? stockReport(st) : stockTable(list, accounts, d.names || []));
+}
+
+// ---------- stock: gained and lost over a range ----------
+
+const localInput = ms => {
+  const t = new Date(ms - new Date(ms).getTimezoneOffset() * 60000);
+  return t.toISOString().slice(0, 16);
+};
+
+function stockRangeTimes() {
+  const day = new Date(); day.setHours(0, 0, 0, 0);
+  const midnight = day.getTime(), now = Date.now();
+  switch (stockRange.preset) {
+    case 'today': return [midnight, now];
+    case 'yesterday': return [midnight - 86400000, midnight];
+    case 'week': return [now - 7 * 86400000, now];
+    case 'month': return [now - 30 * 86400000, now];
+    default: return [new Date(stockRange.from).getTime(), new Date(stockRange.to).getTime()];
+  }
+}
+
+function askStockReport() {
+  const [from, to] = stockRangeTimes();
+  if (!(to > from)) return;
+  send('stockReport', { from: Math.floor(from / 1000), to: Math.floor(to / 1000) });
+}
+
+const gameValue = n => (n > 0 ? '+' : n < 0 ? '−' : '') + Math.abs(Math.round(n)).toLocaleString('en-US');
+
+function stockReport(st) {
+  const rep = st.report;
+  const [from, to] = stockRangeTimes();
+  const bad = !(to > from);
+  const range = h('div', { class: 'bar' },
+    segment('Range', [['today', 'Today'], ['yesterday', 'Yesterday'], ['week', '7 days'], ['month', '30 days'], ['custom', 'Pick dates']], stockRange.preset, 'stockPreset'),
+    stockRange.preset === 'custom' ? h('span', { class: 'payform' },
+      h('label', {}, 'From', h('input', { type: 'datetime-local', 'data-stock-range': 'from', 'data-key': 'stockfrom', value: stockRange.from })),
+      h('label', {}, 'To', h('input', { type: 'datetime-local', 'data-stock-range': 'to', 'data-key': 'stockto', value: stockRange.to })),
+      h('button', { type: 'button', class: 'tool', 'data-do': 'stockReportGo' }, 'Show')) : null);
+  if (bad && stockRange.preset === 'custom') return [range, h('p', { class: 'note bad' }, 'From must be before To.')];
+  if (st.reportNote) return [range, h('p', { class: 'note bad', role: 'status' }, st.reportNote)];
+  if (!rep) return [range, h('p', { class: 'empty' }, 'Reading the report.')];
+  const blocks = [rep.all, ...rep.accounts];
+  const shown = blocks.find(b => b.label === stockWho) || rep.all;
+  const since = rep.first ? `History starts ${new Date(rep.first * 1000).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}.` : 'No history yet: it starts with the next inventory change.';
+  const note = rep.first && rep.first > rep.from ? h('p', { class: 'hint' }, since + ' Changes before that are not counted.') : null;
+  return [range, note,
+    h('div', { class: 'stats' }, blocks.slice(0, 4).map(b => stat(b.label, gameValue(b.netValue),
+      h('small', { class: b.netValue < 0 ? 'fall' : null }, `Items ${gameValue(b.gainedValue - b.lostValue)}, coins ${gameValue(b.coins)}`), b.label === 'All'))),
+    h('div', { class: 'bar' }, segment('Account', blocks.map(b => [b.label, b.label]), shown.label, 'stockWho')),
+    h('p', { class: 'hint' }, shown.label === 'All'
+      ? 'All accounts together. Items you moved between your own accounts cancel out. Values are game values.'
+      : `${plural(shown.changes, 'inventory change')} in this range. Values are game values, the price the game pays per item.`),
+    shown.items.length ? h('section', { class: 'card items stock-report' },
+      h('table', {},
+        h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Item'), h('th', { scope: 'col', class: 'n' }, 'Gained'), h('th', { scope: 'col', class: 'n' }, 'Lost'),
+          h('th', { scope: 'col', class: 'n' }, 'Net'), h('th', { scope: 'col', class: 'n' }, 'Game value each'), h('th', { scope: 'col', class: 'n' }, 'Net value'))),
+        h('tbody', {}, shown.items.map(r => h('tr', { 'data-key': 'rep:' + r.title },
+          h('td', {}, h('b', {}, r.title)),
+          h('td', { class: 'n' }, r.gained || ''), h('td', { class: 'n' }, r.lost || ''),
+          h('td', { class: 'n' + (r.net < 0 ? ' bad' : '') }, gameValue(r.net)),
+          h('td', { class: 'n quiet' }, (r.value || 0).toLocaleString('en-US')),
+          h('td', { class: 'n' + (r.netValue < 0 ? ' bad' : '') }, gameValue(r.netValue)))))))
+      : h('p', { class: 'empty' }, shown.coins ? 'Only coins changed in this range.' : 'Nothing changed in this range.')];
 }
 
 function stockTable(list, accounts, names) {
@@ -2342,6 +2408,25 @@ const CLICKS = {
   oppStar: target => send('rivStar', { id: target.dataset.id, on: target.dataset.on }),
   stockShown(target) {
     stockShown = target.dataset.value;
+    if (stockShown === 'report') askStockReport();
+    draw();
+  },
+  stockPreset(target) {
+    const [from, to] = stockRangeTimes();
+    stockRange.preset = target.dataset.value;
+    if (stockRange.preset === 'custom' && !(new Date(stockRange.to) > new Date(stockRange.from))) {
+      stockRange.from = localInput(from);
+      stockRange.to = localInput(to);
+    }
+    if (stockRange.preset !== 'custom') askStockReport();
+    draw();
+  },
+  stockReportGo() {
+    askStockReport();
+    draw();
+  },
+  stockWho(target) {
+    stockWho = target.dataset.value;
     draw();
   },
   stockRead: () => send('stockRead', {}),
@@ -4005,6 +4090,8 @@ document.addEventListener('input', event => {
       finDraft[node.dataset.fin] = node.value;
       if (node.dataset.fin === 'from' || node.dataset.fin === 'until') draw();   // the amount to settle follows the days
     }
+  } else if (node.dataset.stockRange) {
+    stockRange[node.dataset.stockRange] = node.value;
   } else if (node.dataset.feeField) {
     editing = node;
     const row = draftFees()[Number(node.dataset.index)];

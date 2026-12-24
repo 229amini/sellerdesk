@@ -153,6 +153,10 @@ namespace SellerDesk
         /// <summary>Game-account inventories next to your offers, and which account gives each open order.</summary>
         public Dictionary<string, object> Stock() => Call("GET", "/api/stock", null);
 
+        /// <summary>What each game account gained and lost between two times (Unix seconds).</summary>
+        public Dictionary<string, object> StockReport(long from, long to) =>
+            Call("GET", "/api/stock/report?from=" + from + "&to=" + to, null);
+
         /// <summary>Ties an offer to inventory items by name; an empty list goes back to matching by the offer's item.</summary>
         public Dictionary<string, object> SetStockLink(string offerId, IList<string> items) =>
             Call("PUT", "/api/stock/links/" + Uri.EscapeDataString(offerId), new Dictionary<string, object> { ["items"] = items });

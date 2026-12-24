@@ -128,7 +128,24 @@
       trouble: [{ name: 'hana', orders: 1, units: 5, spent: 1.1, first: now - 9 * 864e5, last: now - 9 * 864e5, items: ['Arc Cell'], problems: ['1 bad review'], every: '' }],
       pairs: [{ a: 'Copper Coil', b: 'Plasma Core', buyers: 3 }, { a: 'Arc Cell', b: 'Night Visor', buyers: 2 }],
     },
-    stock: { ready: true, off: false, note: '', noteFor: '', busy: false, data: {
+    stock: { ready: true, off: false, note: '', noteFor: '', busy: false, reportNote: '', report: {
+      from: Date.now() / 1000 - 8 * 3600, to: Date.now() / 1000, first: Date.now() / 1000 - 30 * 3600,
+      all: { label: 'All', coins: 41200, changes: 9, gainedValue: 186400, lostValue: 52300, netValue: 175300, items: [
+        { title: 'Pressure Regulator', gained: 12, lost: 0, net: 12, value: 5000, netValue: 60000 },
+        { title: 'Motion Core', gained: 64, lost: 0, net: 64, value: 1000, netValue: 64000 },
+        { title: 'Plasma Core', gained: 0, lost: 14, net: -14, value: 2500, netValue: -35000 },
+        { title: 'Copper Coil', gained: 312, lost: 0, net: 312, value: 200, netValue: 62400 },
+        { title: 'Bandage', gained: 0, lost: 46, net: -46, value: 250, netValue: -11500 } ] },
+      accounts: [
+        { label: 'Main', coins: 30000, changes: 5, gainedValue: 124000, lostValue: 35000, netValue: 119000, items: [
+          { title: 'Motion Core', gained: 64, lost: 0, net: 64, value: 1000, netValue: 64000 },
+          { title: 'Pressure Regulator', gained: 12, lost: 0, net: 12, value: 5000, netValue: 60000 },
+          { title: 'Plasma Core', gained: 0, lost: 14, net: -14, value: 2500, netValue: -35000 } ] },
+        { label: 'Alt', coins: 11200, changes: 3, gainedValue: 62400, lostValue: 17300, netValue: 56300, items: [
+          { title: 'Copper Coil', gained: 330, lost: 18, net: 312, value: 200, netValue: 62400 },
+          { title: 'Bandage', gained: 0, lost: 46, net: -46, value: 250, netValue: -11500 } ] },
+        { label: 'Farm', coins: 0, changes: 1, gainedValue: 0, lostValue: 0, netValue: 0, items: [] } ] },
+      data: {
       accounts: [{ label: 'Main', updated: Date.now() / 1000 - 12 * 60, items: 93 }, { label: 'Alt', updated: Date.now() / 1000 - 14 * 60, items: 133 }, { label: 'Farm', updated: Date.now() / 1000 - 9 * 3600, items: 92 }],
       offers: [
         { offerId: '5', title: 'Plasma Core x1 | Sample Materials | Fast Delivery', item: 'Plasma Core', state: 'Active', listed: 40, pack: 1, real: 26, free: { Main: 18, Alt: 8, Farm: 0 }, linked: false, matched: true, over: true, picture: '' },
