@@ -31,10 +31,11 @@ ORDERS = "/api/v1/orders/me/seller/orders"
 CHAT_TOKEN = "/api/v1/conversations/me/conversations/auth-token"
 
 PASS_SECONDS = 120
-RECEIVED_WITHIN = 6 * 3600     # a Received older than this (the server was down) is left alone
-CONFIRM_WITHIN = 24 * 3600     # the confirm nudge goes only within a day of delivery
+# A message that missed its moment (server or chat down) is dropped, never sent late: a thank-you hours after the
+# chat ended reads like a bot, and after an outage the whole backlog would go out at once.
+RECEIVED_WITHIN = 30 * 60      # a Received older than this is left alone
+CONFIRM_LATE = 3600            # the confirm nudge goes only within this long after confirmMinutes
 QUIET_SECONDS = 15 * 60        # a chat this fresh is still a conversation: the nudge waits
-RECENT_SECONDS = 3 * 3600      # a chat this fresh skips the greeting
 MAX_SENDS = 5                  # per pass, so a surprise can't flood buyers
 MAX_TRIES = 3
 KEEP_DAYS = 14
@@ -92,13 +93,14 @@ def clean_settings(raw, base: dict) -> dict:
 
 
 def compose(settings: dict, kind: str, last_at: float | None, now: float, back: bool = False) -> str:
-    """The message: the greeting first, unless someone wrote in this chat in the last few hours.
+    """The message: the greeting first, but only in an empty chat. A chat that already has messages is a
+    conversation, finished or not, and a fresh "hi" there reads like a bot.
 
     A returning buyer gets the Back text; an empty Back text means the usual one.
     """
     body = (back and settings.get(BACK[kind])) or settings[kind]
     greeting = (back and settings.get("greetingBack")) or settings.get("greeting", "")
-    if greeting and (last_at is None or now - last_at >= RECENT_SECONDS):
+    if greeting and last_at is None:
         return f"{greeting} {body}"
     return body
 
@@ -315,7 +317,7 @@ class ThankYou:
         wait = settings["confirmMinutes"] * 60
         for order in self._orders("Delivered"):
             when = moment(order, "Delivered")
-            if (when and when >= since and wait <= now - when <= CONFIRM_WITHIN
+            if (when and when >= since and wait <= now - when <= wait + CONFIRM_LATE
                     and "confirm" not in sent.get(order["id"], {})):
                 due.append(("confirm", order, when))
         return sorted(due, key=lambda d: d[2])

@@ -97,8 +97,9 @@ def save_state(path: str, state: dict) -> None:
 
 
 class Engine:
-    def __init__(self, api, channels: list[Channel], settings: Settings, state=None, clock=time.time):
+    def __init__(self, api, channels: list[Channel], settings: Settings, state=None, clock=time.time, stock=None):
         self.api = api
+        self.stock = stock      # Stock, or None: which game account each order comes from
         self.channels = channels
         self.settings = settings
         self.clock = clock
@@ -173,6 +174,7 @@ class Engine:
         self._watch_orders(self._with_requests(self.api.orders("Paid")), now)
         self._watch_disputes()
         self._watch_handover(now)
+        self._watch_stock()
         self._publish_handover(now)
         self._watch_sales(now)
         self._deadman(now)
@@ -241,7 +243,7 @@ class Engine:
                 alarms[order.id] = {"first": now, "last": now, "stage": int(stage), "stage_since": now,
                                     "acked_stage": None}
                 log.info("new order %s: %s", order.id, order.summary)
-                self._dispatch(self._order_alert(order, "New order", remaining))
+                self._dispatch(self._order_alert(order, "New order", remaining, source=self._source(order)))
                 continue
 
             advanced = stage > alarm["stage"]
@@ -258,7 +260,8 @@ class Engine:
             due = now - alarm["last"] >= repeat_interval(stage, settings.repeat_seconds)
             if advanced or (due and not over_budget):
                 alarm["last"] = now
-                self._dispatch(self._order_alert(order, self._headline(stage), remaining, repeat=not advanced))
+                self._dispatch(self._order_alert(order, self._headline(stage), remaining, repeat=not advanced,
+                                                 source=self._source(order)))
 
         open_ids = {order.id for order in orders}
         for order_id in [known for known in alarms if known not in open_ids]:
@@ -299,6 +302,7 @@ class Engine:
                           summary=order.summary, picture=order.picture)
             if record["done"]:
                 continue
+            record["source"] = self._source(order)      # only orders still to hand over take stock
             if now - record["delivered"] > HANDOVER_KEEP:   # a day on: it stays on the list, the alarm stops
                 if record["ringing"] is not None:
                     record["ringing"] = None
@@ -346,7 +350,7 @@ class Engine:
         rows = sorted(((order_id, r) for order_id, r in self.state["handover"].items()
                        if not r.get("done") and order_id not in self.done_now), key=lambda item: item[1]["delivered"])
         orders = [{"i": order_id, "t": r.get("title", ""), "q": r.get("quantity", 1), "p": r.get("picture", ""),
-                   "d": int(r["delivered"])} for order_id, r in rows]
+                   "d": int(r["delivered"]), **({"f": r["source"]} if r.get("source") else {})} for order_id, r in rows]
         base = next((r["url"].rsplit("/order/", 1)[0] for _, r in rows if "/order/" in r.get("url", "")), "")
         payload = {"minutes": self.settings.handover_minutes, "base": base, "orders": orders, "more": 0}
         text = json.dumps(payload, separators=(",", ":"))
@@ -374,15 +378,15 @@ class Engine:
                 Stage.CRITICAL: "Deadline close", Stage.LATE: "Order is late"}[stage]
 
     @staticmethod
-    def _order_alert(order: Order, headline: str, remaining, repeat=False) -> Alert:
+    def _order_alert(order: Order, headline: str, remaining, repeat=False, source: str = "") -> Alert:
         if remaining is None:
             title = headline
         elif remaining > 0:
             title = f"{headline}: {format_remaining(remaining)} left"
         else:
             title = f"{headline}: {format_remaining(remaining)} over"
-        return Alert("order", 5, title, order.summary, order.url, order.id, repeat, order.deadline, order.window,
-                     headline)
+        body = f"{order.summary}\n{source}" if source else order.summary
+        return Alert("order", 5, title, body, order.url, order.id, repeat, order.deadline, order.window, headline)
 
     def _with_requests(self, orders: list[Order]) -> list[Order]:
         """Request orders carry only "Custom Request"; the buyer's words come from the request itself.
@@ -480,6 +484,31 @@ class Engine:
 
     # ---- delivery ----
 
+    # ---- stock: which game account an order comes from ----
+
+    def _source(self, order: Order) -> str:
+        """"From Main 3" for an order, planned once; "" without Stock or a tied inventory item."""
+        if self.stock is None or not order.item:
+            return ""
+        try:
+            return self.stock.describe(self.stock.plan(order.id, order.offer_id, order.item, order.quantity, order.pack))
+        except Exception as error:      # Stock must never stop the alarm
+            log.warning("stock plan failed for %s: %s", order.id, error)
+            return ""
+
+    def _watch_stock(self):
+        """Orders no longer paid and not waiting for a hand-over free their units (once the inventory catches up)."""
+        if self.stock is None:
+            return
+        still = {o.id for o in self.open_orders}
+        still |= {k for k, r in self.state["handover"].items() if not r.get("done")}
+        try:
+            for order_id in [k for k, r in list(self.stock.data["reserved"].items()) if not r.get("closed")]:
+                if order_id not in still:
+                    self.stock.closed(order_id)
+        except Exception as error:
+            log.warning("stock release failed: %s", error)
+
     def _closed(self, order_id):
         for channel in self.channels:
             try:
@@ -511,11 +540,11 @@ class Engine:
             orders.append({"id": order.id, "title": order.title, "quantity": order.quantity,
                            "price": order.price, "currency": order.currency, "buyer": order.buyer,
                            "url": order.url, "deadline": order.deadline, "window": order.window,
-                           "acked": alarm.get("acked_stage") is not None})
+                           "acked": alarm.get("acked_stage") is not None, "source": self._source(order)})
         orders.sort(key=lambda o: (o["deadline"] is None, o["deadline"] or 0))
         handover = sorted(({"id": order_id, "title": r.get("title", ""), "buyer": r.get("buyer", ""),
                             "quantity": r.get("quantity", 1), "url": r.get("url", ""), "delivered": r["delivered"],
-                            "due": r["due"], "ringing": r["ringing"] is not None}
+                            "due": r["due"], "ringing": r["ringing"] is not None, "source": r.get("source", "")}
                            for order_id, r in self.state["handover"].items() if not r.get("done")),
                           key=lambda o: o["delivered"])
         return {"handover": handover,"now": self.clock(), "last_poll": self.last_poll, "last_error": self.last_error,

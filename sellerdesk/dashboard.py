@@ -33,7 +33,7 @@ class BadRequest(Exception):
 
 
 def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=None, rivals=None, thanks=None,
-                 autoprice=None):
+                 autoprice=None, stock=None):
     class Handler(BaseHTTPRequestHandler):
         server_version = "SellerDesk"
         timeout = REQUEST_TIMEOUT
@@ -167,6 +167,15 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
                     self._send(401, b'{"error":"token required"}')
                 else:
                     self._json(200, engine.handover_view())
+            elif path == "/api/stock":
+                if not self._shared():
+                    return
+                if not self._authorized():
+                    self._send(401, b'{"error":"token required"}')
+                elif stock is None:
+                    self._error(404, "stock is turned off on the server; see docs/stock.md")
+                else:
+                    self._json(200, stock.view())
             elif path == "/api/autoprice":
                 if not self._shared():
                     return
@@ -265,7 +274,20 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
             skipped = re.fullmatch(r"/api/requests/([\w-]+)/skipped", self._path)
             starred = re.fullmatch(r"/api/rivals/sellers/([^/]+)/starred", self._path)
             auto = re.fullmatch(r"/api/autoprice/([\w-]+)", self._path)
-            if auto:
+            link = re.fullmatch(r"/api/stock/links/([\w-]+)", self._path)
+            if link:
+                if not self._shared():
+                    return
+                if stock is None:
+                    self._error(404, "stock is turned off on the server; see docs/stock.md")
+                    return
+                try:
+                    self._json(200, stock.links(link.group(1), (self._body() or {}).get("items")))
+                except ValueError as error:
+                    self._error(400, str(error))
+                except BadRequest as error:
+                    self._error(error.status, str(error))
+            elif auto:
                 if not self._shared():
                     return
                 if autoprice is None:
@@ -423,9 +445,9 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
 
 
 def start(engine, host: str, port: int, token: str, market=None, ledger=None, g2g=None,
-          desk=None, rivals=None, thanks=None, autoprice=None) -> ThreadingHTTPServer:
+          desk=None, rivals=None, thanks=None, autoprice=None, stock=None) -> ThreadingHTTPServer:
     server = ThreadingHTTPServer((host, port), make_handler(engine, token, market, ledger, g2g, desk, rivals, thanks,
-                                                            autoprice))
+                                                            autoprice, stock))
     threading.Thread(target=server.serve_forever, daemon=True, name="dashboard").start()
     if not token:
         log.warning("DASHBOARD_TOKEN is empty: keep port %s bound to localhost; the market and finance API "

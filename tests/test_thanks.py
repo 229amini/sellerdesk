@@ -135,6 +135,22 @@ class ThanksTest(unittest.TestCase):
         self.desk.run_pass()
         self.assertEqual(self.talk.sent[0][1], default_settings()["received"])
 
+    def test_old_finished_chat_gets_no_greeting_either(self):
+        self.switch_on()
+        self.api.orders["Received"] = [order("a", delivered=T0 + 5, received=T0 + 10)]
+        self.clock.t = T0 + 60
+        self.talk.last["c-a"] = T0 - 2 * 86400
+        self.desk.run_pass()
+        self.assertEqual(self.talk.sent[0][1], default_settings()["received"])
+
+    def test_backlog_after_an_outage_is_dropped(self):
+        self.switch_on()
+        self.api.orders["Received"] = [order("r", delivered=T0 + 5, received=T0 + 10)]
+        self.api.orders["Delivered"] = [order("d", delivered=T0 + 10)]
+        self.clock.t = T0 + 10 + 3 * 3600       # 3 h later: the Received is 3 h old, the nudge 2 h overdue
+        self.assertEqual(self.desk.run_pass(), 0)
+        self.assertEqual(self.talk.sent, [])
+
     def test_confirm_waits_an_hour_after_delivery(self):
         self.switch_on()
         self.api.orders["Delivered"] = [order("d", delivered=T0 + 10)]
@@ -147,7 +163,7 @@ class ThanksTest(unittest.TestCase):
     def test_confirm_waits_while_the_chat_is_live(self):
         self.switch_on()
         self.api.orders["Delivered"] = [order("d", delivered=T0 + 10)]
-        self.clock.t = T0 + 2 * 3600
+        self.clock.t = T0 + 10 + 3700
         self.talk.last["c-d"] = self.clock.t - 5 * 60
         self.assertEqual(self.desk.run_pass(), 0)
         self.clock.t += 15 * 60
@@ -207,7 +223,7 @@ class ThanksTest(unittest.TestCase):
     def test_stale_received_is_left_alone(self):
         self.switch_on()
         self.api.orders["Received"] = [order("a", delivered=T0 + 5, received=T0 + 10)]
-        self.clock.t = T0 + 7 * 3600
+        self.clock.t = T0 + 10 + 31 * 60
         self.assertEqual(self.desk.run_pass(), 0)
 
     def test_chat_token_is_reused_until_near_expiry(self):
@@ -255,7 +271,7 @@ class ThanksTest(unittest.TestCase):
 
     def test_repeat_window_counts_per_kind(self):
         self.switch_on()
-        self.api.orders["Received"] = [order("o1", delivered=T0 + 5, received=T0 + 10, buyer="bob")]
+        self.api.orders["Received"] = [order("o1", delivered=T0 + 5, received=T0 + 3600, buyer="bob")]
         self.api.orders["Delivered"] = [order("o2", delivered=T0 + 20, buyer="bob")]
         self.clock.t = T0 + 3700
         self.assertEqual(self.desk.run_pass(), 2)                     # a thank-you and a nudge are not repeats

@@ -128,6 +128,18 @@
       trouble: [{ name: 'hana', orders: 1, units: 5, spent: 1.1, first: now - 9 * 864e5, last: now - 9 * 864e5, items: ['Arc Cell'], problems: ['1 bad review'], every: '' }],
       pairs: [{ a: 'Copper Coil', b: 'Plasma Core', buyers: 3 }, { a: 'Arc Cell', b: 'Night Visor', buyers: 2 }],
     },
+    stock: { ready: true, off: false, note: '', noteFor: '', busy: false, data: {
+      accounts: [{ label: 'Main', updated: Date.now() / 1000 - 12 * 60, items: 93 }, { label: 'Alt', updated: Date.now() / 1000 - 14 * 60, items: 133 }, { label: 'Farm', updated: Date.now() / 1000 - 9 * 3600, items: 92 }],
+      offers: [
+        { offerId: '5', title: 'Plasma Core x1 | Sample Materials | Fast Delivery', item: 'Plasma Core', state: 'Active', listed: 40, pack: 1, real: 26, free: { Main: 18, Alt: 8, Farm: 0 }, linked: false, matched: true, over: true, picture: '' },
+        { offerId: '6', title: 'Copper Coil x10 | Sample Materials | Fast Delivery', item: 'Copper Coil', state: 'Active', listed: 12, pack: 10, real: 31, free: { Main: 120, Alt: 95, Farm: 101 }, linked: false, matched: true, over: false, picture: '' },
+        { offerId: '7', title: 'Night Visor x1 | Sample Gear | Fast Delivery', item: 'Night Visor', state: 'Active', listed: 3, pack: 1, real: 4, free: { Main: 0, Alt: 1, Farm: 3 }, linked: true, linkedTo: ['Night Visor II'], matched: true, over: false, picture: '' },
+        { offerId: '8', title: 'Amplified Arc Rifle | Sample Weapons | Fast Delivery', item: 'Weapons', state: 'Active', listed: 2, pack: 1, real: null, free: {}, linked: false, matched: false, over: false, picture: '' },
+      ],
+      spare: [{ title: 'Pressure Regulator', value: 5000, held: { Main: 23 } }, { title: 'Motion Core', value: 1000, held: { Main: 82, Alt: 7, Farm: 21 } }],
+      orders: [{ orderId: 'o1', item: 'Plasma Core', plan: [['Main', 12]], short: 0, text: 'From Main 12', closed: null }],
+      names: ['coins', 'Arc Rifle IV', 'Copper Coil', 'Motion Core', 'Night Visor', 'Plasma Core', 'Pressure Regulator'],
+    } },
     autoprice: { ready: true, note: '', noteFor: '', busy: false, data: {
       minutes: 30, checked: new Date(Date.now() - 4 * 60000).toISOString(), problem: null,
       rules: { '5': { on: true, floor: 0.3, big: null, title: 'Plasma Core' } },
@@ -311,6 +323,12 @@
     const watch = state.rivals.data;
     if (type === 'rivPrice') { const x = find(data.id); x.livePrice = +data.price; x.priceDraft = (+data.price).toFixed(2); state.rivals.note = `${x.title}: sending.`; }
     if (type === 'rivAdd') { const old = watch.sellers.find(x => x.name.toLowerCase() === data.name.toLowerCase()); if (old) old.removed = false; else watch.sellers.push({ id: 'n' + Date.now(), name: data.name, by: 'you', removed: false, starred: true, items: [], ratings: 0, score: null, offers: 0, seen: 0, online: null, busiest: [], units: 0, usd: 0 }); state.rivals.note = 'Added and starred. Its first read comes within a few minutes.'; }
+    if (type === 'stockLink') {
+      const r = state.stock.data.offers.find(x => x.offerId === data.offer);
+      r.linked = data.items.length > 0; r.linkedTo = data.items; r.matched = r.linked || r.item !== 'Weapons';
+      if (r.matched && r.real === null) { r.real = 2; r.free = { Main: 1, Alt: 1, Farm: 0 }; }
+      state.stock.note = r.linked ? 'Saved. Orders for this offer now count these items.' : 'Back to matching by the item name.'; state.stock.noteFor = data.offer;
+    }
     if (type === 'autoSet') {
       const a = state.autoprice, rule = a.data.rules[data.offer] = a.data.rules[data.offer] || { on: false, title: data.title };
       if (data.field === 'on') rule.on = data.value === '1';

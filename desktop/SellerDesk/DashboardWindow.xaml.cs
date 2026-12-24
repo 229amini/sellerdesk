@@ -145,6 +145,7 @@ namespace SellerDesk
                 StartRequests();
                 StartRivals();
                 StartAutoPrice();
+                StartStock();
             }
             new Thread(WatchUpdates) { IsBackground = true, Name = "updates" }.Start();
             try
@@ -284,6 +285,7 @@ namespace SellerDesk
                 ["requests"] = RequestsToWeb(),
                 ["rivals"] = RivalsToWeb(),
                 ["autoprice"] = AutoPriceToWeb(),
+                ["stock"] = StockToWeb(),
                 ["zoom"] = Math.Round(web.ZoomFactor * 100),
                 ["version"] = Updater.Current.ToString(),
                 ["update"] = update == null || (updateHidden && updatePercent == null) ? null : new Dictionary<string, object>
@@ -444,6 +446,7 @@ namespace SellerDesk
             if (locked && !new[] { "ready", "pageError", "zoom", "theme", "settings", "update", "updateLater", "sort", "sortFlip", "sortBy" }.Contains(type)) return;
             if (HandleRivals(Text("type"), Text, message)) return;
             if (HandleAutoPrice(Text("type"), Text)) return;
+            if (HandleStock(Text("type"), Text, message)) return;
             if (HandleRequests(Text("type"), Text, message)) return;
             if (HandleFinance(Text("type"), Text, message)) return;
             if (HandleHandover(Text("type"), Text)) return;
@@ -621,6 +624,7 @@ namespace SellerDesk
             StartRequests();
             StartRivals();
             StartAutoPrice();
+            StartStock();
             Later();
         }
 

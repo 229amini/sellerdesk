@@ -9,14 +9,21 @@ import { getTalkSession } from "@talkjs/core";
 
 const PORT = Number(process.env.TALK_PORT || 8790);
 const LIMIT_MS = 20000;
-const tokens = new Map();   // "appId/userId" -> the token last given to that session
+const tokens = new WeakMap();   // session -> the token last given to it
 
+// Keyed by the session object, not by app/user: when a session dies (token expired, network gone), getTalkSession
+// hands out a new one, and that one needs the token too, or every request on it waits forever.
 function session({ appId, userId, token }) {
   const s = getTalkSession({ appId, userId });
-  const key = `${appId}/${userId}`;
-  if (tokens.get(key) !== token) {
+  if (!tokens.has(s)) {
+    // Without onNeedToken, TalkJS ends the session when its token runs out between passes. SellerDesk brings a
+    // fresh token with each call, so there is nothing to fetch here.
+    s.onNeedToken = () => {};
+    s.onError(error => console.log(`talk session ended: ${error?.message || error}`));
+  }
+  if (tokens.get(s) !== token) {
     s.setToken(token);
-    tokens.set(key, token);
+    tokens.set(s, token);
   }
   return s;
 }

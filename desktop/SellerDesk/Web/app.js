@@ -324,7 +324,7 @@ function choice(attrs, items, value) {
 function topBar() {
   const open = openOrders().length;
   const unassigned = state.finance && state.finance.ready ? finOpenOrders().length : null;
-  const tabs = [['home', 'Home', null], ['offers', 'Offers', state.offers.filter(isLive).length], ['orders', 'Orders', open], ['requests', 'Requests', reqCount()], ['rivals', ['Opportunities', 'Ideas'], oppCount()], ['sales', 'Sales', null], ['customers', 'Customers', null], ['finance', 'Finance', unassigned], ['insights', 'Insights', null]];
+  const tabs = [['home', 'Home', null], ['offers', 'Offers', state.offers.filter(isLive).length], ['orders', 'Orders', open], ['requests', 'Requests', reqCount()], ['rivals', ['Opportunities', 'Ideas'], oppCount()], ['sales', 'Sales', null], ['customers', 'Customers', null], ['finance', 'Finance', unassigned], ['insights', 'Insights', null]].concat(stockOn() ? [['stock', 'Stock', stockOverCount()]] : []);
   // A long label carries a short one for narrow windows, so the last tabs stay in sight.
   const named = label => Array.isArray(label) ? [h('span', { class: 'long' }, label[0]), h('span', { class: 'short' }, label[1])] : label;
   return h('header', { class: 'top' },
@@ -855,7 +855,7 @@ function ordersPage() {
           'data-key': o.id, 'data-do': 'pickOrder', 'data-order': o.id, tabindex: 0,
           class: pick && o.id === pick.id ? 'on' : null, 'aria-selected': String(!!pick && o.id === pick.id),
         },
-          h('td', {}, dueCell(o)), h('td', {}, h('div', { class: 'it' }, orderPicture(o), h('b', { title: o.title }, o.title))), h('td', {}, o.buyer, buyerNote(o.buyer) ? h('small', { class: 'buyer-tag', title: buyerNote(o.buyer) }, buyerNote(o.buyer)) : null), h('td', {}, o.quantity), h('td', { class: 'each' }, o.each), h('td', {}, o.total),
+          h('td', {}, dueCell(o)), h('td', {}, h('div', { class: 'it' }, orderPicture(o), h('div', { class: 'ot' }, h('b', { title: o.title }, o.title), stockFrom(o.id) ? h('small', { class: /^Short/.test(stockFrom(o.id)) ? 'from bad' : 'from' }, stockFrom(o.id)) : null))), h('td', {}, o.buyer, buyerNote(o.buyer) ? h('small', { class: 'buyer-tag', title: buyerNote(o.buyer) }, buyerNote(o.buyer)) : null), h('td', {}, o.quantity), h('td', { class: 'each' }, o.each), h('td', {}, o.total),
           h('td', {}, o.handover ? h('button', { type: 'button', class: 'solid small', 'data-do': 'handoverDone', 'data-id': o.id, title: 'You gave it to the buyer in the game' }, 'Done')
             : o.state === 'Disputed' ? h('span', { class: 'pill warn' }, 'Disputed') : o.state), h('td', { class: o.review === 'Negative' ? 'bad' : null }, o.review))))))
         : h('p', { class: 'empty' }, orderFilter.trim() ? `No orders for “${orderFilter.trim()}” here.` : ordersShown === 'open' ? 'Nothing to deliver right now.'
@@ -865,7 +865,7 @@ function ordersPage() {
 
 function orderPanel(o) {
   if (o.handover) return handoverPanel(o);
-  const facts = [['Buyer', o.buyer], ['Quantity', o.quantity], ['Each', o.each], ['Total', o.total], ['Placed', o.placed ? dayOf(o.placed) : ''], ['State', o.state], ['Review', o.review], ['Dispute', o.dispute]];
+  const facts = [['Buyer', o.buyer], ['Quantity', o.quantity], ['Give', stockFrom(o.id)], ['Each', o.each], ['Total', o.total], ['Placed', o.placed ? dayOf(o.placed) : ''], ['State', o.state], ['Review', o.review], ['Dispute', o.dispute]];
   return h('aside', { 'aria-label': 'Selected order' },
     h('div', { class: 'head' }, orderPicture(o), h('div', {}, h('h2', {}, o.title))),
     h('dl', { class: 'facts' }, facts.concat(askedFacts(o)).filter(([, value]) => value).map(([label, value]) => [h('dt', {}, label), h('dd', {}, value)])),
@@ -881,7 +881,7 @@ function handoverPanel(o) {
   const w = o.handover;
   const minutes = Math.max(0, Math.floor((Date.now() / 1000 - w.delivered) / 60));
   const left = Math.ceil((w.due * 1000 - Date.now()) / 60000);
-  const facts = [['Buyer', o.buyer], ['Quantity', o.quantity], ['Total', o.total], ['Delivered', minutes + ' min ago'],
+  const facts = [['Buyer', o.buyer], ['Quantity', o.quantity], ['Give', stockFrom(o.id)], ['Total', o.total], ['Delivered', minutes + ' min ago'],
     ['Alarm', handoverLate(w) ? 'Ringing until you press Done' : `In ${left} min if not done`]];
   return h('aside', { 'aria-label': 'Selected order' },
     h('div', { class: 'head' }, orderPicture(o), h('div', {}, h('h2', {}, o.title))),
@@ -2126,7 +2126,100 @@ function rivalsPage() {
 
 // ---------- drawing ----------
 
-const PAGES = { home: homePage, offers: offersPage, orders: ordersPage, requests: requestsPage, rivals: rivalsPage, sales: salesPage, customers: customersPage, finance: financePage, insights: insightsPage };
+// ---------- stock ----------
+
+// Your server reads the game-account inventories; this page lays them next to your offers.
+let stockShown = 'over';       // over | all | unmatched | spare
+const stockData = () => (state.stock && state.stock.data) || null;
+const stockOn = () => !!(state.stock && (state.stock.ready || state.stock.off === false && state.stock.data));
+const stockFrom = id => {
+  const d = stockData();
+  const r = d && (d.orders || []).find(x => x.orderId === id);
+  return r ? r.text : '';
+};
+const stockAgo = seconds => {
+  if (!seconds) return 'never';
+  const minutes = Math.max(0, Math.round(Date.now() / 60000 - seconds / 60));
+  return minutes < 60 ? `${minutes} min ago` : minutes < 2880 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} days ago`;
+};
+const STOCK_COLS = {
+  offer: [r => r.title, 'text'],
+  listed: [r => r.listed],
+  real: [r => r.real],
+};
+
+function stockOverCount() {
+  const d = stockData();
+  return d ? d.offers.filter(r => r.over).length : null;
+}
+
+function stockPage() {
+  const st = state.stock || {};
+  if (st.off) return h('p', { class: 'empty' }, 'Stock needs inventory files on your server. See docs/stock.md.');
+  const d = stockData();
+  if (!d) return h('p', { class: 'empty' }, 'Reading your inventories.');
+  const accounts = d.accounts.map(a => a.label);
+  const live = d.offers.filter(r => r.state !== 'Closed');
+  const over = live.filter(r => r.over);
+  const unmatched = live.filter(r => !r.matched);
+  const small = text => h('small', {}, text);
+  const stale = a => a.updated && Date.now() / 1000 - a.updated > 6 * 3600;
+  const list = stockShown === 'over' ? over : stockShown === 'unmatched' ? unmatched : live;
+  return h('div', { class: 'scroll sales stock' },
+    h('div', { class: 'stats' },
+      stat('Listed more than you hold', over.length, small(over.length ? 'Lower their stock, or refill the account' : 'Every offer is covered'), over.length > 0),
+      stat('Not matched', unmatched.length, small(unmatched.length ? 'Pick their inventory item below' : 'Every offer knows its item')),
+      ...d.accounts.slice(0, 2).map(a => stat(a.label, `${a.items} items`, h('small', { class: stale(a) ? 'fall' : null }, 'Read ' + stockAgo(a.updated))))),
+    d.accounts.length > 2 ? h('p', { class: 'hint' }, d.accounts.slice(2).map((a, i) => [i ? '  ·  ' : '', h('span', { class: stale(a) ? 'fall' : null }, `${a.label}: ${a.items} items, read ${stockAgo(a.updated)}`)])) : null,
+    h('div', { class: 'bar' }, segment('Show', [['over', `Over ${over.length}`], ['unmatched', `Not matched ${unmatched.length}`], ['all', `All offers ${live.length}`], ['spare', 'Held, not listed']], stockShown, 'stockShown'),
+      h('button', { type: 'button', class: 'tool', 'data-do': 'stockRead', title: 'Ask your server for the newest inventory now' }, 'Read again')),
+    st.note && !st.noteFor ? h('p', { class: 'note', role: 'status' }, st.note) : null,
+    stockShown === 'spare' ? stockSpare(d, accounts) : stockTable(list, accounts, d.names || []));
+}
+
+function stockTable(list, accounts, names) {
+  const st = state.stock;
+  if (!list.length) return h('p', { class: 'empty' }, stockShown === 'over' ? 'No offer lists more than your accounts hold.' : stockShown === 'unmatched' ? 'Every offer is matched to an inventory item.' : 'No offers.');
+  const table = 'stock';
+  return h('section', { class: 'card items stock-offers' },
+    h('datalist', { id: 'stockNames' }, names.map(n => h('option', { value: n }))),
+    h('table', {},
+      h('thead', {}, h('tr', {}, sortHead(table, STOCK_COLS, 'offer', 'Offer'),
+        sortHead(table, STOCK_COLS, 'listed', 'Listed', { class: 'n', title: 'Stock on Eldorado' }),
+        sortHead(table, STOCK_COLS, 'real', 'You hold', { class: 'n', title: 'What all accounts hold, less open orders, in this offer\'s packs' }),
+        accounts.map(a => h('th', { scope: 'col', class: 'n', title: 'Units free on this account' }, a)),
+        h('th', { scope: 'col' }, 'Item'))),
+      h('tbody', {}, sortRows(table, list, STOCK_COLS).map(r => h('tr', { 'data-key': r.offerId, class: r.over ? 'over' : null },
+        h('td', {}, h('div', { class: 'it' }, picture({ picture: r.picture }, 'thumb'), h('b', { title: r.title }, r.title.split(' | ')[0]))),
+        h('td', { class: 'n' }, r.listed),
+        h('td', { class: 'n' + (r.over ? ' bad' : '') }, r.real === null ? '' : r.real, r.pack > 1 && r.real !== null ? h('small', { class: 'quiet' }, ` ×${r.pack}`) : null),
+        accounts.map(a => h('td', { class: 'n quiet' }, r.matched ? String((r.free || {})[a] || 0) : '')),
+        h('td', {}, stockLinkCell(r, st)))))));
+}
+
+function stockLinkCell(r, st) {
+  const note = st.noteFor === r.offerId && st.note ? h('div', { class: 'quiet stock-note', role: 'status' }, st.note) : null;
+  if (r.linked) return h('span', {}, h('span', { class: 'pill', title: 'You linked it by hand' }, (r.linkedTo || []).join(' + ') || 'Linked by you'), ' ',
+    h('button', { type: 'button', class: 'line small', 'data-do': 'stockUnlink', 'data-id': r.offerId, disabled: st.busy, title: 'Go back to matching by the item name' }, 'Unlink'), note);
+  if (r.matched) return h('span', { class: 'quiet' }, r.item, note);
+  return h('span', {}, h('input', { class: 'cost', list: 'stockNames', 'data-stock-link': r.offerId, 'data-key': 'stocklink:' + r.offerId,
+    placeholder: 'Pick the inventory item', autocomplete: 'off', spellcheck: 'false', disabled: st.busy,
+    title: 'The item in your game accounts this offer sells. Coins for coin offers.' }), note);
+}
+
+function stockSpare(d, accounts) {
+  if (!d.spare.length) return h('p', { class: 'empty' }, 'Everything your accounts hold has an offer.');
+  return h('section', { class: 'card items stock-spare' },
+    h('header', {}, h('h3', {}, 'Held, not listed'), h('span', {}, 'Most valuable first, by game value')),
+    h('table', {},
+      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Item'), h('th', { scope: 'col', class: 'n' }, 'Game value'),
+        accounts.map(a => h('th', { scope: 'col', class: 'n' }, a)))),
+      h('tbody', {}, d.spare.map(r => h('tr', { 'data-key': 'spare:' + r.title },
+        h('td', {}, h('b', {}, r.title)), h('td', { class: 'n quiet' }, (r.value || 0).toLocaleString('en-US')),
+        accounts.map(a => h('td', { class: 'n' }, (r.held || {})[a] || '')))))));
+}
+
+const PAGES = { home: homePage, offers: offersPage, orders: ordersPage, requests: requestsPage, rivals: rivalsPage, sales: salesPage, customers: customersPage, finance: financePage, insights: insightsPage, stock: stockPage };
 
 let sentTab = null;
 
@@ -2247,6 +2340,12 @@ const CLICKS = {
     send('rivRemove', { id: target.dataset.id });
   },
   oppStar: target => send('rivStar', { id: target.dataset.id, on: target.dataset.on }),
+  stockShown(target) {
+    stockShown = target.dataset.value;
+    draw();
+  },
+  stockRead: () => send('stockRead', {}),
+  stockUnlink: target => send('stockLink', { offer: target.dataset.id, items: [] }),
   autoToggle: target => send('autoSet', { offer: target.dataset.id, title: target.dataset.title, field: 'on', value: target.dataset.on }),
   oppShopSales(target) {
     oppOpen = oppOpen === target.dataset.id ? null : target.dataset.id;
@@ -3925,6 +4024,10 @@ document.addEventListener('change', event => {
   else if (node.dataset.bundle) {
     editing = null;
     send('bundle', { id: node.dataset.bundle, text: node.value });
+  }
+  else if (node.dataset.stockLink) {
+    editing = null;
+    if (node.value.trim()) send('stockLink', { offer: node.dataset.stockLink, items: [node.value.trim()] });
   }
   else if (node.dataset.auto) {
     editing = null;

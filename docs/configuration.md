@@ -68,6 +68,8 @@ Orders delivered before the server started watching never ring, and an order sti
 | `AUTOPRICE_ENABLED` | `true` | Auto price for the offers you turn it on for. Needs `MARKET_ENABLED` |
 | `AUTOPRICE_MINUTES` | `30` | Time between auto price passes. 5 at least |
 | `AUTOPRICE_FILE` | `autoprice.json` next to `STATE_FILE` | Where the auto price rules and the log of changes are kept |
+| `STOCK_DIR` | empty (off) | Folder with one inventory file per game account. Turns on Stock (see docs/stock.md) |
+| `STOCK_FILE` | `stock.json` next to `STATE_FILE` | Where hand-made offer links and units set aside for orders are kept |
 | `LEDGER_FILE` | `ledger.json` next to `STATE_FILE` | Where the finance ledger is kept |
 
 ## G2G webhooks (optional)

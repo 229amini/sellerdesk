@@ -150,6 +150,13 @@ namespace SellerDesk
         public Dictionary<string, object> SetAutoPrice(string offerId, Dictionary<string, object> change) =>
             Call("PUT", "/api/autoprice/" + Uri.EscapeDataString(offerId), change);
 
+        /// <summary>Game-account inventories next to your offers, and which account gives each open order.</summary>
+        public Dictionary<string, object> Stock() => Call("GET", "/api/stock", null);
+
+        /// <summary>Ties an offer to inventory items by name; an empty list goes back to matching by the offer's item.</summary>
+        public Dictionary<string, object> SetStockLink(string offerId, IList<string> items) =>
+            Call("PUT", "/api/stock/links/" + Uri.EscapeDataString(offerId), new Dictionary<string, object> { ["items"] = items });
+
         public Dictionary<string, object> AddRival(string name) =>
             Call("POST", "/api/rivals/sellers", new Dictionary<string, object> { ["name"] = name });
 

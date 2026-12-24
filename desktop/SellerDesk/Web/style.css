@@ -930,3 +930,16 @@ select.chip.more { max-width: 64px; }
 .fees-view .note { justify-self: start; }
 .mini.sums { width: 100%; }
 .mini.sums .total td { font-weight: 700; }
+
+/* Stock: which game account gives an order, and offers next to the inventories */
+.ot { display: flex; flex-direction: column; min-width: 0; }
+.ot b { white-space: nowrap; }
+.ot .from { font-size: 12px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ot .from.bad { color: var(--down); }
+.stock .bar { margin: 14px 0 8px; }
+.stock tr.over td:first-child { box-shadow: inset 3px 0 0 var(--down); }
+.stock td .cost { width: 220px; }
+.stock .line.small { min-height: 24px; height: 24px; padding: 0 10px; font-size: 12px; border-radius: 7px; }
+.stock small.fall { color: var(--down); }
+.stock .stock-note { font-size: 12px; margin-top: 2px; white-space: normal; }
+.stock .hint .fall { color: var(--down); }

@@ -19,6 +19,7 @@ from .ledger import Ledger
 from .market import MarketApi, MarketHub
 from .requests import RequestDesk
 from .rivals import RivalWatch
+from .stock import Stock
 from .thanks import ThankYou
 
 log = logging.getLogger("sellerdesk")
@@ -72,10 +73,15 @@ def run(settings: Settings) -> None:
         autoprice = AutoPrice(autoprice_api, settings.autoprice_file, hub.own_offers, ledger.cost_of,
                               settings.autoprice_minutes)
         autoprice.start()
+    stock = None
+    if settings.stock_dir:
+        # Reads your inventory files; plans which game account each order comes from.
+        stock = Stock(settings.stock_dir, settings.stock_file, hub.own_offers if hub else list)
+        engine.stock = stock
     if settings.dashboard_port:
         dashboard.start(engine, settings.dashboard_host, settings.dashboard_port, settings.dashboard_token,
                         market=hub, ledger=ledger, g2g=g2g, desk=desk, rivals=rivals, thanks=thanks,
-                        autoprice=autoprice)
+                        autoprice=autoprice, stock=stock)
     engine.run(save=lambda state: save_state(settings.state_file, state))
 
 

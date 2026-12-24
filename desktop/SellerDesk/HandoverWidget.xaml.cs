@@ -21,7 +21,7 @@ namespace SellerDesk
     /// <summary>One order waiting to be handed over in the game, as the server's hand-over topic sends it.</summary>
     public sealed class HandoverOrder
     {
-        public string Id = "", Title = "", Picture = "";
+        public string Id = "", Title = "", Picture = "", From = "";   // From: which game account gives it, "From Main 3"
         public int Quantity = 1;
         public double Delivered;   // Unix seconds
     }
@@ -81,6 +81,7 @@ namespace SellerDesk
                         Id = Str(row, "i"),
                         Title = Str(row, "t"),
                         Picture = Str(row, "p"),
+                        From = Str(row, "f"),
                         Quantity = row.TryGetValue("q", out var q) ? Convert.ToInt32(q, CultureInfo.InvariantCulture) : 1,
                         Delivered = row.TryGetValue("d", out var d) ? Convert.ToDouble(d, CultureInfo.InvariantCulture) : Alarm.Now,
                     });
@@ -107,8 +108,8 @@ namespace SellerDesk
 
         public static List<HandoverOrder> Sample() => new List<HandoverOrder>
         {
-            new HandoverOrder { Id = "demo-1", Title = "Wasp Driver x1 | ARC Raiders Materials | Fast Delivery", Quantity = 4, Delivered = Alarm.Now - 14 * 60 },
-            new HandoverOrder { Id = "demo-2", Title = "Pneumatic Actuator x1 | ARC Raiders Materials | Fast Delivery", Quantity = 3, Delivered = Alarm.Now - 5 * 60 },
+            new HandoverOrder { Id = "demo-1", Title = "Wasp Driver x1 | ARC Raiders Materials | Fast Delivery", Quantity = 4, Delivered = Alarm.Now - 14 * 60, From = "From Main 4" },
+            new HandoverOrder { Id = "demo-2", Title = "Pneumatic Actuator x1 | ARC Raiders Materials | Fast Delivery", Quantity = 3, Delivered = Alarm.Now - 5 * 60, From = "From Alt 2 + Farm 1" },
             new HandoverOrder { Id = "demo-3", Title = "Custom Request | 100 herbals | PC", Quantity = 1, Delivered = Alarm.Now - 60 },
         };
 
@@ -263,6 +264,13 @@ namespace SellerDesk
                 FontWeight = late ? FontWeights.SemiBold : FontWeights.Normal,
             });
             words.Children.Add(line);
+            if (order.From.Length > 0)
+                words.Children.Add(new TextBlock
+                {
+                    Text = order.From, FontSize = 12, Margin = new Thickness(0, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Brush(order.From.StartsWith("Short", StringComparison.Ordinal) ? skin.Critical : skin.Ink),
+                });
             Grid.SetColumn(words, 1);
             row.Children.Add(words);
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.28.0
+
+- Stock. Point your server at a folder of inventory files, one per game account, and SellerDesk puts what you really hold next to what your offers promise (see docs/stock.md). You keep the files up to date with your own tool; SellerDesk only reads them and changes nothing on Eldorado.
+- Each new order says which account to hand it over from and how many, for example "From Alt 3", on the alert, in **Orders**, in the side panel and on the hand-over widget. One account gives the whole order when it can; otherwise the order splits. "Short" means your accounts hold too little.
+- Units planned for an order stay set aside until that account's inventory is read again, so two orders never count the same items.
+- New **Stock** tab: offers listing more than you hold, offers with no item tied to them (pick it once from the list), every offer with one column per account, and items you hold with no offer.
+- Chat messages after a server outage: a thank-you or confirm that comes too late is dropped, not sent hours later, and the greeting goes only into an empty chat.
+- Fixed: after a long outage the chat helper could stay stuck on a dead session until restarted.
+
 ## 1.27.0
 
 - Auto price, in an offer's side panel on **Offers**. Turn it on and your server prices the offer one cent under the cheapest seller with real stock, every 30 minutes. It raises your price as well as lowering it, so an offer no longer sells out at a price far under the market.

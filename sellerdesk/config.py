@@ -73,6 +73,9 @@ class Settings:
     thanks_talk_url: str = ""          # the talk/ helper; empty turns chat messages off
     thanks_file: str = "/data/thanks.json"
 
+    stock_dir: str = ""                # inventory files, one per game account (docs/stock.md); empty turns Stock off
+    stock_file: str = "/data/stock.json"
+
     @classmethod
     def from_env(cls, env=None) -> "Settings":
         env = os.environ if env is None else env
@@ -130,4 +133,6 @@ class Settings:
             autoprice_file=get("AUTOPRICE_FILE") or os.path.join(os.path.dirname(state_file), "autoprice.json"),
             thanks_talk_url=get("TALK_URL").rstrip("/"),
             thanks_file=get("THANKS_FILE") or os.path.join(os.path.dirname(state_file), "thanks.json"),
+            stock_dir=get("STOCK_DIR"),
+            stock_file=get("STOCK_FILE") or os.path.join(os.path.dirname(state_file), "stock.json"),
         )

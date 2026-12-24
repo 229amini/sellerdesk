@@ -100,6 +100,10 @@ Type what one unit of the offer costs you in **What one unit costs you** and pre
 
 Eldorado closes an offer when its stock runs out. Under **Closed**, type a price and a stock above 0 on the row, then click **Reopen offer** in the side panel. The app sends the stock first, because Eldorado refuses a price on an offer with none, then the price. Some offers need a minimum stock to meet Eldorado's minimum order value; the red line names it.
 
+### Stock
+
+Shows up when your server has Stock turned on (see docs/stock.md). Each offer lists its stock on Eldorado, what your game accounts really hold and one column per account. **Over** shows offers promising more than you hold. **Not matched** shows offers SellerDesk couldn't tie to an inventory item by name: pick the item once from the list. **Held, not listed** shows items you hold with no offer, most valuable first.
+
 ### Orders
 
 Open orders and the last 30 days, with each item's picture, buyer, quantity, price per unit (**Each**), total, deadline, review and dispute. Type in **Find an item** (or press Ctrl+F) to show only the orders for one item. **Mark delivered** and **Extend** act on a real order, so both ask a second time.

@@ -16,6 +16,13 @@ from datetime import datetime, timezone
 
 from .deadline import GUARANTEE_SECONDS, parse_time
 from .net import HttpError, request
+from .stock import pack_of
+
+
+def _item_name(offer: dict) -> str:
+    """The last trade environment value ("Item name": "Shield Recharger"), "" on offers without one."""
+    values = [p for p in offer.get("tradeEnvironmentProperties") or [] if isinstance(p, dict) and p.get("value")]
+    return str(values[-1]["value"]) if values else ""
 
 BOM = chr(0xFEFF)
 PLATFORMS = {"pc", "playstation", "xbox", "switch", "mobile", "android", "ios"}
@@ -71,6 +78,9 @@ class Order:
     request_id: str = ""  # boosting and custom requests: the buyer's request behind the order
     delivered_at: float | None = None   # when it turned Delivered, from its state log
     picture: str = ""     # the offer's small image, a bare file name on Eldorado's image host
+    offer_id: str = ""
+    item: str = ""        # the item the offer sells ("Shield Recharger"): its last trade environment value
+    pack: int = 1         # items in one unit ("You get: 30 x ..."), for Stock
 
     def with_request(self, asked: str) -> "Order":
         """A request order names what the buyer asked for: "Custom Request | 100 herbals | PC"."""
@@ -113,6 +123,9 @@ class Order:
             request_id=offer.get("boostingRequestId") or "",
             delivered_at=_entered(raw, "Delivered"),
             picture=(offer.get("mainOfferImage") or {}).get("smallImage") or "",
+            offer_id=raw.get("offerId") or "",
+            item=_item_name(offer),
+            pack=pack_of(offer.get("offerTitle") or "", offer.get("description") or ""),
         )
 
 
