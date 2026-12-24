@@ -342,20 +342,26 @@ class Stock:
     def _have(account: Account, key: str) -> int:
         return account.coin_items if key == COIN_ITEMS else account.items.get(key, {}).get("total", 0)
 
-    @staticmethod
-    def _takes(record: dict) -> dict:
+    def _takes(self, record: dict) -> dict:
         """What an order holds back, per account and item: {account: {key: units}}. Plans made before crafting
-        was known only list units of their own item."""
+        was known only list units of their own item; an old coin order counts against the coin items once
+        recipes.json names them, never against the wallet that now buys things."""
         takes = record.get("takes")
         if isinstance(takes, dict):
             return takes
         keys = record.get("keys") or []
         old: dict = {}
         if keys:
+            key = COIN_ITEMS if keys[0] == COINS and self.recipes["coinTypes"] else keys[0]
             for label, units in record.get("plan") or []:
                 box = old.setdefault(label, {})
-                box[keys[0]] = box.get(keys[0], 0) + int(units)
+                box[key] = box.get(key, 0) + int(units)
         return old
+
+    def _unlimited(self, keys: list[str]) -> bool:
+        """Bought in the shop with no daily limit: you list as many as you like and buy when an order comes."""
+        rule = self.recipes["buy"].get(keys[0]) if len(keys) == 1 else None
+        return bool(rule) and not rule["perDay"]
 
     def _used(self, skip: str = "") -> dict:
         """Everything open orders hold back: {account: {key: units}}."""
@@ -553,6 +559,7 @@ class Stock:
                 crafted = sum(r[1] for r in room.values())
                 have = sum(max(0, n) for n in free.values())
                 real = (have + bought + crafted) // max(1, pack) if matched else None
+                unlimited = matched and self._unlimited(keys)
                 rows.append({
                     "offerId": offer.id, "title": offer.title, "item": item, "state": offer.state,
                     "listed": offer.quantity, "pack": pack, "real": real, "held": held if matched else {},
@@ -560,7 +567,8 @@ class Stock:
                     "from": {"held": have, "buy": bought, "craft": crafted},
                     "keys": keys, "linked": offer.id in self.data["links"],
                     "linkedTo": list(self.data["links"].get(offer.id, [])), "matched": matched,
-                    "over": matched and offer.state != "Closed" and offer.quantity > (real or 0),
+                    "unlimited": unlimited,
+                    "over": matched and not unlimited and offer.state != "Closed" and offer.quantity > (real or 0),
                     "picture": getattr(offer, "picture", ""),
                 })
             shared = self._shared(rows, used)
@@ -587,12 +595,13 @@ class Stock:
 
     def _shared(self, rows: list[dict], used: dict) -> list[dict]:
         """Materials (and coins) that two or more live offers lean on, when all of them together can't be
-        filled: each offer's listed stock past what is held is bought first, then crafted."""
+        filled: each offer's listed stock past what is held is bought first, then crafted. Shop items with no
+        daily limit are left out: they are listed high on purpose."""
         wants: dict = {}
         owners: dict = {}
         for row in rows:
-            if not row["matched"] or row["state"] == "Closed" or len(row["keys"]) != 1:
-                continue
+            if not row["matched"] or row["state"] == "Closed" or len(row["keys"]) != 1 or row["unlimited"]:
+                continue   # an unlimited shop item is listed high on purpose and bought per order
             key = row["keys"][0]
             wants[key] = wants.get(key, 0) + row["listed"] * max(1, row["pack"])
             owners.setdefault(key, []).append(row["item"] or row["title"])

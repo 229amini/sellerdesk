@@ -2260,7 +2260,8 @@ function stockTable(list, accounts, names) {
       h('tbody', {}, sortRows(table, list, STOCK_COLS).map(r => h('tr', { 'data-key': r.offerId, class: r.over ? 'over' : null },
         h('td', {}, h('div', { class: 'it' }, picture({ picture: r.picture }, 'thumb'), h('b', { title: r.title }, r.title.split(' | ')[0]))),
         h('td', { class: 'n' }, r.listed),
-        h('td', { class: 'n' + (r.over ? ' bad' : ''), title: stockFromText(r) }, r.real === null ? '' : r.real, r.pack > 1 && r.real !== null ? h('small', { class: 'quiet' }, ` ×${r.pack}`) : null),
+        h('td', { class: 'n' + (r.over ? ' bad' : ''), title: r.unlimited ? `Bought in the shop when an order comes, no daily limit, so never counted as over. ${stockFromText(r) || ''}` : stockFromText(r) },
+          r.unlimited ? h('small', { class: 'quiet' }, 'shop ') : null, r.real === null ? '' : r.real, r.pack > 1 && r.real !== null ? h('small', { class: 'quiet' }, ` ×${r.pack}`) : null),
         accounts.map(a => h('td', { class: 'n quiet' }, r.matched ? [String(Math.max(0, (r.free || {})[a] || 0)), (r.make || {})[a] ? h('small', {}, ` +${r.make[a]}`) : null] : '')),
         h('td', {}, stockLinkCell(r, st)))))));
 }

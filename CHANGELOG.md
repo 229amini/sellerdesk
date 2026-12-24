@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.30.1
+
+- Stock: shop items with no daily limit are never flagged as over and stay out of **Shared materials**; you list them high on purpose and buy per order. The Stock tab marks them "shop".
+- Coin orders planned before 1.30.0 no longer hold back wallet coins once `coinItems` is set, so those coins count for buying again.
+
 ## 1.30.0
 
 - Stock counts items you make on demand. A `recipes.json` next to the inventory files lists what you craft and from which materials, what you buy in the game's shop and for how many coins (with its daily limit), and which item types you hand over for coin orders (see docs/stock.md).

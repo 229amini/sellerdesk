@@ -207,6 +207,21 @@ class Recipes(unittest.TestCase):
         self.assertEqual(rows["ms"]["from"]["buy"], 3)                                  # Alt: 20000 // 6000 = 3, limit 3; Main: 0
         self.assertTrue(rows["ms"]["over"])
 
+    def test_unlimited_shop_items_are_never_over(self):
+        self.offers[2] = replace(self.offers[2], quantity=9999)
+        view = self.stock.view()
+        row = next(r for r in view["offers"] if r["offerId"] == "sr")
+        self.assertTrue(row["unlimited"])
+        self.assertFalse(row["over"])
+        self.assertFalse(any(g["resource"] == "Coins" for g in view["shared"]))
+
+    def test_old_coin_orders_leave_the_wallet_alone(self):
+        self.stock.view()
+        self.stock.data["reserved"]["old"] = {"keys": ["coins"], "plan": [["Alt", 20000]], "short": 0, "units": 20000,
+                                              "item": "20K Coins", "at": self.clock.now, "closed": None}
+        rows = {r["offerId"]: r for r in self.stock.view()["offers"]}
+        self.assertEqual(rows["sr"]["from"]["buy"], 15)
+
     def test_old_reservations_still_count(self):
         self.stock.data["reserved"]["old"] = {"keys": ["rope"], "plan": [["Main", 12]], "short": 0, "units": 12,
                                               "item": "Rope", "at": self.clock.now, "closed": None}

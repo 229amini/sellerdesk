@@ -55,7 +55,7 @@ Some offers list what you could make, not what you hold: items you craft when an
 ```
 
 - `craft`: what one craft takes and how many it makes. An account can make as many as its scarcest material allows.
-- `buy`: the shop price in coins, and the shop's daily limit if it has one. An account can buy as many as its coins pay for.
+- `buy`: the shop price in coins, and the shop's daily limit if it has one. An account can buy as many as its coins pay for. An item with no daily limit is never flagged as over, since you can list it high and buy per order; the Stock tab marks it "shop".
 - `coinItems`: item types or item names whose game value you hand over for coin orders, for games where coins can't be given to another player. Coin offers then count the value of those items, not the wallet, and the wallet goes to buying.
 
 Each account crafts and buys from its own materials and coins. **You hold** on the Stock tab then means held plus what can be made; hover it to see the split. The account columns show free units, then `+` what that account can make.
