@@ -2150,10 +2150,13 @@ const STOCK_COLS = {
   real: [r => r.real],
 };
 
+// The tab count: offers listed past what you hold, plus materials several offers run short of together.
 function stockOverCount() {
   const d = stockData();
-  return d ? d.offers.filter(r => r.over).length : null;
+  return d ? d.offers.filter(r => r.over).length + (d.shared || []).length : null;
 }
+
+const sharedLine = n => n === 1 ? '1 shared material runs short' : `${n} shared materials run short`;
 
 function stockPage() {
   const st = state.stock || {};
@@ -2167,18 +2170,19 @@ function stockPage() {
   const small = text => h('small', {}, text);
   const stale = a => a.updated && Date.now() / 1000 - a.updated > 6 * 3600;
   const list = stockShown === 'over' ? over : stockShown === 'unmatched' ? unmatched : live;
+  const shared = (d.shared || []).length;
   return h('div', { class: 'scroll sales stock' },
     h('div', { class: 'stats' },
-      stat('Listed more than you hold', over.length, small(over.length ? 'Lower their stock, or refill the account'
-        : (d.shared || []).length ? `Every offer is covered alone; ${plural(d.shared.length, 'shared material')} run short` : 'Every offer is covered'), over.length > 0),
+      stat('Listed more than you hold', over.length, small(over.length ? (shared ? `Lower stock or refill · ${plural(shared, 'material')} short` : 'Lower their stock, or refill the account')
+        : shared ? `Each offer is covered alone, but ${sharedLine(shared).replace(/^1 /, 'one ')}` : 'Every offer is covered'), over.length > 0 || shared > 0),
       stat('Not matched', unmatched.length, small(unmatched.length ? 'Pick their inventory item below' : 'Every offer knows its item')),
       ...d.accounts.slice(0, 2).map(a => stat(a.label, `${a.items} items`, h('small', { class: stale(a) ? 'fall' : null }, 'Read ' + stockAgo(a.updated))))),
     d.accounts.length > 2 ? h('p', { class: 'hint' }, d.accounts.slice(2).map((a, i) => [i ? '  ·  ' : '', h('span', { class: stale(a) ? 'fall' : null }, `${a.label}: ${a.items} items, read ${stockAgo(a.updated)}`)])) : null,
-    h('div', { class: 'bar' }, segment('Show', [['over', `Over ${over.length}`], ['unmatched', `Not matched ${unmatched.length}`], ['all', `All offers ${live.length}`], ['spare', 'Held, not listed'], ['report', 'Gained and lost']], stockShown, 'stockShown'),
+    h('div', { class: 'bar' }, segment('Show', [['over', shared ? `Over ${over.length} · ${shared} shared` : `Over ${over.length}`], ['unmatched', `Not matched ${unmatched.length}`], ['all', `All offers ${live.length}`], ['spare', 'Held, not listed'], ['report', 'Gained and lost']], stockShown, 'stockShown'),
       h('button', { type: 'button', class: 'tool', 'data-do': 'stockRead', title: 'Ask your server for the newest inventory now' }, 'Read again')),
     st.note && !st.noteFor ? h('p', { class: 'note', role: 'status' }, st.note) : null,
     stockShown === 'over' ? stockShared(d) : null,
-    stockShown === 'spare' ? stockSpare(d, accounts) : stockShown === 'report' ? stockReport(st) : stockTable(list, accounts, d.names || []));
+    stockShown === 'spare' ? stockSpare(d, accounts) : stockShown === 'report' ? stockReport(st) : stockTable(list, accounts, d.names || [], d.shared || []));
 }
 
 // ---------- stock: gained and lost over a range ----------
@@ -2245,53 +2249,80 @@ function stockReport(st) {
       : h('p', { class: 'empty' }, shown.coins ? 'Only coins changed in this range.' : 'Nothing changed in this range.')];
 }
 
-function stockTable(list, accounts, names) {
+function stockTable(list, accounts, names, shared) {
   const st = state.stock;
-  if (!list.length) return h('p', { class: 'empty' }, stockShown === 'over' ? 'No offer lists more than your accounts hold.' : stockShown === 'unmatched' ? 'Every offer is matched to an inventory item.' : 'No offers.');
+  if (!list.length) return h('p', { class: 'empty' }, stockShown === 'over'
+    ? (shared.length ? 'No offer lists more than you hold on its own. The shared materials above are the only gap.' : 'No offer lists more than your accounts hold.')
+    : stockShown === 'unmatched' ? 'Every offer is matched to an inventory item.' : 'No offers.');
   const table = 'stock';
+  // Which shared materials each item runs short of together with other offers.
+  const shares = {};
+  for (const g of shared) for (const name of g.offers) (shares[name] = shares[name] || []).push(g.resource);
+  const packs = (r, n) => Math.floor(Math.max(0, n || 0) / Math.max(1, r.pack));
   return h('section', { class: 'card items stock-offers' },
     h('datalist', { id: 'stockNames' }, names.map(n => h('option', { value: n }))),
     h('table', {},
       h('thead', {}, h('tr', {}, sortHead(table, STOCK_COLS, 'offer', 'Offer'),
-        sortHead(table, STOCK_COLS, 'listed', 'Listed', { class: 'n', title: 'Stock on Eldorado' }),
-        sortHead(table, STOCK_COLS, 'real', 'You hold', { class: 'n', title: 'What all accounts hold, less open orders, plus what they can craft or buy, in this offer\'s packs' }),
-        accounts.map(a => h('th', { scope: 'col', class: 'n', title: 'Units free on this account, then + what it can craft or buy' }, a)),
+        sortHead(table, STOCK_COLS, 'listed', 'Listed', { class: 'n s-listed', title: 'Stock on Eldorado' }),
+        sortHead(table, STOCK_COLS, 'real', 'You hold', { class: 'n s-hold', title: 'What all accounts hold, less open orders, plus what they can craft or buy, in this offer\'s packs' }),
+        accounts.map(a => h('th', { scope: 'col', class: 'n s-acct', title: 'Packs free on this account, then + the packs it can craft or buy' }, a)),
         h('th', { scope: 'col' }, 'Item'))),
       h('tbody', {}, sortRows(table, list, STOCK_COLS).map(r => h('tr', { 'data-key': r.offerId, class: r.over ? 'over' : null },
         h('td', {}, h('div', { class: 'it' }, picture({ picture: r.picture }, 'thumb'), h('b', { title: r.title }, r.title.split(' | ')[0]))),
-        h('td', { class: 'n' }, r.listed),
-        h('td', { class: 'n' + (r.over ? ' bad' : ''), title: r.unlimited ? `Bought in the shop when an order comes, no daily limit, so never counted as over. ${stockFromText(r) || ''}` : stockFromText(r) },
-          r.unlimited ? h('small', { class: 'quiet' }, 'shop ') : null, r.real === null ? '' : r.real, r.pack > 1 && r.real !== null ? h('small', { class: 'quiet' }, ` ×${r.pack}`) : null),
-        accounts.map(a => h('td', { class: 'n quiet' }, r.matched ? [String(Math.max(0, (r.free || {})[a] || 0)), (r.make || {})[a] ? h('small', {}, ` +${r.make[a]}`) : null] : '')),
-        h('td', {}, stockLinkCell(r, st)))))));
+        h('td', { class: 'n' }, r.unlimited ? h('span', { class: 'pill quiet shop', title: 'Bought in the game shop when an order comes, with no daily limit, so a high stock here is fine and never counts as over' }, 'shop') : null,
+          Number(r.listed).toLocaleString('en-US')),
+        h('td', { class: 'n' + (r.over ? ' bad' : '') }, r.real === null ? '' : r.real.toLocaleString('en-US'),
+          r.pack > 1 && r.real !== null ? h('small', { class: 'quiet' }, ` ×${r.pack}`) : null, stockMadeLine(r)),
+        accounts.map(a => {
+          const more = packs(r, (r.make || {})[a]);
+          return h('td', { class: 'n quiet' }, r.matched ? [String(packs(r, (r.free || {})[a])), more ? h('small', { title: 'Packs this account can craft or buy' }, ` +${more}`) : null] : '');
+        }),
+        h('td', {}, stockLinkCell(r, st, shares[r.item] || shares[r.title] || [])))))));
 }
 
-// "4 held + 6 to craft + 15 to buy" (units, before packs), for the You hold cell.
-function stockFromText(r) {
+// Under You hold, when part of it is made on demand: "items: 2 held + 13 to craft".
+function stockMadeLine(r) {
   const f = r.from;
   if (!f || !(f.buy || f.craft)) return null;
-  return [`${f.held} held`, f.craft ? `${f.craft} to craft` : '', f.buy ? `${f.buy} to buy` : ''].filter(Boolean).join(' + ')
-    + (r.pack > 1 ? `, in packs of ${r.pack}` : '');
+  const parts = [`${f.held} held`, f.craft ? `${f.craft} to craft` : '', f.buy ? `${f.buy} to buy` : ''].filter(Boolean).join(' + ');
+  return h('span', { class: 'sub' }, (r.pack > 1 ? 'items: ' : '') + parts);
 }
+
+const SHARED_SHOWN = 5;      // groups in the card before the rest fold into one line
+const SHARED_OFFERS = 4;     // offer names per group before "+N more"
 
 // Materials or coins that several offers lean on, when all of them together can't be filled.
 function stockShared(d) {
   const groups = d.shared || [];
   if (!groups.length) return null;
   const amount = (g, n) => g.coins ? n.toLocaleString('en-US') : n;
+  const offers = g => g.offers.length > SHARED_OFFERS
+    ? h('span', { title: g.offers.join(', ') }, `${g.offers.slice(0, SHARED_OFFERS).join(', ')} +${g.offers.length - SHARED_OFFERS} more`)
+    : g.offers.join(', ');
+  const rest = groups.slice(SHARED_SHOWN);
   return h('section', { class: 'card stock-shared' },
-    h('h3', {}, 'Shared materials'),
+    h('header', {}, h('h3', {}, 'Shared materials'), h('span', {}, `${plural(groups.length, 'material')} short`)),
     h('p', { class: 'hint' }, 'These offers craft or buy from the same pile. Each one alone is covered, but not all of them at once.'),
-    h('ul', {}, groups.map(g => h('li', { 'data-key': 'shared:' + g.resource },
-      h('b', {}, g.resource), ` needed ${amount(g, g.need)}, you hold ${amount(g, g.have)}`,
-      h('span', { class: 'bad' }, ` (short ${amount(g, g.need - g.have)})`), h('br'),
-      h('small', { class: 'quiet' }, g.offers.join(', '))))));
+    h('ul', {}, groups.slice(0, SHARED_SHOWN).map(g => h('li', { 'data-key': 'shared:' + g.resource },
+      h('div', {}, h('b', {}, g.resource), h('span', { class: 'quiet' }, `: ${amount(g, g.need)} needed, ${amount(g, g.have)} held`),
+        ' ', h('span', { class: 'pill warn' }, `short ${amount(g, g.need - g.have)}`)),
+      h('small', {}, offers(g))))),
+    rest.length ? h('p', { class: 'hint' }, `Also short: ${rest.map(g => g.resource).join(', ')}.`) : null);
 }
 
-function stockLinkCell(r, st) {
+function stockLinkCell(r, st, shares) {
   const note = st.noteFor === r.offerId && st.note ? h('div', { class: 'quiet stock-note', role: 'status' }, st.note) : null;
+  // The material's own offer reads "needed for crafts"; an offer made from it reads "shares Copper Coil".
+  const own = (shares || []).filter(s => s.toLowerCase() === (r.item || '').toLowerCase());
+  const others = (shares || []).filter(s => !own.includes(s));
+  const shared = (shares || []).length ? [
+    own.length ? h('span', { class: 'pill warn', title: 'Other offers craft from this item, and with this offer they need more than you hold. See Over.' }, 'needed for crafts') : null,
+    others.length ? h('span', { class: 'pill warn', title: 'This offer and others craft or buy from the same pile, and together they need more than you hold. See Over.' }, `shares ${others.join(', ')}`) : null,
+  ] : null;
+  if (shared && !r.linked) return h('span', { class: 'shared-item' }, h('span', { class: 'quiet' }, r.item), ' ', shared, note);
   if (r.linked) return h('span', {}, h('span', { class: 'pill', title: 'You linked it by hand' }, (r.linkedTo || []).join(' + ') || 'Linked by you'), ' ',
-    h('button', { type: 'button', class: 'line small', 'data-do': 'stockUnlink', 'data-id': r.offerId, disabled: st.busy, title: 'Go back to matching by the item name' }, 'Unlink'), note);
+    h('button', { type: 'button', class: 'line small', 'data-do': 'stockUnlink', 'data-id': r.offerId, disabled: st.busy, title: 'Go back to matching by the item name' }, 'Unlink'),
+    shared ? [' ', shared] : null, note);
   if (r.matched) return h('span', { class: 'quiet' }, r.item, note);
   return h('span', {}, h('input', { class: 'cost', list: 'stockNames', 'data-stock-link': r.offerId, 'data-key': 'stocklink:' + r.offerId,
     placeholder: 'Pick the inventory item', autocomplete: 'off', spellcheck: 'false', disabled: st.busy,

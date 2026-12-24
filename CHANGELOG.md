@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.30.2
+
+- Stock tab, clearer at a glance. Materials that several offers run short of together now count on the **Over** label ("Over 1 · 1 shared"), in the first tile and on the Stock tab count.
+- Offers in such a group carry a "shares Copper Coil" tag in the item column; the material's own offer says "needed for crafts".
+- **Shared materials** has a proper card header, a "short 24" tag per material, and folds long lists.
+- **You hold** shows the craft and buy split underneath instead of only on hover. The account columns count packs, like **You hold**, so "+3" on a pack of 3 means 3 packs.
+- Shop items with no daily limit carry a "shop" tag next to their listed stock, and large numbers get thousands separators.
+- Number columns have fixed widths, so offer and item names keep their room on narrow windows.
+
 ## 1.30.1
 
 - Stock: shop items with no daily limit are never flagged as over and stay out of **Shared materials**; you list them high on purpose and buy per order. The Stock tab marks them "shop".

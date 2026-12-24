@@ -944,8 +944,20 @@ select.chip.more { max-width: 64px; }
 .stock .stock-note { font-size: 12px; margin-top: 2px; white-space: normal; }
 .stock .hint .fall { color: var(--down); }
 .stock .stock-shared { margin-bottom: 12px; }
-.stock .stock-shared ul { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 8px; }
-.stock .stock-shared .bad { color: var(--down); }
+.stock .stock-shared > header { margin-bottom: 4px; }
+.stock .stock-shared ul { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.stock .stock-shared li { display: grid; gap: 2px; }
+.stock .stock-shared li small { color: var(--muted); font-size: 13px; }
+.stock .stock-shared .pill { font-size: 12px; }
+/* Numbers get fixed widths so the offer and item names keep the room. */
+.stock-offers th.s-listed { width: 104px; }
+.stock-offers th.s-hold { width: 156px; }
+.stock-offers th.s-acct { width: 76px; }
+.stock td .sub { display: block; margin-top: 2px; font-size: 11px; font-weight: 400; line-height: 1.2; color: var(--muted); white-space: normal; }
+.stock td .pill.shop { margin-right: 6px; font-size: 12px; vertical-align: 1px; }
+.stock td:has(.shared-item) { white-space: normal; }
+.stock .shared-item { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; padding: 4px 0; }
+.stock .shared-item .pill { font-size: 12px; }
 
 .stock .bar .payform { display: inline-flex; gap: 12px; align-items: end; margin: 0; }
 .stock .bar .payform .tool { width: auto; }

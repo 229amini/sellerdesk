@@ -55,14 +55,14 @@ Some offers list what you could make, not what you hold: items you craft when an
 ```
 
 - `craft`: what one craft takes and how many it makes. An account can make as many as its scarcest material allows.
-- `buy`: the shop price in coins, and the shop's daily limit if it has one. An account can buy as many as its coins pay for. An item with no daily limit is never flagged as over, since you can list it high and buy per order; the Stock tab marks it "shop".
+- `buy`: the shop price in coins, and the shop's daily limit if it has one. An account can buy as many as its coins pay for. An item with no daily limit is never flagged as over, since you can list it high and buy per order; the Stock tab tags its listed stock "shop".
 - `coinItems`: item types or item names whose game value you hand over for coin orders, for games where coins can't be given to another player. Coin offers then count the value of those items, not the wallet, and the wallet goes to buying.
 
-Each account crafts and buys from its own materials and coins. **You hold** on the Stock tab then means held plus what can be made; hover it to see the split. The account columns show free units, then `+` what that account can make.
+Each account crafts and buys from its own materials and coins. **You hold** on the Stock tab then means held plus what can be made, with the split in items underneath ("items: 2 held + 13 to craft"). The account columns show free packs, then `+` the packs that account can make.
 
 When an order needs more than the accounts hold, the plan says so, for example "From Main 3 (craft 2)", and the materials or coins it takes are set aside like held units.
 
-Offers that craft from the same material, or buy with the same coins, are each counted as if they had the material to themselves. When all of them together need more than you hold, **Shared materials** on **Over** lists the material, how short you are and which offers use it.
+Offers that craft from the same material, or buy with the same coins, are each counted as if they had the material to themselves. When all of them together need more than you hold, **Shared materials** on **Over** lists the material, how short you are and which offers use it. Those offers also carry a "shares Copper Coil" tag in the item column (the material's own offer says "needed for crafts"), and the Over count and the Stock tab count include them.
 
 Item types come from the `type` of each row in your inventory files; when your tool doesn't write a useful type, list the item names instead. Crafting counts one step: materials you'd have to craft first count only when you already hold them.
 
