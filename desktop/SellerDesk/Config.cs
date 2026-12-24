@@ -37,8 +37,16 @@ namespace SellerDesk
         // False when Load couldn't open a sealed secret: Save then hands the sealed copies on instead of sealing blanks.
         private bool secretsKnown = true;
 
+        /// <summary>
+        /// Opt-in for a PC only you use: an empty file named no-password in the SellerDesk folder. The secrets are then
+        /// kept with Windows' own encryption for this user alone, no password is asked, and the dashboard never locks.
+        /// A password already set is dropped the next time it is typed. Delete the file to ask for a password again.
+        /// </summary>
+        public static bool NoPassword => File.Exists(System.IO.Path.Combine(Home, "no-password"));
+
         public bool HasPassword => PassSalt.Length > 0 && PassCheck.Length > 0;
-        public bool IsLocked => !HasPassword || !Vault.IsOpenFor(PassCheck);   // no password yet counts as locked: one must be set first
+        // No password yet counts as locked (one must be set first), unless this PC opted out of the password.
+        public bool IsLocked => HasPassword ? !Vault.IsOpenFor(PassCheck) : !NoPassword;
         public string AckTopic => Topic + "-ack";
         public bool HasSellerKey => SellerId.Length > 0 && (SellerSecret.Length > 0 || SealedSeller.Length > 0);
         public bool HasHub => HubUrl.Length > 0;
@@ -80,6 +88,7 @@ namespace SellerDesk
                     config.HubToken = open ? Vault.Open(config.SealedHub) : "";
                     config.secretsKnown = open && (config.SealedSeller.Length == 0 || config.SellerSecret.Length > 0)
                         && (config.SealedHub.Length == 0 || config.HubToken.Length > 0);
+                    if (config.secretsKnown && NoPassword) config.DropPassword();
                 }
                 return config;
             }
@@ -98,6 +107,15 @@ namespace SellerDesk
             var (salt, check) = Vault.Create(password);
             PassSalt = salt;
             PassCheck = check;
+        }
+
+        /// <summary>With no-password on and the secrets just opened: keeps them with Windows' encryption alone from now on.</summary>
+        private void DropPassword()
+        {
+            PassSalt = PassCheck = SealedSeller = SealedHub = "";
+            Save();
+            Vault.Close();
+            Log("password dropped (no-password file)");
         }
 
         public void Save()

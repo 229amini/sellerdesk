@@ -1,13 +1,13 @@
 # Changelog
 
+## 1.29.1
+
+- Windows: an empty `no-password` file in `%LOCALAPPDATA%\SellerDesk` turns the password off on that PC. The dashboard opens without it and never locks; the keys stay encrypted for your Windows user (see docs/desktop.md). Without the file nothing changes.
+
 ## 1.29.0
 
 - **Gained and lost** on the **Stock** tab: pick today, yesterday, 7 days, 30 days or your own dates and see what each game account gained and lost, item by item, with coins and the game value of each change. **All** adds the accounts up, and items you moved between your own accounts cancel out (see docs/stock.md).
 - Your server writes the history itself each time an inventory file changes, with or without a dashboard open. An inventory file older than the last one it read is skipped.
-
-## Unreleased
-
-- Windows: an empty `no-password` file in `%LOCALAPPDATA%\SellerDesk` turns the password off on that PC. The dashboard opens without it and never locks; the keys stay encrypted for your Windows user (see docs/desktop.md).
 
 ## 1.28.0
 

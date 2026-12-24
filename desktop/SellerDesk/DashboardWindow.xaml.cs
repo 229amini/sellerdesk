@@ -631,7 +631,7 @@ namespace SellerDesk
         /// <summary>After IdleLockMinutes without a click or key in this window, forget the password and empty the window.</summary>
         private void LockWhenIdle()
         {
-            if (locked || Replaced || settingsOpen || DateTime.UtcNow - lastActive < TimeSpan.FromMinutes(IdleLockMinutes)) return;
+            if (locked || Replaced || settingsOpen || !config.HasPassword || DateTime.UtcNow - lastActive < TimeSpan.FromMinutes(IdleLockMinutes)) return;
             if (waiting.Count > 0 || outbox.Count > 0 || updateStarting) return;   // a change still on its way: lock once it's sent
             Vault.Close();
             Config.Log("locked after " + IdleLockMinutes + " idle minutes");

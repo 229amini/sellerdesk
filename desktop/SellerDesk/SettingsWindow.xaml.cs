@@ -105,8 +105,10 @@ namespace SellerDesk
             HubTokenBox.Password = this.existing.HubToken;
             VolumeBox.Value = this.existing.Volume;
             (this.existing.Ring ? RingOn : RingOff).IsChecked = true;
-            PasswordHint.Text = existing.HasPassword
-                ? "Password: SellerDesk loads your offers, orders and server data only after it is typed here. Fill these in only to change it."
+            PasswordHint.Text = Config.NoPassword
+                ? "Password is off on this PC (the no-password file in the SellerDesk folder). Your keys are kept with Windows' encryption for your user only."
+                : existing.HasPassword
+                ?"Password: SellerDesk loads your offers, orders and server data only after it is typed here. Fill these in only to change it."
                 : "Choose a password. SellerDesk will load your offers, orders and server data only after it is typed here in Settings. It never leaves this PC.";
             if (firstRun) SaveButton.Content = "Save and start";
             Open(keysOnly ? "key" : firstRun ? "alarms" : !existing.HasPassword && existing.HasSellerKey ? "key" : "general");
@@ -393,8 +395,8 @@ namespace SellerDesk
                 SealedSeller = existing.SealedSeller,
                 SealedHub = existing.SealedHub,
             };
-            var password = NewPassBox.Password;
-            if (password.Length > 0 || (!existing.HasPassword && (config.HasSellerKey || config.HasHub)))
+            var password = Config.NoPassword ? "" : NewPassBox.Password;
+            if (password.Length > 0 || (!Config.NoPassword && !existing.HasPassword && (config.HasSellerKey || config.HasHub)))
             {
                 string wrong = password.Length < 6 ? (password.Length == 0 ? "Choose a password under Eldorado key." : "Make the password at least 6 characters.")
                     : password != RepeatPassBox.Password ? "The two passwords don't match." : null;
