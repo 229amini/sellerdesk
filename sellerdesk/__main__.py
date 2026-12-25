@@ -16,7 +16,7 @@ from .eldorado import EldoradoClient
 from .engine import Engine, load_state, save_state
 from .g2g import G2GInbox
 from .ledger import Ledger
-from .market import MarketApi, MarketHub
+from .market import BACKGROUND, NORMAL, URGENT, CallGate, MarketApi, MarketHub
 from .requests import RequestDesk
 from .rivals import RivalWatch
 from .stock import Stock
@@ -38,8 +38,14 @@ def run(settings: Settings) -> None:
     if not channels:
         log.warning("no alert channel configured: SellerDesk will only update the dashboard")
     engine = Engine(api, channels, settings, load_state(settings.state_file))
-    # The hub and the ledger job get their own token and call gate, so they never slow the alarm loop.
-    market_api = MarketApi(settings.base_url, settings.client_id, settings.client_secret)
+    # Eldorado counts every call from this server together, so all but the alarm loop share one line. Several
+    # lines side by side ran into its rate limit. The alarm loop has its own client and never waits.
+    gate = CallGate()
+
+    def market_client(patience=NORMAL):
+        return MarketApi(settings.base_url, settings.client_id, settings.client_secret, gate=gate, patience=patience)
+
+    market_api = market_client()
     hub = MarketHub(market_api, settings, settings.market_file) if settings.market_enabled else None
     if hub:
         hub.start()
@@ -50,27 +56,26 @@ def run(settings: Settings) -> None:
         g2g = G2GInbox(settings.g2g_file, settings.g2g_webhook_url, settings.g2g_user_id, settings.g2g_webhook_secret)
     desk = None
     if settings.requests_enabled:
-        # Its own token and call gate: a burst of requests must not wait behind a market sweep.
-        desk_api = MarketApi(settings.base_url, settings.client_id, settings.client_secret)
+        # At the head of the line: a buyer's request must not wait behind a market sweep.
+        desk_api = market_client(URGENT)
         desk = RequestDesk(desk_api, settings.requests_file, settings.requests_poll_seconds)
         desk.start()
     rivals = None
     if settings.rivals_enabled:
-        # Public reads only, through its own call gate.
-        rivals_api = MarketApi(settings.base_url, settings.client_id, settings.client_secret)
+        # Public reads only, and the longest job, so it lets the others pass.
+        rivals_api = market_client(BACKGROUND)
         rivals = RivalWatch(rivals_api, settings.rivals_file, hub.own_offers if hub else list,
                             settings.rivals_pass_minutes, star_minutes=settings.rivals_star_minutes)
         rivals.start()
     thanks = None
     if settings.thanks_talk_url:
-        # Its own call gate: a message pass must never slow the alarm loop.
-        thanks_api = MarketApi(settings.base_url, settings.client_id, settings.client_secret)
+        thanks_api = market_client()
         thanks = ThankYou(thanks_api, settings.thanks_file, settings.thanks_talk_url)
         thanks.start()
     autoprice = None
     if settings.autoprice_enabled and hub:
-        # Its own call gate; it reads your offers from the hub and your costs from the ledger.
-        autoprice_api = MarketApi(settings.base_url, settings.client_id, settings.client_secret)
+        # It reads your offers from the hub and your costs from the ledger.
+        autoprice_api = market_client()
         autoprice = AutoPrice(autoprice_api, settings.autoprice_file, hub.own_offers, ledger.cost_of,
                               settings.autoprice_minutes)
         autoprice.start()

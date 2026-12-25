@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import copy
 import gzip
+import heapq
+import itertools
 import json
 import logging
 import os
@@ -36,7 +38,11 @@ CURRENCY_LISTING = "/api/v1/currency-management/offers"
 MY_CURRENCY = "/api/v1/currency-management/me/offers"
 SOLD = "/api/v1/orders/me"
 TOP_RIVALS = 5
-CALL_GAP_SECONDS = 1.5
+CALL_GAP_SECONDS = 1.0        # between any two calls, whoever makes them
+SLOWEST_GAP_SECONDS = 4.0     # each 429 widens the gap up to this
+CALM_SECONDS = 600            # this long without a 429 takes one widening back
+LIMIT_RETRIES = 2             # a background read Eldorado refused with 429 goes again after the hold
+URGENT, NORMAL, BACKGROUND = 0, 5, 20   # seconds a call may be passed by later, more pressing ones
 READ_RETRY_SECONDS = (5, 20)  # pauses before a failed read goes again, for network failures only
 DEFAULT_HOLD_SECONDS = 60
 
@@ -386,48 +392,97 @@ def urllib_transport(method: str, url: str, headers: dict, body: bytes | None) -
         raise MarketError(f"Can't reach Eldorado. {error}") from error
 
 
+class CallGate:
+    """The one line every call to Eldorado stands in, because Eldorado counts them all together.
+
+    One call leaves at a time, a gap apart. Each joins with some patience: an urgent call (your price change, an
+    offer to a buyer) goes ahead of a market read, and a read that has waited its patience out goes ahead of newer
+    ones, so nothing waits for ever. After a 429 the whole line stops for the hold and then moves slower for a while.
+    """
+
+    def __init__(self, clock=time.monotonic, sleep=time.sleep, gap=CALL_GAP_SECONDS):
+        self._clock, self._sleep = clock, sleep
+        self._base = self._gap = gap
+        self._lock = threading.Lock()
+        self._line = []
+        self._tickets = itertools.count()
+        self._next_call = self._hold_until = 0.0
+        self._calm_since = self._told = clock()
+        self._calls = self._limits = 0
+        self._longest = 0.0
+
+    def wait(self, patience: float = NORMAL) -> None:
+        with self._lock:
+            joined = self._clock()
+            ticket = (joined + patience, next(self._tickets))
+            heapq.heappush(self._line, ticket)
+        while True:
+            with self._lock:
+                now = self._clock()
+                ready = max(self._next_call, self._hold_until)
+                if ready - now <= 1e-6:
+                    if self._line[0] == ticket:
+                        heapq.heappop(self._line)
+                        self._left(now, now - joined)
+                        return
+                    pause = 0.05   # the call in front is about to leave
+                else:
+                    pause = ready - now
+            self._sleep(pause)
+
+    def _left(self, now: float, waited: float) -> None:
+        if self._gap > self._base and now - self._calm_since >= CALM_SECONDS:
+            self._gap = max(self._base, self._gap / 1.5)
+            self._calm_since = now
+        self._next_call = now + self._gap
+        self._calls += 1
+        self._longest = max(self._longest, waited)
+        if now - self._told >= 1800:
+            log.info("eldorado: %d calls in %d min, longest wait %d s, %d rate limits, gap %.1f s", self._calls,
+                     (now - self._told) // 60, self._longest, self._limits, self._gap)
+            self._told, self._calls, self._limits, self._longest = now, 0, 0, 0.0
+
+    def hold(self, seconds) -> None:
+        seconds = DEFAULT_HOLD_SECONDS if seconds is None or seconds <= 0 else seconds
+        with self._lock:
+            now = self._clock()
+            fresh = self._hold_until <= now
+            self._hold_until = max(self._hold_until, now + seconds)
+            if fresh:   # calls already on their way can be refused too; they are one limit, not several
+                self._gap = min(max(SLOWEST_GAP_SECONDS, self._base), self._gap * 1.5)
+                self._calm_since = now
+                self._limits += 1
+        if fresh:
+            log.warning("eldorado: answered 429, every call waits %d s, then one per %.1f s", int(seconds), self._gap)
+
+    @property
+    def holding(self) -> bool:
+        return self._hold_until > self._clock()
+
+
 class MarketApi:
-    """The Eldorado item and currency APIs, with one call gate and its own seller token."""
+    """The Eldorado item and currency APIs, with its own seller token. Every copy should share one CallGate."""
 
     def __init__(self, base_url, client_id, client_secret, transport=urllib_transport,
-                 clock=time.monotonic, sleep=time.sleep):
+                 clock=time.monotonic, sleep=time.sleep, gate=None, patience=NORMAL):
         self.base_url = base_url.rstrip("/")
         self._client_id = client_id
         self._client_secret = client_secret
         self._transport = transport
         self._clock = clock
         self._sleep = sleep
-        self._gate = threading.Lock()
+        self._gate = gate or CallGate(clock, sleep)
+        self._patience = patience
         self._token_lock = threading.Lock()
         self._token = None
         self._token_expires = 0.0
-        self._next_call = 0.0
-        self._hold_until = 0.0
         self._no_product = set()   # offers Eldorado gives no product page, so their list is the filtered listing
 
     # --- pacing ---
 
-    def _pace(self):
-        """Spaces every call out, and waits out a limit Eldorado has announced."""
-        with self._gate:
-            now = self._clock()
-            ready = max(self._next_call, self._hold_until)
-            if ready > now:
-                self._sleep(ready - now)
-            self._next_call = self._clock() + CALL_GAP_SECONDS
-
-    def _hold(self, seconds):
-        seconds = DEFAULT_HOLD_SECONDS if seconds is None or seconds <= 0 else seconds
-        with self._gate:
-            now = self._clock()
-            fresh = self._hold_until <= now
-            self._hold_until = max(self._hold_until, now + seconds)
-        if fresh:
-            log.warning("market: Eldorado answered 429, holding market calls for %d s", int(seconds))
-
     @property
     def holding(self) -> bool:
-        return self._hold_until > self._clock()
+        return self._gate.holding
 
     # --- calls ---
 
@@ -439,12 +494,12 @@ class MarketApi:
         if body is not None:
             data = body.encode() if isinstance(body, str) else body
             headers["Content-Type"] = "application/json"
-        self._pace()
+        self._gate.wait(self._patience if method == "GET" else URGENT)
         try:
             return self._transport(method, self.base_url + path, headers, data)
         except MarketError as error:
             if error.status == 429:
-                self._hold(error.retry_after)
+                self._gate.hold(error.retry_after)
             raise
 
     def _call(self, method, path, body=None, signed=False) -> str:
@@ -459,15 +514,20 @@ class MarketApi:
     def _read(self, path, query, signed) -> dict:
         # A lookup that fails to resolve or drops the connection goes again after a pause: from the host's
         # network that happens a few times an hour, and one such page used to throw away a whole sweep.
-        # Reads only; a write that may have landed is never repeated.
-        for wait in (*READ_RETRY_SECONDS, None):
+        # A 429 goes again too, once the gate lets it: one refused page used to end a whole pass. An urgent
+        # caller hears about it at once instead. Reads only; a write that may have landed is never repeated.
+        waits, limits = list(READ_RETRY_SECONDS), 0
+        while True:
             try:
                 reply = self._call("GET", path + "?" + urllib.parse.urlencode(query), None, signed)
                 break
             except MarketError as error:
-                if error.status != 0 or wait is None:
+                if error.status == 429 and self._patience > URGENT and limits < LIMIT_RETRIES:
+                    limits += 1
+                elif error.status == 0 and waits:
+                    self._sleep(waits.pop(0))
+                else:
                     raise
-                self._sleep(wait)
         try:
             parsed = json.loads(reply or "{}")
         except ValueError as error:

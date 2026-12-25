@@ -1,12 +1,15 @@
 import json
 import os
 import tempfile
+import threading
+import time
 import unittest
 import urllib.parse
 from datetime import datetime, timedelta, timezone
 
 from sellerdesk.config import Settings
-from sellerdesk.market import (BIGGEST_FALL, MAX_PAGES, Listed, MarketApi, MarketError, MarketHub, Offer,
+from sellerdesk.market import (BACKGROUND, BIGGEST_FALL, MAX_PAGES, NORMAL, URGENT, CallGate, Listed, MarketApi,
+                                     MarketError, MarketHub, Offer,
                                      bundle_size, filter_of, new_watched, span_minutes, take, to_listed, to_offer)
 
 NOW = datetime(2026, 11, 10, 12, 0, tzinfo=timezone.utc)
@@ -206,14 +209,67 @@ class Look(unittest.TestCase):
 class Transport(unittest.TestCase):
     def test_calls_are_spaced_and_429_holds(self):
         clock = Clock()
-        replies = [page([]), MarketError("slow", 429, retry_after=30), page([])]
-        market, _ = api({"/api/v1/item-management/offers": replies}, clock)
+        replies = [page([]), MarketError("slow", 429, retry_after=30), page([]), page([])]
+        market, transport = api({"/api/v1/item-management/offers": replies}, clock)
         market.sweep("g", "CustomItem", 1)
+        market.sweep("g", "CustomItem", 1)   # refused once, and goes again after the hold
+        self.assertEqual((len(transport.calls), clock.slept), (3, [1.0, 30]))
+        market.sweep("g", "CustomItem", 1)
+        self.assertEqual(clock.slept, [1.0, 30, 1.5])   # slower after a limit
+
+    def test_an_urgent_read_hears_about_the_limit_at_once(self):
+        clock = Clock()
+        gate = CallGate(clock, clock.sleep)
+        transport = FakeTransport({"/api/v1/item-management/offers": [MarketError("slow", 429)]})
+        desk = MarketApi("https://e", "id", "secret", transport=transport, clock=clock, sleep=clock.sleep, gate=gate, patience=URGENT)
         with self.assertRaises(MarketError):
-            market.sweep("g", "CustomItem", 1)
-        self.assertTrue(market.holding)
-        market.sweep("g", "CustomItem", 1)
-        self.assertEqual(clock.slept, [1.5, 30])
+            desk.sweep("g", "CustomItem", 1)
+        other = MarketApi("https://e", "id", "secret", transport=transport, clock=clock, sleep=clock.sleep, gate=gate)
+        self.assertTrue(other.holding)   # one limit holds everybody
+
+    def test_the_gap_comes_back_after_a_calm_while(self):
+        clock = Clock()
+        gate = CallGate(clock, clock.sleep)
+        for _ in range(9):
+            gate.hold(1)
+            clock.now += 2
+        self.assertEqual(gate._gap, 4.0)
+        for _ in range(9):
+            clock.now += 601
+            gate.wait()
+        self.assertEqual(gate._gap, 1.0)
+
+    def test_callers_leave_one_at_a_time_and_the_urgent_one_first(self):
+        gate, left, lock = CallGate(gap=0.05), [], threading.Lock()
+
+        def call(name, patience):
+            gate.wait(patience)
+            with lock:
+                left.append((name, time.monotonic()))
+        gate.wait()   # takes the free slot, so the rest line up behind it
+        gate._next_call += 0.3
+        threads = [threading.Thread(target=call, args=(name, patience)) for name, patience in
+                   [("shop", BACKGROUND), ("shop", BACKGROUND), ("market", NORMAL), ("market", NORMAL), ("buyer", URGENT)]]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+        self.assertEqual([name for name, _ in left], ["buyer", "market", "market", "shop", "shop"])
+        times = [at for _, at in left]
+        self.assertTrue(all(b - a >= 0.045 for a, b in zip(times, times[1:])), times)
+
+    def test_a_long_wait_beats_a_newer_call(self):
+        gate, left = CallGate(gap=0.05), []
+        gate.wait()
+        gate._next_call += 0.5
+        shop = threading.Thread(target=lambda: (gate.wait(0.2), left.append("shop")))
+        shop.start()
+        time.sleep(0.3)
+        market = threading.Thread(target=lambda: (gate.wait(0.1), left.append("market")))
+        market.start()
+        shop.join(10)
+        market.join(10)
+        self.assertEqual(left, ["shop", "market"])
 
     def test_a_read_that_cannot_reach_eldorado_goes_again(self):
         clock = Clock()

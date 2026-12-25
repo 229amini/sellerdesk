@@ -123,7 +123,7 @@ location ^~ /manager/api/ {
 
 Run `nginx -t`, reload nginx, then enter `https://your-name/manager` as the server address in the Windows app. Set `DASHBOARD_TOKEN` before you publish: without it the server answers 403 to every market and ledger request. The token sits in the app's settings, encrypted with your Windows account.
 
-The market hub calls Eldorado about once every 1.5 seconds while it reads, and holds off for as long as Eldorado asks when it hits the rate limit. Turn it off with `MARKET_ENABLED=false` if you only want alarms.
+Everything the server asks Eldorado for, except the order alarm's own check, goes through one line: one call at a time, a second apart, with your changes and buyers' requests ahead of market reads. When Eldorado answers with its rate limit, the whole line waits for as long as it asks, moves slower for a while, and the refused read goes again. The log says every half hour how many calls went out and how many limits it met. Turn it off with `MARKET_ENABLED=false` if you only want alarms.
 
 ## Where Docker Hub is blocked
 

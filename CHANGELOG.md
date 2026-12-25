@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.34.1
+
+- The server sends its calls to Eldorado through one line, one at a time. The market check, rival shops, auto price, requests and messages each had a line of their own before, and together they ran into Eldorado's rate limit. Your price changes and offers to buyers go first.
+- A read refused by the rate limit goes again after the wait instead of ending the whole market check, so your places on the site stay fresh.
+
 ## 1.34.0
 
 - The offer panel lists the other sellers the way the item's page on Eldorado does. Switch between **Recommended** and **Cheapest first**, and press **Show 10 more** to go further down. Each line has the price, stock, delivery time and rating. With Auto price on, the seller it follows is marked.
