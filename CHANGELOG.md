@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.31.0
+
+- **Price per unit for the fees** on an offer now counts from the moment you save it. Orders placed earlier keep the price the offer had then, settled or not; before, a new price moved every order you hadn't settled. To change an earlier order, set its own price on Finance.
+
 ## 1.30.2
 
 - Stock tab, clearer at a glance. Materials that several offers run short of together now count on the **Over** label ("Over 1 · 1 shared"), in the first tile and on the Stock tab count.

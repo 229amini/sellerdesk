@@ -82,7 +82,7 @@ namespace SellerDesk
         public Dictionary<string, object> SetOrderEach(string orderId, double? each) =>
             Call("PUT", "/api/ledger/each/" + Uri.EscapeDataString(orderId), new Dictionary<string, object> { ["each"] = each });
 
-        /// <summary>A price per unit for every order of one offer; known stamps the offer on older orders.</summary>
+        /// <summary>A price per unit for one offer's orders from now on; known stamps the offer on older orders.</summary>
         public Dictionary<string, object> SetOfferEach(string offerId, double? each, Dictionary<string, object> known) =>
             Call("PUT", "/api/ledger/offer-each/" + Uri.EscapeDataString(offerId),
                 new Dictionary<string, object> { ["each"] = each, ["known"] = known });

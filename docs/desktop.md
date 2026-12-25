@@ -165,7 +165,7 @@ Until you set up fees, a share counts the money after Eldorado's fee. Eldorado's
 
 Open **Fees** next to **Per person** to list the fees you take before you share an order: Eldorado's own cut, your withdrawal cost, your management share, or any other. Each fee has one rate for items and custom requests, and one for currency. Click **Start using fees** once to switch the ledger over. From then on every order pays every fee; set a fee to 0 to stop it.
 
-To count every order of an offer at another price, open the offer on Offers and type the price under **Price per unit for the fees**. Ten guns sold at $1.20 and set to $1.10 pay their fees on $11 and share the rest. Later orders of that offer pick the price up too; orders you already settled keep what you paid.
+To count an offer's orders at another price, open the offer on Offers and type the price under **Price per unit for the fees**. Ten guns sold at $1.20 and set to $1.10 pay their fees on $11 and share the rest. The price counts for orders placed from the moment you save it. Earlier orders keep the price the offer had when they were placed, so changing or clearing it never moves them.
 
 To count one order at its own price, open it on Finance (in **To assign**, or click it in a person's orders) and use the same box there. An order's own price comes before its offer's.
 

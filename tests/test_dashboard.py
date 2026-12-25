@@ -133,7 +133,7 @@ class Dashboard(unittest.TestCase):
         status, ledger = self.call("GET", "/api/ledger")
         self.assertEqual(status, 200)
         self.assertEqual(set(ledger), {"revision", "people", "orders", "payments", "summary", "feeRates", "costs", "buyers",
-                                       "feesOn", "fees", "orderEach", "offerEach"})
+                                       "feesOn", "fees", "orderEach", "offerEach", "offerEachLog"})
         self.assertEqual(ledger["summary"][0]["balance"], 5.5)
 
         fees = [{"id": "manage", "name": "Management", "items": 0.05, "currency": 0.05}]

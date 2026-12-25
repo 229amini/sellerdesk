@@ -480,9 +480,16 @@ const baseOf = l => !l ? 0 : l.base !== undefined && feesOn() ? l.base : l.total
 const soldBy = id => Object.values((ledger() || { orders: {} }).orders).reduce((a, o) => a + baseOf(o) * o.shares.filter(s => s.person === id).reduce((x, s) => x + s.units, 0) / Math.max(1, o.quantity), 0);
 const isEstimate = l => !!l && !feesOn() && !l.frozen && !l.netExact;
 const feePct = rate => fmtPercent(rate * 100) + '%';
-// A price per unit set for an offer, for every order of it; an order's own price (orderEach) comes first.
+// The price per unit an offer has now. Orders count at the one it had when they were placed (offerEachAt), and an
+// order's own price (orderEach) comes first.
 const offerEach = offerId => { const all = ledger() && ledger().offerEach; return all && offerId && all[offerId] != null ? all[offerId] : null; };
-const eachFor = o => { const own = (ledger().orderEach || {})[o.id]; return own != null ? own : offerEach(o.offer); };
+const offerEachLog = offerId => (offerId && ledger() && (ledger().offerEachLog || {})[offerId]) || [];
+const offerEachAt = o => {
+  const log = offerEachLog(o.offer), placed = new Date(o.placed).getTime();
+  if (!log.length || isNaN(placed)) return offerEach(o.offer);
+  return log.reduce((each, e) => (!e.from || Date.parse(e.from) <= placed ? e.each : each), null);
+};
+const eachFor = o => { const own = (ledger().orderEach || {})[o.id]; return own != null ? own : offerEachAt(o); };
 function priced(o) {
   const l = ledgerOrder(o.id);
   if (l && l.pay !== undefined) return { base: l.base, cuts: l.cuts || [], pay: l.pay, frozen: !!l.frozen, estimate: isEstimate(l) };
@@ -772,7 +779,7 @@ function autoBox(o) {
     note);
 }
 
-// A price per unit for every order of this offer, like 1.10 for guns that sell at 1.20. An order's own price
+// A price per unit for this offer's orders from now on, like 1.10 for guns that sell at 1.20. An order's own price
 // (Finance, order panel) still wins. Saved on Enter; blank counts each order at what the buyer paid.
 function offerEachBox(o) {
   if (!feesOn()) return null;
@@ -780,7 +787,7 @@ function offerEachBox(o) {
   return h('label', {}, h('span', {}, 'Price per unit for the fees'),
     h('input', { class: 'cost', 'data-offer-each': o.id, 'data-key': 'offerEach:' + o.id, value: own == null ? '' : String(own),
       placeholder: 'Sale price', inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false',
-      title: 'Every order of this offer is counted at this price per unit when you settle, unless the order has its own. Orders already settled keep their numbers. Press Enter to save, clear it to remove.' }));
+      title: 'Orders placed from now on are counted at this price per unit when you settle. Earlier orders keep the price they had; change one of those on Finance. Press Enter to save, clear it to go back to the sale price.' }));
 }
 
 function bulkPanel() {
@@ -1522,7 +1529,7 @@ function eachBox(o) {
   if (!feesOn()) return null;
   const own = (ledger().orderEach || {})[o.id];
   const frozen = !!(ledgerOrder(o.id) || {}).frozen;
-  const fromOffer = offerEach(o.offer);
+  const fromOffer = offerEachAt(o);
   return h('label', { class: 'field each' }, 'Price per unit for the fees',
     h('input', { 'data-each-order': o.id, 'data-key': 'each:' + o.id, value: own == null ? '' : String(own), disabled: frozen,
       placeholder: fromOffer != null ? `${eachText(fromOffer)}, set on the offer` : `${eachText((Number(o.amount) || 0) / Math.max(1, o.quantity))}, what the buyer paid`,

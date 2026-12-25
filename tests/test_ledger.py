@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 
-from sellerdesk.ledger import Conflict, Ledger, NotFound, fee_rates, parse_sales
+from sellerdesk.ledger import Conflict, Ledger, NotFound, fee_rates, parse_moment, parse_sales
 
 CSV_HEAD = "﻿Order Date,Description,Amount $,Seller Fees $,Net Income $,Category\n"
 
@@ -167,7 +167,7 @@ class LedgerTests(unittest.TestCase):
             self.assertEqual(json.load(file)["revision"], 2)
         again = Ledger(self.path)
         self.assertEqual([p["name"] for p in again.snapshot()["people"]], ["Ann", "Bob"])
-        self.assertEqual(set(again.snapshot()), {"revision", "people", "orders", "payments", "summary", "feeRates", "costs", "buyers", "feesOn", "fees", "orderEach", "offerEach"})
+        self.assertEqual(set(again.snapshot()), {"revision", "people", "orders", "payments", "summary", "feeRates", "costs", "buyers", "feesOn", "fees", "orderEach", "offerEach", "offerEachLog"})
 
     def test_missing_shares_is_refused(self):
         self.ledger.put_order("o1", order(shares=[{"person": self.ann["id"], "units": 1}]))
@@ -343,22 +343,62 @@ class FeeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.ledger.set_order_each("o1", {"each": bad})
 
-    def test_price_per_unit_for_an_offer(self):
+    def gun(self, order_id, placed, **extra):
+        self.put(order_id, **{"total": 12.0, "quantity": 10, "offer": "gun", "placed": placed, **extra})
+
+    def price(self, each, when, **extra):
+        self.ledger.set_offer_each("gun", {"each": each, **extra}, now=parse_moment(when))
+
+    def bases(self, *ids):
+        return [self.stored(i)["base"] for i in ids]
+
+    def test_offer_price_counts_from_the_day_it_is_set(self):
         self.ledger.set_fees({"fees": FEES})
-        self.put("o1", total=12.0, quantity=10, offer="gun")
-        self.put("o2", total=24.0, quantity=20, offer="gun")
-        self.put("o3", total=12.0, quantity=10, offer="other")
-        self.put("o4", total=12.0, quantity=10, offer="")   # an older order the desktop knows the offer of
-        self.ledger.set_offer_each("gun", {"each": 1.1, "known": {"o4": {"offer": "gun"}}})
-        self.assertEqual([self.stored(i)["base"] for i in ("o1", "o2", "o3", "o4")], [11.0, 22.0, 12.0, 11.0])
-        self.ledger.set_order_each("o2", {"each": 1.0})       # the order's own price wins
-        self.assertEqual(self.stored("o2")["base"], 20.0)
-        self.put("o5", total=6.0, quantity=5, offer="gun")    # later orders pick it up too
-        self.assertEqual(self.stored("o5")["base"], 5.5)
-        self.ledger.set_offer_each("gun", {"each": None})
-        self.assertEqual((self.stored("o1")["base"], self.stored("o2")["base"]), (12.0, 20.0))
+        self.gun("o1", "2026-11-01T10:00:00Z")
+        self.price(1.1, "2026-11-02T10:00:00Z")
+        self.gun("o2", "2026-11-03T10:00:00Z")
+        self.gun("other", "2026-11-03T10:00:00Z", offer="other")
+        self.assertEqual(self.bases("o1", "o2", "other"), [12.0, 11.0, 12.0])
+        self.price(1.0, "2026-11-04T10:00:00Z")
+        self.gun("o3", "2026-11-04T10:00:00Z")               # the very moment counts as new
+        self.gun("late", "2026-11-03T12:00:00Z")             # assigned after the change, placed before it
+        self.gun("zone", "2026-11-04T13:00:00+03:30")        # 09:30 UTC, still before the change
+        self.assertEqual(self.bases("o1", "o2", "o3", "late", "zone"), [12.0, 11.0, 10.0, 11.0, 11.0])
+        self.price(None, "2026-11-05T10:00:00Z")             # cleared: the sale price again, from now on
+        self.gun("o4", "2026-11-06T10:00:00Z")
+        self.assertEqual(self.bases("o1", "o2", "o3", "o4"), [12.0, 11.0, 10.0, 12.0])
+        self.ledger.set_order_each("o2", {"each": 0.9})      # the order's own price wins
+        self.assertEqual(self.bases("o2"), [9.0])
+        self.ledger = Ledger(self.path)                      # kept over a restart
+        self.assertEqual(self.bases("o1", "o2", "o3", "o4"), [12.0, 9.0, 10.0, 12.0])
         with self.assertRaises(ValueError):
             self.ledger.set_offer_each("gun", {"each": 0})
+
+    def test_offer_price_from_before_the_history(self):
+        self.ledger.set_fees({"fees": FEES})
+        self.gun("o1", "2026-11-01T10:00:00Z")
+        self.gun("o2", "2026-11-01T10:00:00Z", offer="")     # an older order the desktop knows the offer of
+        data = json.load(open(self.path, encoding="utf-8"))
+        data["offerEach"] = {"gun": 1.1}                     # saved by 1.30: it counted for every order
+        del data["offerEachLog"]
+        json.dump(data, open(self.path, "w", encoding="utf-8"))
+        self.ledger = Ledger(self.path)
+        self.assertEqual(self.bases("o1"), [11.0])
+        self.price(1.1, "2026-11-02T10:00:00Z")              # the same price again changes nothing
+        self.assertEqual(self.ledger.snapshot()["offerEachLog"], {})
+        self.price(1.0, "2026-11-02T10:00:00Z", known={"o2": {"offer": "gun"}})
+        self.gun("o3", "2026-11-03T10:00:00Z")
+        self.assertEqual(self.bases("o1", "o2", "o3"), [11.0, 11.0, 10.0])
+
+    def test_removed_settlement_goes_back_to_the_price_of_its_time(self):
+        self.ledger.set_fees({"fees": FEES})
+        self.price(1.1, "2026-11-01T00:00:00Z")
+        self.gun("o1", "2026-11-02T10:00:00Z")
+        payment = self.ledger.add_payment({"person": self.ann, "amount": 8.58, "date": "2026-11-03",
+                                           "from": "2026-11-02", "until": "2026-11-02", "tz": 0})[0]
+        self.price(1.0, "2026-11-04T00:00:00Z")
+        self.ledger.delete_payment(payment["id"])
+        self.assertEqual(self.bases("o1"), [11.0])
 
     def test_settled_orders_keep_their_numbers(self):
         self.put("o1", placed="2026-11-01T22:00:00Z")   # 2 Nov in Tehran (+3:30)

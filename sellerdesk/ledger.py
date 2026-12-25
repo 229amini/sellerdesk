@@ -139,6 +139,15 @@ def _valid_fee(fee) -> bool:
             and _is_units(fee.get("items")) and _is_units(fee.get("currency")))
 
 
+def _valid_each_log(entries) -> bool:
+    try:
+        return bool(entries) and isinstance(entries, list) and all(
+            (e["each"] is None or _is_units(e["each"])) and (e["from"] == "" or parse_moment(e["from"]))
+            for e in entries)
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
 def _string(value, name: str, required=False) -> str:
     if value is None:
         value = ""
@@ -248,11 +257,12 @@ class Ledger:
         # costs: what one sold unit of an offer costs you, by offer id. buyers: your notes, by lower-cased name.
         # feesOn: False keeps the old rule (people share the order's net after Eldorado's fee). Once fees are
         # saved, every order pays every fee: its share base is its total (or units times a price per unit: the
-        # order's own in orderEach, by order id, else its offer's in offerEach, by offer id) less each fee's rate
-        # for items or currency.
+        # order's own in orderEach, by order id, else the one its offer had when the order was placed) less each
+        # fee's rate for items or currency. offerEach is each offer's price now, by offer id; offerEachLog is
+        # its history, oldest first: {"from": UTC time, "each": price or None}, where from "" means always.
         return {"revision": 0, "people": [], "orders": {}, "payments": [], "feeRates": dict(FALLBACK_FEES),
                 "costs": {}, "buyers": {}, "feesOn": False, "fees": copy.deepcopy(DEFAULT_FEES),
-                "orderEach": {}, "offerEach": {}}
+                "orderEach": {}, "offerEach": {}, "offerEachLog": {}}
 
     def _load(self) -> dict:
         data = self._empty()
@@ -282,7 +292,8 @@ class Ledger:
             dropped += len(data[key]) - len(kept)
             data[key] = kept
         for part, valid in (("orders", _valid_order), ("costs", _valid_cost), ("buyers", _valid_buyer),
-                            ("orderEach", _is_units), ("offerEach", _is_units)):
+                            ("orderEach", _is_units), ("offerEach", _is_units),
+                            ("offerEachLog", _valid_each_log)):
             for key in [key for key, item in data[part].items() if not valid(item)]:
                 data[part].pop(key)
                 dropped += 1
@@ -337,7 +348,8 @@ class Ledger:
         return {"revision": data["revision"], "people": data["people"], "orders": data["orders"],
                 "payments": data["payments"], "summary": self._summary(data), "feeRates": data["feeRates"],
                 "costs": data["costs"], "buyers": data["buyers"], "feesOn": data["feesOn"], "fees": data["fees"],
-                "orderEach": data["orderEach"], "offerEach": data["offerEach"]}
+                "orderEach": data["orderEach"], "offerEach": data["offerEach"],
+                "offerEachLog": data["offerEachLog"]}
 
     def summary(self) -> list[dict]:
         with self._lock:
@@ -538,13 +550,23 @@ class Ledger:
 
         return self._change(edit)
 
-    def set_offer_each(self, offer_id: str, body: dict) -> tuple[dict, int]:
-        """A price per unit for every order of one offer; an order's own price still wins. Null forgets it."""
+    def set_offer_each(self, offer_id: str, body: dict, now: datetime | None = None) -> tuple[dict, int]:
+        """A price per unit for the offer's orders placed from now on; an order's own price still wins.
+
+        Orders placed before keep the price the offer had then. Null goes back to the sale price from now on.
+        """
         offer_id = _string(offer_id, "offer", required=True)[:100]
         each = _each(body.get("each"))
 
         def edit(data):
-            self._stamp(data, body.get("known"))   # older orders need their offer id to pick the price up
+            self._stamp(data, body.get("known"))   # older orders need their offer id to keep the price they had
+            before = data["offerEach"].get(offer_id)
+            if each == before:
+                return {"offer": offer_id, "each": each}
+            # A price set before the history was kept counted for every order, so it stays the first entry.
+            entries = data["offerEachLog"].setdefault(offer_id, [{"from": "", "each": before}])
+            moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+            entries.append({"from": moment.isoformat(timespec="milliseconds").replace("+00:00", "Z"), "each": each})
             if each is None:
                 data["offerEach"].pop(offer_id, None)
             else:
@@ -552,6 +574,25 @@ class Ledger:
             return {"offer": offer_id, "each": each}
 
         return self._change(edit)
+
+    @staticmethod
+    def _offer_each(data: dict, order: dict) -> float | None:
+        """The price per unit the order's offer had when the order was placed."""
+        offer = order.get("offer")
+        if not offer:
+            return None
+        entries = data["offerEachLog"].get(offer)
+        if not entries:
+            return data["offerEach"].get(offer)
+        try:
+            placed = parse_moment(order["placed"])
+        except (ValueError, KeyError, AttributeError):
+            return data["offerEach"].get(offer)
+        each = None
+        for entry in entries:
+            if entry["from"] == "" or parse_moment(entry["from"]) <= placed:
+                each = entry["each"]
+        return each
 
     @classmethod
     def _reprice(cls, data: dict) -> None:
@@ -573,8 +614,8 @@ class Ledger:
                 continue
             quantity = order.get("quantity") or 0
             each = data["orderEach"].get(order_id)
-            if each is None and order.get("offer"):
-                each = data["offerEach"].get(order["offer"])
+            if each is None:
+                each = cls._offer_each(data, order)
             base = each * quantity if each is not None and quantity > 0 else total
             group = "currency" if fee_group(order.get("category", "")) == "Currency" else "items"
             cuts = []
