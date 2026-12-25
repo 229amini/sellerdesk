@@ -35,6 +35,7 @@ class Alert:
     window: float | None = None     # delivery window in seconds
     headline: str | None = None     # the title without the time left, which goes stale
     event: str | None = None        # the Eldorado notification event a notice came from
+    team: dict | None = None        # {"item", "quantity"} when this order also rings your team
 
 
 class Channel:
@@ -224,6 +225,13 @@ class Pushover(Channel):
                        data=urllib.parse.urlencode(fields))
 
 
+def is_claim(claim) -> bool:
+    if not isinstance(claim, dict) or not claim.get("key") or not isinstance(claim.get("at"), (int, float)):
+        return False
+    member = claim.get("member")
+    return member is None or isinstance(member, dict) and member.get("id") is not None
+
+
 class Webhook(Channel):
     """POST each alert as JSON to your own alert server. It handles repeats, so SellerDesk sends only changes."""
 
@@ -234,8 +242,9 @@ class Webhook(Channel):
         self.url = url
         self.headers = {"Authorization": f"Bearer {token}"} if token else {}
         self.transport = transport
-        self.answered_since = time.time()   # Unix seconds; same clock as the alert server, within a few seconds
+        self.started = self.answered_since = time.time()   # same clock as the alert server, within a few seconds
         self.reads_answers = True           # False once the server says it has no answers endpoint
+        self.team = None                    # Team, which keeps the claims; set with use_team
 
     def send(self, alert):
         if alert.level < 3 or alert.headline == "Deliver soon":
@@ -252,6 +261,8 @@ class Webhook(Channel):
             message["category"] = kind
         if alert.event:
             message["event"] = alert.event
+        if alert.team:
+            message["team"] = alert.team
         self.transport("POST", self.url, headers=self.headers, json_body=message)
 
     def closed(self, order_id):
@@ -260,11 +271,30 @@ class Webhook(Channel):
     def acked(self, order_id):
         self.transport("POST", self.url, headers=self.headers, json_body={"key": order_id, "answered": True})
 
+    def use_team(self, team):
+        """Claims made while SellerDesk was off count too, so reading goes on from where the last run stopped."""
+        self.team = team
+        if not team.since:
+            team.receive([], self.answered_since)
+        self.answered_since = team.since
+
+    def members(self) -> list[dict] | None:
+        """Who can take team orders: [{"id", "name"}]. None when the alert server has no teams."""
+        try:
+            raw = self.transport("GET", f"{self.url.rstrip('/')}/team", headers=self.headers, timeout=10)
+        except HttpError as error:
+            if error.status in (404, 405):
+                return None
+            raise
+        return [{"id": str(m["id"]), "name": str(m.get("name") or m["id"])}
+                for m in json.loads(raw or "{}").get("members") or [] if isinstance(m, dict) and m.get("id") is not None]
+
     def poll_acks(self):
         """Orders answered on the alert server's own apps: GET <events url>/answers?since=<its clock>.
 
         Answers from before SellerDesk started don't count. A server without the endpoint (404/405) is asked
-        once and then left alone.
+        once and then left alone. An alert server with teams also sends claims: who took an order, or gave it
+        back. Those are saved before `since` moves on, so a failed save reads them again.
         """
         if not self.reads_answers:
             return set()
@@ -276,9 +306,15 @@ class Webhook(Channel):
                 self.reads_answers = False
                 return set()
             raise
-        answers = json.loads(raw or "{}").get("answers") or []
-        self.answered_since = max([self.answered_since] + [float(a.get("at") or 0) for a in answers])
-        return {str(a["key"]) for a in answers if a.get("key")}
+        reply = json.loads(raw or "{}")
+        answers = reply.get("answers") or []
+        claims = [c for c in reply.get("claims") or [] if is_claim(c)] if self.team else []
+        newest = max([self.answered_since] + [float(a.get("at") or 0) for a in answers + claims])
+        if self.team and newest > self.answered_since:
+            self.team.receive(claims, newest)
+        self.answered_since = newest
+        return ({str(a["key"]) for a in answers if a.get("key") and float(a.get("at") or 0) > self.started}
+                | {str(c["key"]) for c in claims if c.get("member")})
 
 
 def build_channels(settings: Settings) -> list[Channel]:

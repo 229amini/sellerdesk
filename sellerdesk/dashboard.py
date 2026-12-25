@@ -33,7 +33,7 @@ class BadRequest(Exception):
 
 
 def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=None, rivals=None, thanks=None,
-                 autoprice=None, stock=None):
+                 autoprice=None, stock=None, team=None):
     class Handler(BaseHTTPRequestHandler):
         server_version = "SellerDesk"
         timeout = REQUEST_TIMEOUT
@@ -199,6 +199,13 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
                     self._error(404, "auto price is turned off on the server")
                 else:
                     self._json(200, autoprice.view())
+            elif path == "/api/team":
+                if not self._shared():
+                    return
+                if not self._authorized():
+                    self._send(401, b'{"error":"token required"}')
+                else:
+                    self._team(lambda: team.view())
             elif path == "/api/rivals":
                 if not self._shared():
                     return
@@ -289,7 +296,13 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
             starred = re.fullmatch(r"/api/rivals/sellers/([^/]+)/starred", self._path)
             auto = re.fullmatch(r"/api/autoprice/([\w-]+)", self._path)
             link = re.fullmatch(r"/api/stock/links/([\w-]+)", self._path)
-            if link:
+            ring = re.fullmatch(r"/api/team/offers/([\w-]+)", self._path)
+            member = re.fullmatch(r"/api/team/members/([\w-]+)", self._path)
+            if ring:
+                self._team(lambda: team.set_offer(ring.group(1), self._body()))
+            elif member:
+                self._team(lambda: team.set_person(member.group(1), self._body()))
+            elif link:
                 if not self._shared():
                     return
                 if stock is None:
@@ -385,6 +398,27 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
             status = g2g.receive(self.headers.get("g2g-signature", ""), self.headers.get("g2g-timestamp", ""), raw)
             self._send(status, b'{"ok":true}' if status == 200 else b'{"error":"refused"}')
 
+        def _team(self, answer):
+            if not self._shared():
+                return
+            view = None
+            try:
+                view = answer() if team else None
+            except ValueError as error:
+                self._error(400, str(error))
+                return
+            except BadRequest as error:
+                self._error(error.status, str(error))
+                return
+            except Exception as error:
+                log.exception("team action failed: %s", error)
+                self._error(500, "the team settings could not be saved")
+                return
+            if view is None:
+                self._error(404, "your alert server has no teams; see docs/channels.md")
+            else:
+                self._json(200, view)
+
         def _desk(self, change, body=True):
             """One request desk action; Eldorado's own refusal goes back to the app word for word."""
             if not self._shared():
@@ -459,9 +493,9 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
 
 
 def start(engine, host: str, port: int, token: str, market=None, ledger=None, g2g=None,
-          desk=None, rivals=None, thanks=None, autoprice=None, stock=None) -> ThreadingHTTPServer:
+          desk=None, rivals=None, thanks=None, autoprice=None, stock=None, team=None) -> ThreadingHTTPServer:
     server = ThreadingHTTPServer((host, port), make_handler(engine, token, market, ledger, g2g, desk, rivals, thanks,
-                                                            autoprice, stock))
+                                                            autoprice, stock, team))
     threading.Thread(target=server.serve_forever, daemon=True, name="dashboard").start()
     if not token:
         log.warning("DASHBOARD_TOKEN is empty: keep port %s bound to localhost; the market and finance API "

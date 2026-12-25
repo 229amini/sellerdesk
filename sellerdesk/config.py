@@ -76,6 +76,8 @@ class Settings:
     stock_dir: str = ""                # inventory files, one per game account (docs/stock.md); empty turns Stock off
     stock_file: str = "/data/stock.json"
 
+    team_file: str = "/data/team.json"
+
     @classmethod
     def from_env(cls, env=None) -> "Settings":
         env = os.environ if env is None else env
@@ -135,4 +137,5 @@ class Settings:
             thanks_file=get("THANKS_FILE") or os.path.join(os.path.dirname(state_file), "thanks.json"),
             stock_dir=get("STOCK_DIR"),
             stock_file=get("STOCK_FILE") or os.path.join(os.path.dirname(state_file), "stock.json"),
+            team_file=get("TEAM_FILE") or os.path.join(os.path.dirname(state_file), "team.json"),
         )

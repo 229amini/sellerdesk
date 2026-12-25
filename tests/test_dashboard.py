@@ -8,6 +8,7 @@ import unittest
 from sellerdesk import dashboard
 from sellerdesk.ledger import Ledger
 from sellerdesk.market import empty_snapshot
+from sellerdesk.team import Team
 
 
 class FakeEngine:
@@ -102,6 +103,24 @@ class Dashboard(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/handover/o1/done", manager=False)[0], 401)
         self.assertEqual(self.call("POST", "/api/handover/o1/done"), (200, {"minutes": 10, "orders": []}))
         self.assertEqual(self.call("POST", "/api/handover/o1/done")[0], 404)
+
+    def test_team_routes(self):
+        self.assertEqual(self.call("GET", "/api/team", token="")[0], 401)
+        self.assertEqual(self.call("GET", "/api/team")[0], 404)     # no alert server, or one without teams
+        path = os.path.join(self.dir.name, "team.json")
+        team = Team(path, self.ledger, lambda: [{"id": "7", "name": "Sam"}])
+        server = dashboard.start(self.engine, "127.0.0.1", 0, "sekrit", ledger=self.ledger, team=team)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.port = server.server_address[1]
+        ann = self.ledger.add_person("Ann")[0]["id"]
+        self.assertEqual(self.call("PUT", "/api/team/offers/a-1", {"on": True}, manager=False)[0], 401)
+        self.assertEqual(self.call("PUT", "/api/team/offers/a-1", {"on": True})[1]["offers"], ["a-1"])
+        self.assertEqual(self.call("PUT", "/api/team/offers/a-1", {})[0], 400)
+        self.assertEqual(self.call("PUT", "/api/team/members/7", {"person": "ghost"})[0], 400)
+        self.assertEqual(self.call("PUT", "/api/team/members/7", {"person": ann})[1]["members"],
+                         [{"id": "7", "name": "Sam", "person": ann}])
+        self.assertEqual(self.call("GET", "/api/team")[1]["offers"], ["a-1"])
 
     def test_market(self):
         status, reply = self.call("GET", "/api/market")

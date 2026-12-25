@@ -161,6 +161,8 @@
       orders: [{ orderId: 'o1', item: 'Plasma Core', plan: [['Main', 12]], short: 0, text: 'From Main 12', closed: null }],
       names: ['coins', 'Arc Rifle IV', 'Copper Coil', 'Motion Core', 'Night Visor', 'Plasma Core', 'Pressure Regulator'],
     } },
+    team: { ready: true, note: '', noteFor: '', busy: false, data: { offers: ['5'], problem: '',
+      members: [{ id: '1', name: 'Owner', person: null }, { id: '7', name: 'Sam', person: 'p1' }, { id: '8', name: 'Kim', person: null }] } },
     autoprice: { ready: true, note: '', noteFor: '', busy: false, data: {
       minutes: 30, checked: new Date(Date.now() - 4 * 60000).toISOString(), problem: null,
       rules: { '5': { on: true, floor: 0.3, big: null, title: 'Plasma Core' } },
@@ -350,6 +352,12 @@
       if (r.matched && r.real === null) { r.real = 2; r.free = { Main: 1, Alt: 1, Farm: 0 }; }
       state.stock.note = r.linked ? 'Saved. Orders for this offer now count these items.' : 'Back to matching by the item name.'; state.stock.noteFor = data.offer;
     }
+    if (type === 'teamOffer') {
+      const t = state.team;
+      t.data.offers = t.data.offers.filter(x => x !== data.offer).concat(data.on === '1' ? [data.offer] : []);
+      t.note = data.on === '1' ? 'New orders for this offer ring your team.' : 'Orders for this offer ring only you.'; t.noteFor = data.offer;
+    }
+    if (type === 'teamPerson') { state.team.data.members.find(m => m.id === data.member).person = data.person || null; state.team.note = 'Saved'; state.team.noteFor = ''; }
     if (type === 'autoSet') {
       const a = state.autoprice, rule = a.data.rules[data.offer] = a.data.rules[data.offer] || { on: false, title: data.title };
       if (data.field === 'on') rule.on = data.value === '1';

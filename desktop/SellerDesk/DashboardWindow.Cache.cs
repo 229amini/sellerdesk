@@ -24,6 +24,7 @@ namespace SellerDesk
         private static readonly Dictionary<string, string> Blocks = new Dictionary<string, string>
         {
             ["finance"] = "ledger", ["requests"] = "data", ["rivals"] = "data", ["autoprice"] = "data", ["stock"] = "data",
+            ["team"] = "data",
         };
 
         // Messages that must not go out while the page still shows the last run's copy of these sections.
@@ -36,6 +37,7 @@ namespace SellerDesk
             ["addPerson"] = new[] { "finance" }, ["editPerson"] = new[] { "finance" }, ["orderEach"] = new[] { "finance" },
             ["deletePayment"] = new[] { "finance" }, ["setCost"] = new[] { "finance" }, ["buyerNote"] = new[] { "finance" },
             ["handoverDone"] = new[] { "handover" }, ["autoSet"] = new[] { "autoprice" }, ["stockLink"] = new[] { "stock" },
+            ["teamOffer"] = new[] { "team" }, ["teamPerson"] = new[] { "team", "finance" },
             ["reqSettings"] = new[] { "requests" }, ["reqTry"] = new[] { "requests" }, ["reqOffer"] = new[] { "requests" },
             ["reqWithdraw"] = new[] { "requests" }, ["reqHide"] = new[] { "requests" }, ["reqSkip"] = new[] { "requests" },
             ["rivAdd"] = new[] { "rivals" }, ["rivStar"] = new[] { "rivals" }, ["rivRemove"] = new[] { "rivals" },
@@ -64,6 +66,7 @@ namespace SellerDesk
                 case "rivals": return rivalsData != null;
                 case "autoprice": return autoData != null;
                 case "stock": return stockData != null || stockOff;
+                case "team": return teamData != null || teamOff;
                 default: return true;
             }
         }
@@ -214,6 +217,7 @@ namespace SellerDesk
             Put("rivals", () => rivalsData);
             Put("autoprice", () => autoData);
             Put("stock", () => stockData);
+            Put("team", () => teamData);
             return fresh ? view : null;
         }
 

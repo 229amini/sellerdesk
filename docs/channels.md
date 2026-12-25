@@ -77,6 +77,16 @@ When the order closes, SellerDesk posts `{"key": "...", "resolved": true}`. When
 
 Answers can also flow the other way. If your server answers `GET <WEBHOOK_URL>/answers?since=<unix seconds>` with `{"answers": [{"key": "...", "at": 1793976194.0}]}`, SellerDesk reads it on every poll and treats each key as Got it. A 404 there switches the check off until the next restart.
 
+### Team orders
+
+Your alert server can ring other people for the orders you choose, and tell SellerDesk who took each one. Three additions make that work, all with the same token:
+
+- `GET <WEBHOOK_URL>/team` answers `{"members": [{"id": 7, "name": "Sam"}]}`. Keep each `id` stable; names can change. On a 404 the app hides everything about teams.
+- When you turn on **Ring the team** for an offer, each alert for its orders carries `"team": {"item": "1M Coins", "quantity": 3}`. Show members those two values. `title`, `body` and `link` are for you: they hold the price, the buyer's name and the order page.
+- The `/answers` reply gains `"claims": [{"key": "<order id>", "member": {"id": 7, "name": "Sam"}, "at": 1793976194.0}]`, with each order's latest claim after `since`. Send `"member": null` when someone gives the order back.
+
+SellerDesk treats a claim as Got it and gives the order to the member's person in Finance. It keeps `since` on disk, so it also reads the claims made while it was off. Request orders never carry `team`, because their title holds the buyer's own words.
+
 ## Write your own channel
 
 Add a class to `sellerdesk/channels.py`, then register it in `build_channels()`. This one posts to Slack:

@@ -150,6 +150,16 @@ namespace SellerDesk
         public Dictionary<string, object> SetAutoPrice(string offerId, Dictionary<string, object> change) =>
             Call("PUT", "/api/autoprice/" + Uri.EscapeDataString(offerId), change);
 
+        /// <summary>Offers whose orders ring your team, and each member's Finance person: {offers, members: [{id, name, person}], problem}.</summary>
+        public Dictionary<string, object> Team() => Call("GET", "/api/team", null);
+
+        public Dictionary<string, object> SetTeamOffer(string offerId, bool on) =>
+            Call("PUT", "/api/team/offers/" + Uri.EscapeDataString(offerId), new Dictionary<string, object> { ["on"] = on });
+
+        /// <summary>person null: the member's orders stay under To assign.</summary>
+        public Dictionary<string, object> SetTeamPerson(string memberId, string person) =>
+            Call("PUT", "/api/team/members/" + Uri.EscapeDataString(memberId), new Dictionary<string, object> { ["person"] = person });
+
         /// <summary>Game-account inventories next to your offers, and which account gives each open order.</summary>
         public Dictionary<string, object> Stock() => Call("GET", "/api/stock", null);
 

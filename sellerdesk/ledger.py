@@ -35,6 +35,7 @@ MAX_AMOUNT = 1e9
 MAX_UNITS = 10_000_000_000
 MAX_NOTE = 300
 MAX_FEES = 12
+KEEP_CLAIMS = 1000     # team claims remembered, so one read twice changes nothing
 MONEY_DIGITS = 4       # an order's fee cuts and the amount shared, before the balance rounds to cents
 # The fees a new ledger starts with once you open Fees; rates are parts of one (0.15 is 15%).
 DEFAULT_FEES = [
@@ -137,6 +138,10 @@ def _valid_payment(payment) -> bool:
 def _valid_fee(fee) -> bool:
     return (isinstance(fee, dict) and isinstance(fee.get("id"), str) and isinstance(fee.get("name"), str)
             and _is_units(fee.get("items")) and _is_units(fee.get("currency")))
+
+
+def _valid_claim(claim) -> bool:
+    return isinstance(claim, dict) and _is_units(claim.get("at"))
 
 
 def _valid_each_log(entries) -> bool:
@@ -260,9 +265,10 @@ class Ledger:
         # order's own in orderEach, by order id, else the one its offer had when the order was placed) less each
         # fee's rate for items or currency. offerEach is each offer's price now, by offer id; offerEachLog is
         # its history, oldest first: {"from": UTC time, "each": price or None}, where from "" means always.
+        # claims: the last team claim used for an order (see apply_claim), by order id.
         return {"revision": 0, "people": [], "orders": {}, "payments": [], "feeRates": dict(FALLBACK_FEES),
                 "costs": {}, "buyers": {}, "feesOn": False, "fees": copy.deepcopy(DEFAULT_FEES),
-                "orderEach": {}, "offerEach": {}, "offerEachLog": {}}
+                "orderEach": {}, "offerEach": {}, "offerEachLog": {}, "claims": {}}
 
     def _load(self) -> dict:
         data = self._empty()
@@ -293,7 +299,7 @@ class Ledger:
             data[key] = kept
         for part, valid in (("orders", _valid_order), ("costs", _valid_cost), ("buyers", _valid_buyer),
                             ("orderEach", _is_units), ("offerEach", _is_units),
-                            ("offerEachLog", _valid_each_log)):
+                            ("offerEachLog", _valid_each_log), ("claims", _valid_claim)):
             for key in [key for key, item in data[part].items() if not valid(item)]:
                 data[part].pop(key)
                 dropped += 1
@@ -628,17 +634,28 @@ class Ledger:
             order["pay"] = max(0.0, round(base - sum(c["amount"] for c in cuts), MONEY_DIGITS))
 
     @staticmethod
-    def _freeze(data: dict, payment: dict, tz: int) -> None:
-        """Hold the numbers of the person's orders on the settled days (the paying PC's calendar days)."""
-        shift = timedelta(minutes=tz or 0)
+    def _covers(payment: dict, order: dict, tz: int) -> bool:
+        """The settlement pays for this order: its person has a share, and it was placed on the settled days
+        (the paying PC's calendar days)."""
+        if not any(s["person"] == payment["person"] for s in order.get("shares") or []):
+            return False
+        try:
+            day = (parse_moment(order["placed"]) + timedelta(minutes=tz or 0)).date().isoformat()
+        except (ValueError, KeyError, AttributeError):
+            return False
+        return payment["from"] <= day <= payment["until"]
+
+    @classmethod
+    def _settled(cls, data: dict, order: dict) -> bool:
+        # Before fees are on, a settlement doesn't freeze its orders, so the payments count too.
+        return bool(order.get("frozen")) or any(
+            p.get("from") and p.get("until") and cls._covers(p, order, p.get("tz", 0)) for p in data["payments"])
+
+    @classmethod
+    def _freeze(cls, data: dict, payment: dict, tz: int) -> None:
+        """Hold the numbers of the person's orders on the settled days."""
         for order in data["orders"].values():
-            if not any(s["person"] == payment["person"] for s in order.get("shares") or []):
-                continue
-            try:
-                day = (parse_moment(order["placed"]) + shift).date().isoformat()
-            except (ValueError, KeyError, AttributeError):
-                continue
-            if payment["from"] <= day <= payment["until"]:
+            if cls._covers(payment, order, tz):
                 order["frozen"] = True
                 by = order.setdefault("frozenBy", [])
                 if payment["id"] not in by:
@@ -665,6 +682,12 @@ class Ledger:
 
             return self._change(remove)
 
+        order = self._order(body)
+        return self._change(lambda data: self._store(data, order_id, order, expect))
+
+    @staticmethod
+    def _order(body: dict) -> dict:
+        """A ledger order from what the caller knows of it, with its shares checked."""
         placed = _string(body.get("placed"), "placed", required=True)
         try:
             parse_moment(placed)
@@ -688,7 +711,7 @@ class Ledger:
         if body.get("request") is True:
             order["request"] = True
         seen = set()
-        for share in shares_in:
+        for share in body["shares"]:
             if not isinstance(share, dict):
                 raise ValueError("each share needs person and units")
             person = _string(share.get("person"), "share person", required=True)
@@ -702,31 +725,80 @@ class Ledger:
         if sum(s["units"] for s in order["shares"]) > quantity + UNIT_SLACK:
             raise ValueError(f"shares add up to more than the order's {quantity} units")
 
-        def edit(data):
-            known = {p["id"] for p in data["people"]}
-            for share in order["shares"]:
-                if share["person"] not in known:
-                    raise ValueError(f"no person {share['person']}")
-            old = data["orders"].get(order_id)
-            _check((old or {}).get("changed"), expect)
-            order["changed"] = int(data.get("revision", 0)) + 1
-            same_sale = (old and old.get("netExact") and abs(old.get("total", 0) - order["total"]) < 1e-9
-                         and fee_group(old.get("category", "")) == fee_group(order["category"]))
-            if same_sale:
-                order["net"], order["netExact"] = old["net"], True
-            else:
-                order["net"] = self._estimate(order, data.get("feeRates") or FALLBACK_FEES)
-            if old and not order["offer"] and old.get("offer"):
-                order["offer"] = old["offer"]
-            # A settled order keeps what it was settled with, whatever is saved over it.
-            if old and old.get("frozen"):
-                for key in ("frozen", "frozenBy", "base", "cuts", "pay"):
-                    if key in old:
-                        order[key] = old[key]
-            data["orders"][order_id] = order
-            return dict(order)
+        return order
 
-        return self._change(edit)
+    @classmethod
+    def _store(cls, data: dict, order_id: str, order: dict, expect: int | None = None) -> dict:
+        known = {p["id"] for p in data["people"]}
+        for share in order["shares"]:
+            if share["person"] not in known:
+                raise ValueError(f"no person {share['person']}")
+        old = data["orders"].get(order_id)
+        _check((old or {}).get("changed"), expect)
+        order["changed"] = int(data.get("revision", 0)) + 1
+        same_sale = (old and old.get("netExact") and abs(old.get("total", 0) - order["total"]) < 1e-9
+                     and fee_group(old.get("category", "")) == fee_group(order["category"]))
+        if same_sale:
+            order["net"], order["netExact"] = old["net"], True
+        else:
+            order["net"] = cls._estimate(order, data.get("feeRates") or FALLBACK_FEES)
+        if old and not order["offer"] and old.get("offer"):
+            order["offer"] = old["offer"]
+        # A settled order keeps what it was settled with, whatever is saved over it.
+        if old and old.get("frozen"):
+            for key in ("frozen", "frozenBy", "base", "cuts", "pay"):
+                if key in old:
+                    order[key] = old[key]
+        data["orders"][order_id] = order
+        return dict(order)
+
+    # ---------- team claims ----------
+
+    def has_person(self, person_id: str) -> bool:
+        with self._lock:
+            return any(p["id"] == person_id for p in self._data["people"])
+
+    def apply_claim(self, order_id: str, member: str | None, at: float, person: str | None, facts: dict | None) -> str:
+        """A team member took an order (member) or gave it back (None), at the alert server's time `at`.
+
+        Gives every unit to the member's person, but only when nobody has a share yet. A give-back takes away
+        only what a claim wrote and nobody touched since, and never from a settled order. The claim is kept in
+        the same write as the shares, so reading it again changes nothing, even after you undo it by hand.
+        facts is the order as put_order takes it, without shares. Returns what happened, for the log.
+        """
+        with self._lock:
+            if at <= self._data["claims"].get(order_id, {"at": -math.inf})["at"]:
+                return "already done"
+
+        def edit(data):
+            claims, before = data["claims"], data["claims"].get(order_id) or {}
+            record = claims[order_id] = {"member": member, "at": at}
+            for old in sorted(claims, key=lambda key: claims[key]["at"])[:-KEEP_CLAIMS]:
+                del claims[old]
+            if member is not None and before.get("member") == member:
+                claims[order_id] = {**before, "at": at}
+                return "already theirs"
+            done = "nothing to change"
+            order = data["orders"].get(order_id)
+            # Every hand-made save moves "changed" on, so an equal stamp means these are still the claim's shares.
+            if order and before.get("wrote") and order.get("changed") == before["wrote"]:
+                if self._settled(data, order):
+                    return "kept, the order is settled"
+                del data["orders"][order_id]
+                order, done = None, "shares removed"
+            if member is None:
+                return done
+            if order and order.get("shares"):
+                return "kept, the order already has shares"
+            if person is None or not any(p["id"] == person for p in data["people"]):
+                return "left to assign, the member has no Finance person"
+            if not facts:
+                return "left to assign, the order is unknown here"
+            fresh = self._order({**facts, "shares": [{"person": person, "units": facts["quantity"]}]})
+            record["wrote"] = self._store(data, order_id, fresh)["changed"]
+            return "given"
+
+        return self._change(edit)[0]
 
     @staticmethod
     def _estimate(order: dict, rates: dict) -> float:

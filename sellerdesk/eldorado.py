@@ -81,6 +81,8 @@ class Order:
     offer_id: str = ""
     item: str = ""        # the item the offer sells ("Shield Recharger"): its last trade environment value
     pack: int = 1         # items in one unit ("You get: 30 x ..."), for Stock
+    placed: str = ""      # when the buyer ordered, as Eldorado writes it, for the ledger
+    category: str = ""    # Currency or an item category, which sets the fee in the ledger
 
     def with_request(self, asked: str) -> "Order":
         """A request order names what the buyer asked for: "Custom Request | 100 herbals | PC"."""
@@ -126,6 +128,8 @@ class Order:
             offer_id=raw.get("offerId") or "",
             item=_item_name(offer),
             pack=pack_of(offer.get("offerTitle") or "", offer.get("description") or ""),
+            placed=raw.get("createdDate") or "",
+            category=offer.get("category") or "",
         )
 
 

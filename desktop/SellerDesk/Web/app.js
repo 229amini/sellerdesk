@@ -326,6 +326,7 @@ const HOLD = {
   rivals: act('oppAdd oppPrice oppRemove oppRemoveAsk oppRestore oppStar oppDraft oppCreate') + ',[data-opp="name"]',
   autoprice: act('autoToggle') + ',[data-auto]',
   stock: act('stockUnlink') + ',[data-stock-link]',
+  team: act('teamToggle') + ',[data-team-member]',
 };
 const HOLD_ORDER = act('deliverAsk deliverYes extendAsk extendYes');
 
@@ -763,6 +764,7 @@ function panel(o) {
     cheaperLine(o),
     profitBox(o),
     autoBox(o),
+    teamBox(o),
     priceBand(o),
     ladder(o),
     h('p', { class: 'note', role: 'status' }, o.note),
@@ -823,6 +825,40 @@ function autoBox(o) {
     status,
     last ? h('p', { class: 'hint' }, `Last move ${autoUsd(last.from)} to ${autoUsd(last.to)}, ${autoAgo(last.at)} ago.`) : null,
     note);
+}
+
+// Team orders: a ticked offer's orders also ring the team on your alert server. The first member to take one gets
+// it in Finance. Nothing shows until that server has teams.
+const teamData = () => (state.team && state.team.data) || null;
+const teamNote = about => state.team.noteFor === about && state.team.note ? h('p', { class: 'note', role: 'status' }, state.team.note) : null;
+
+function teamBox(o) {
+  const data = teamData();
+  if (!data || (!data.members.length && !data.offers.includes(o.id))) return null;
+  const on = data.offers.includes(o.id);
+  return h('section', { class: 'profit team' },
+    h('label', {}, h('span', {}, 'Ring the team'),
+      h('button', { type: 'button', class: on ? 'solid' : 'line', 'data-do': 'teamToggle', 'data-id': o.id, 'data-on': on ? '0' : '1',
+        'aria-pressed': on ? 'true' : 'false', disabled: state.team.busy }, on ? 'On' : 'Off')),
+    teamNote(o.id) || h('p', { class: 'hint' }, 'Members see this title and the quantity. Whoever takes an order first gets it in Finance.'));
+}
+
+function teamView() {
+  const data = teamData();
+  const options = [['', 'Nobody, leave to assign'], ...people(false).map(p => [p.id, p.name])];
+  return h('div', { class: 'fees-view' },
+    h('section', { class: 'card' },
+      h('header', {}, h('h3', {}, 'Team'), h('span', {}, 'Who gets the orders each member takes')),
+      data.members.length ? h('table', { class: 'mini team-list' },
+        h('thead', {}, h('tr', {}, ['Member', 'Person in Finance'].map(t => h('th', { scope: 'col' }, t)))),
+        h('tbody', {}, data.members.map(m => {
+          const hidden = m.person && !options.some(([id]) => id === m.person) ? [[m.person, personName(m.person)]] : [];
+          return h('tr', { 'data-key': 'member' + m.id }, h('td', {}, m.name),
+            h('td', {}, choice({ 'data-team-member': m.id, 'aria-label': `Person for ${m.name}`, disabled: state.team.busy }, options.concat(hidden), m.person || '')));
+        }))) : h('p', { class: 'hint' }, 'No team yet. Make one on your alert server and its members show up here.'),
+      data.members.length ? h('p', { class: 'hint' }, 'A change counts for orders taken from now on. An order you already gave to someone stays as it is.') : null,
+      data.problem ? h('p', { class: 'note bad' }, data.problem) : null,
+      teamNote('')));
 }
 
 // A price per unit for this offer's orders from now on, like 1.10 for guns that sell at 1.20. An order's own price
@@ -1438,7 +1474,7 @@ const sales90 = () => state.orders.filter(o => o.sale && o.placed >= Date.now() 
 function financeOrders() {
   const list = sales90();
   if (financeShown === 'open') return sortRows('finance', finOpenOrders(), financeCols());
-  if (financeShown === 'people' || financeShown === 'fees') return [];
+  if (['people', 'fees', 'team'].includes(financeShown)) return [];
   return sortRows('finance', list, financeCols());
 }
 // The last column is Give to on To assign (sorts by units still to give) and Whose on All (by names).
@@ -1910,9 +1946,10 @@ function financePage() {
     else { const next = list[Math.min(financePick.at || 0, list.length - 1)]; financePick = next ? { kind: 'order', id: next.id, at: list.indexOf(next) } : null; }
   }
   if (!financePick || (financePick.kind === 'person' && !people(true).some(p => p.id === financePick.id))) financePick = list[0] ? { kind: 'order', id: list[0].id } : null;
+  if (financeShown === 'team' && !teamData()) financeShown = 'open';
   const byPerson = financeShown === 'people';
-  const feeView = financeShown === 'fees';
-  if (feeView && financePick && financePick.kind === 'order') financePick = null;
+  const feeView = financeShown === 'fees', teamShown = financeShown === 'team';
+  if ((feeView || teamShown) && financePick && financePick.kind === 'order') financePick = null;
   const pickOrder = financePick && financePick.kind === 'order' ? state.orders.find(o => o.id === financePick.id) : null;
   const pickPerson = financePick && financePick.kind === 'person' ? people(true).find(p => p.id === financePick.id) : null;
   const owed = (ledger().summary || []).reduce((a, s) => a + Math.max(0, s.balance), 0);
@@ -1927,10 +1964,10 @@ function financePage() {
         h('div', { class: 'acts' },
           h('button', { type: 'button', class: financePick && financePick.kind === 'new' ? 'tool on' : 'tool', 'data-do': 'newPerson', 'data-key': 'add', 'aria-pressed': String(!!(financePick && financePick.kind === 'new')) }, plus(), 'Add person'),
           h('button', { type: 'button', class: 'tool', 'data-do': 'exportAll' }, 'Export everyone')))),
-    h('div', { class: 'bar' }, segment('Show orders', [['open', `To assign ${open}`], ['people', 'Per person'], ['all', 'All, 90 days'], ['fees', 'Fees']], pickPerson ? null : financeShown, 'financeShown'),
+    h('div', { class: 'bar' }, segment('Show orders', [['open', `To assign ${open}`], ['people', 'Per person'], ['all', 'All, 90 days'], ['fees', 'Fees']].concat(teamData() ? [['team', 'Team']] : []), pickPerson ? null : financeShown, 'financeShown'),
       byPerson && !pickPerson && !pickOrder ? h('span', { class: 'quiet' }, 'Click an order to change whose units it is.') : null),
     h('div', { class: side ? 'work' : 'work solo' },
-      h('div', { class: 'list' }, pickPerson ? personList(pickPerson) : feeView ? feesView() : byPerson
+      h('div', { class: 'list' }, pickPerson ? personList(pickPerson) : feeView ? feesView() : teamShown ? teamView() : byPerson
         ? (people(false).length ? h('div', { class: 'person-cols' }, people(false).map(p => personColumn(p, pickOrder))) : h('p', { class: 'empty' }, 'Add a person first.'))
         : list.length ? h('div', { class: 'scroll' }, h('table', { class: financeShown === 'open' ? 'orders finance open' : 'orders finance' },
           h('colgroup', {}, ['placed', 'item', 'buyer', 'qty', 'total', 'whose'].map(c => h('col', { class: 'f-' + c }))),
@@ -2543,6 +2580,7 @@ const CLICKS = {
   stockRead: () => send('stockRead', {}),
   stockUnlink: target => send('stockLink', { offer: target.dataset.id, items: [] }),
   autoToggle: target => send('autoSet', { offer: target.dataset.id, title: target.dataset.title, field: 'on', value: target.dataset.on }),
+  teamToggle: target => send('teamOffer', { offer: target.dataset.id, on: target.dataset.on }),
   oppShopSales(target) {
     oppOpen = oppOpen === target.dataset.id ? null : target.dataset.id;
     draw();
@@ -4228,6 +4266,7 @@ document.addEventListener('change', event => {
     editing = null;
     if (node.value.trim()) send('stockLink', { offer: node.dataset.stockLink, items: [node.value.trim()] });
   }
+  else if (node.dataset.teamMember) send('teamPerson', { member: node.dataset.teamMember, person: node.value });
   else if (node.dataset.auto) {
     editing = null;
     const rule = ((autoData() || {}).rules || {})[node.dataset.autoOffer] || {};

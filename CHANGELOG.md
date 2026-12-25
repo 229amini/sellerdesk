@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.33.0
+
+- **Ring the team** in an offer's side panel: orders for that offer also ring your team on your own alert server, if it has teams. You turn it on per offer, and both PCs share the choice. Members see the offer's title and the quantity; the price and the buyer's name stay with you.
+- The first member to take an order gets it in Finance. Link each member to a person under **Finance > Team**. SellerDesk leaves shares you set by hand alone, and takes a member's shares back when they give the order back, unless you changed or settled them.
+- The **Hand over** reminder and the list on your screen name the member who took the order.
+- [Channels](docs/channels.md#team-orders) has the messages your alert server needs.
+
 ## 1.32.0
 
 - The dashboard opens with what it showed last time instead of empty pages. A line at the top says how old it is ("As of 16:38"), and each section switches to fresh numbers as SellerDesk reads them.

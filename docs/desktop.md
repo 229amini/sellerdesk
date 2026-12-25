@@ -100,6 +100,8 @@ Type what one unit of the offer costs you in **What one unit costs you** and pre
 
 **Auto price** keeps the offer one cent under the cheapest seller with real stock. Turn it on in the side panel and your server checks every 30 minutes, raising or lowering the price. **Real stock from** decides which sellers count: anyone with less is ignored, since small stocks sell out fast. Blank means 10 when you have fewer than 10, else 100. **Lowest price** is a floor; the price also never goes under your cost or Eldorado's smallest order ($0.05 for the minimum quantity). With no seller above the bar, the price stays. The panel shows the seller it follows and the last move.
 
+**Ring the team** sends the offer's orders to your team as well as to you. It shows up once your alert server has a team (see [Channels](channels.md#team-orders)). Members see the offer's title and the quantity.
+
 **Change many** changes one game's prices by a percentage, or its delivery time. You review the list before it sends.
 
 Eldorado closes an offer when its stock runs out. Under **Closed**, type a price and a stock above 0 on the row, then click **Reopen offer** in the side panel. The app sends the stock first, because Eldorado refuses a price on an offer with none, then the price. Some offers need a minimum stock to meet Eldorado's minimum order value; the red line names it.
@@ -174,6 +176,14 @@ To count one order at its own price, open it on Finance (in **To assign**, or cl
 All fees come off the same starting amount: on $100 with 15%, 2% and 5%, the people share $78. The order lists show each order's own amount, or the price you set for it, with no fees taken. The fees come off in the person's balance, where **Earned after fees** and **You owe** count them. **Settle by dates** and the Excel export show the sales, each fee and the share. **What the fees took** adds up each fee over the last 90 days, so you can see your management share.
 
 Changing fees later changes only orders you haven't settled. A settled order keeps what you paid for it, and removing that settlement lets it follow the fees again.
+
+#### Team
+
+With a team on your alert server, **Team** next to **Fees** lists its members. Pick the person each member stands for. When a member takes an order, that person gets all its units, as long as you haven't given any of them to someone. Orders taken by a member with no person stay under **To assign**.
+
+If the member gives the order back, SellerDesk removes those shares. It keeps them if you changed them by hand or already settled the order.
+
+You still get the **Hand over** reminder for an order a member took. It names the member.
 
 ### Insights
 

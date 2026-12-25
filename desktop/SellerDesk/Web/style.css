@@ -927,6 +927,10 @@ select.chip.more { max-width: 64px; }
 .fee-list td { white-space: nowrap; }
 .fee-list input { height: 30px; padding: 0 8px; border: 0; background: var(--field); color: var(--ink); min-width: 0; width: 100%; }
 .fee-list td:nth-child(2) input, .fee-list td:nth-child(3) input { width: 64px; text-align: right; font-variant-numeric: tabular-nums; }
+.team-list { width: 100%; }
+.team-list th { text-align: left; font-size: 12px; font-weight: 600; color: var(--muted); padding: 0 6px 4px 0; }
+.team-list td { height: 40px; }
+.team-list select { height: 30px; padding: 0 8px; border: 0; background: var(--field); color: var(--ink); width: 100%; max-width: 280px; }
 .fees-view .acts { justify-content: flex-end; }
 .fees-view .acts button { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; }
 .fees-view .insight { margin: 0; }

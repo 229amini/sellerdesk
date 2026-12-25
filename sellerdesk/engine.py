@@ -8,6 +8,7 @@ import os
 import queue
 import threading
 import time
+from dataclasses import replace
 
 from .channels import Alert, Channel
 from .config import Settings
@@ -100,6 +101,7 @@ class Engine:
     def __init__(self, api, channels: list[Channel], settings: Settings, state=None, clock=time.time, stock=None):
         self.api = api
         self.stock = stock      # Stock, or None: which game account each order comes from
+        self.team = None        # Team, or None: the offers whose orders ring your team, and who took them
         self.channels = channels
         self.settings = settings
         self.clock = clock
@@ -211,6 +213,11 @@ class Engine:
                     self._ack(order_id, channel)
             except Exception as error:
                 log.warning("%s ack poll failed: %s", channel.name, error)
+        if self.team is not None:
+            try:
+                self.team.apply()
+            except Exception as error:      # the books must never stop the alarm
+                log.warning("team claims wait for the next check: %s", error)
 
     def _ack(self, order_id, origin=None):
         if order_id.startswith(DONE_PREFIX):
@@ -243,7 +250,8 @@ class Engine:
                 alarms[order.id] = {"first": now, "last": now, "stage": int(stage), "stage_since": now,
                                     "acked_stage": None}
                 log.info("new order %s: %s", order.id, order.summary)
-                self._dispatch(self._order_alert(order, "New order", remaining, source=self._source(order)))
+                self._dispatch(self._with_team(order, self._order_alert(order, "New order", remaining,
+                                                                        source=self._source(order))))
                 continue
 
             advanced = stage > alarm["stage"]
@@ -260,8 +268,8 @@ class Engine:
             due = now - alarm["last"] >= repeat_interval(stage, settings.repeat_seconds)
             if advanced or (due and not over_budget):
                 alarm["last"] = now
-                self._dispatch(self._order_alert(order, self._headline(stage), remaining, repeat=not advanced,
-                                                 source=self._source(order)))
+                self._dispatch(self._with_team(order, self._order_alert(
+                    order, self._headline(stage), remaining, repeat=not advanced, source=self._source(order))))
 
         open_ids = {order.id for order in orders}
         for order_id in [known for known in alarms if known not in open_ids]:
@@ -316,11 +324,15 @@ class Engine:
                 record["last"] = now
                 self._dispatch(self._handover_alert(order.id, record, now, repeat=True))
 
-    @staticmethod
-    def _handover_alert(order_id: str, record: dict, now: float, repeat=False) -> Alert:
+    def _taken_by(self, order_id: str) -> str:
+        return self.team.taken_by(order_id) if self.team is not None else ""
+
+    def _handover_alert(self, order_id: str, record: dict, now: float, repeat=False) -> Alert:
         waited = max(1, int((now - record["delivered"]) // 60))
+        taken = self._taken_by(order_id)
+        body = f"{record['summary']}\nTaken by {taken}" if taken else record["summary"]
         # level 4: ntfy shows a heads-up popup without the "keep alerting" loop, the alert hub a plain notification
-        return Alert("order", 4, f"{HANDOVER_HEADLINE}: Delivered {waited} min ago, not done", record["summary"],
+        return Alert("order", 4, f"{HANDOVER_HEADLINE}: Delivered {waited} min ago, not done", body,
                      record["url"], HANDOVER_PREFIX + order_id, repeat, headline=HANDOVER_HEADLINE)
 
     def _snooze(self, order_id: str, origin=None):
@@ -349,8 +361,12 @@ class Engine:
         so a widget left showing an old list closes). Short keys keep a long list inside one ntfy message."""
         rows = sorted(((order_id, r) for order_id, r in self.state["handover"].items()
                        if not r.get("done") and order_id not in self.done_now), key=lambda item: item[1]["delivered"])
-        orders = [{"i": order_id, "t": r.get("title", ""), "q": r.get("quantity", 1), "p": r.get("picture", ""),
-                   "d": int(r["delivered"]), **({"f": r["source"]} if r.get("source") else {})} for order_id, r in rows]
+        orders = []
+        for order_id, r in rows:
+            taken = self._taken_by(order_id)    # the widget shows "f" as it is, under the title
+            notes = ", ".join(filter(None, [r.get("source"), f"taken by {taken}" if taken else ""]))
+            orders.append({"i": order_id, "t": r.get("title", ""), "q": r.get("quantity", 1), "p": r.get("picture", ""),
+                           "d": int(r["delivered"]), **({"f": notes[0].upper() + notes[1:]} if notes else {})})
         base = next((r["url"].rsplit("/order/", 1)[0] for _, r in rows if "/order/" in r.get("url", "")), "")
         payload = {"minutes": self.settings.handover_minutes, "base": base, "orders": orders, "more": 0}
         text = json.dumps(payload, separators=(",", ":"))
@@ -387,6 +403,15 @@ class Engine:
             title = f"{headline}: {format_remaining(remaining)} over"
         body = f"{order.summary}\n{source}" if source else order.summary
         return Alert("order", 5, title, body, order.url, order.id, repeat, order.deadline, order.window, headline)
+
+    def _with_team(self, order: Order, alert: Alert) -> Alert:
+        if self.team is None:
+            return alert
+        try:
+            return replace(alert, team=self.team.ring(order))
+        except Exception as error:      # your own alarm goes out whatever happens to the team's
+            log.warning("team check failed for %s: %s", order.id, error)
+            return alert
 
     def _with_requests(self, orders: list[Order]) -> list[Order]:
         """Request orders carry only "Custom Request"; the buyer's words come from the request itself.

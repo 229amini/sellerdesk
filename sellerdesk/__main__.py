@@ -9,7 +9,7 @@ from dataclasses import replace
 
 from . import __version__, dashboard
 from .autoprice import AutoPrice
-from .channels import Alert, build_channels
+from .channels import Alert, Webhook, build_channels
 from .config import Settings
 from .demo import SCENES, ConsoleChannel, DemoApi
 from .eldorado import EldoradoClient
@@ -20,6 +20,7 @@ from .market import MarketApi, MarketHub
 from .requests import RequestDesk
 from .rivals import RivalWatch
 from .stock import Stock
+from .team import Team
 from .thanks import ThankYou
 
 log = logging.getLogger("sellerdesk")
@@ -78,10 +79,16 @@ def run(settings: Settings) -> None:
         # Reads your inventory files; plans which game account each order comes from.
         stock = Stock(settings.stock_dir, settings.stock_file, hub.own_offers if hub else list)
         engine.stock = stock
+    team = None
+    webhook = next((c for c in channels if isinstance(c, Webhook)), None)
+    if webhook:
+        # Offers whose orders also ring your team on your alert server, and who took each order.
+        team = engine.team = Team(settings.team_file, ledger, webhook.members)
+        webhook.use_team(team)
     if settings.dashboard_port:
         dashboard.start(engine, settings.dashboard_host, settings.dashboard_port, settings.dashboard_token,
                         market=hub, ledger=ledger, g2g=g2g, desk=desk, rivals=rivals, thanks=thanks,
-                        autoprice=autoprice, stock=stock)
+                        autoprice=autoprice, stock=stock, team=team)
     engine.run(save=lambda state: save_state(settings.state_file, state))
 
 
