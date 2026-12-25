@@ -11,6 +11,7 @@ Use [GitHub's private reporting](https://github.com/229amini/sellerdesk/security
 - A state file with order ids and notification ids. It holds no credentials.
 - In the Windows app, your Eldorado Client ID and secret in `%LOCALAPPDATA%\SellerDesk\config.json`. SellerDesk encrypts the secret with your Windows account (DPAPI), so another Windows user or a copy of the file can't read it. Your ntfy token sits in the same file unencrypted.
 - In the same folder, `history.json` and `market.json`: your offers' daily price and place, and counts from public listings.
+- In the same folder, `last-view.dat`: what the dashboard last showed, including orders, buyer names and the Finance ledger. SellerDesk encrypts it with your Windows account, and with your password if you set one.
 
 If a secret leaks, revoke it on the Eldorado Seller API page at once and generate a new one.
 

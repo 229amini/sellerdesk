@@ -101,6 +101,7 @@ namespace SellerDesk
             if (config.HasHub && !locked) hub = new Hub(config.HubUrl, config.HubToken);
             book = locked ? new Logbook() : Logbook.Load();
             watched = locked ? null : MarketWatch.Load();
+            cached = locked ? null : PageCache.Load(config);
             Skin.Use(config.Theme);
             SourceInitialized += (_, __) => Restyle();
             clock.Tick += (_, __) =>
@@ -116,7 +117,12 @@ namespace SellerDesk
             };
             Closing += (_, e) =>
             {
-                if (Replaced || (waiting.Count == 0 && outbox.Count == 0)) return;
+                if (Replaced) return;
+                if (waiting.Count == 0 && outbox.Count == 0)
+                {
+                    KeepView();
+                    return;
+                }
                 e.Cancel = true;   // a change is still on its timer, and closing now would lose it
                 closeAsked = true;
                 Later();
@@ -245,7 +251,11 @@ namespace SellerDesk
         private void Push()
         {
             if (!ready) return;
-            web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new Dictionary<string, object>
+            web.CoreWebView2.PostWebMessageAsJson(json.Serialize(WithLastRun(WebState())));
+        }
+
+        /// <summary>The page as this run knows it. Sections not read yet are empty; WithLastRun fills those in.</summary>
+        private Dictionary<string, object> WebState() => new Dictionary<string, object>
             {
                 ["theme"] = Skin.Current.Name,
                 ["alarms"] = hasAlarms,
@@ -286,7 +296,7 @@ namespace SellerDesk
                 ["rivals"] = RivalsToWeb(),
                 ["autoprice"] = AutoPriceToWeb(),
                 ["stock"] = StockToWeb(),
-                ["zoom"] = Math.Round(web.ZoomFactor * 100),
+                ["zoom"] = web == null ? 100 : Math.Round(web.ZoomFactor * 100),
                 ["version"] = Updater.Current.ToString(),
                 ["update"] = update == null || (updateHidden && updatePercent == null) ? null : new Dictionary<string, object>
                 {
@@ -296,8 +306,7 @@ namespace SellerDesk
                     ["starting"] = updateStarting,
                     ["problem"] = updateProblem,
                 },
-            }));
-        }
+            };
 
         private Dictionary<string, object> OrderToWeb(SoldOrder o) => new Dictionary<string, object>
         {
@@ -444,6 +453,7 @@ namespace SellerDesk
             if (type == "active") return;
             // Locked, the page can change its own look and open Settings; nothing that reads or writes your data.
             if (locked && !new[] { "ready", "pageError", "zoom", "theme", "settings", "update", "updateLater", "sort", "sortFlip", "sortBy" }.Contains(type)) return;
+            if (WaitsForRead(type)) return;
             if (HandleRivals(Text("type"), Text, message)) return;
             if (HandleAutoPrice(Text("type"), Text)) return;
             if (HandleStock(Text("type"), Text, message)) return;
@@ -459,7 +469,12 @@ namespace SellerDesk
                     return;
                 case "refresh": wake.Set(); return;
                 case "retryAll": RetryAll(); return;
-                case "pageError": Config.Log("page: " + Text("text")); return;
+                case "pageError":
+                    Config.Log("page: " + Text("text"));
+                    if (cached == null) return;
+                    cached = null;   // it may be the last run's copy, kept by an older version, that the page can't draw
+                    Later();
+                    return;
                 case "zoom": Zoom(Convert.ToInt32(message["step"], CultureInfo.InvariantCulture)); return;
                 case "sort":
                     sort = Text("value");
@@ -618,6 +633,7 @@ namespace SellerDesk
             ring = fresh.Ring;
             book = Logbook.Load();
             watched = MarketWatch.Load();
+            cached = PageCache.Load(fresh);
             locked = false;
             lastActive = DateTime.UtcNow;
             new Thread(Watch) { IsBackground = true, Name = "market" }.Start();
@@ -633,6 +649,7 @@ namespace SellerDesk
         {
             if (locked || Replaced || settingsOpen || !config.HasPassword || DateTime.UtcNow - lastActive < TimeSpan.FromMinutes(IdleLockMinutes)) return;
             if (waiting.Count > 0 || outbox.Count > 0 || updateStarting) return;   // a change still on its way: lock once it's sent
+            KeepView();
             Vault.Close();
             Config.Log("locked after " + IdleLockMinutes + " idle minutes");
             Program.ShowDashboard(Config.Load() ?? config, this);
@@ -699,6 +716,7 @@ namespace SellerDesk
                 {
                     if (days != salesDays) return;
                     sales = read;
+                    salesRead = true;
                     Later();
                 });
             }
@@ -719,6 +737,7 @@ namespace SellerDesk
             foreach (var stale in orders.Values.Where(o => o.IsOpen && open.All(x => x.Id != o.Id)).ToList()) orders.Remove(stale.Id);
             foreach (var o in (recent ?? new List<SoldOrder>()).Concat(open)) orders[o.Id] = o;
             notices = unread;
+            openRead = true;
             if (recent != null)
             {
                 recentRead = true;
@@ -850,6 +869,7 @@ namespace SellerDesk
                         }
                         Resort();
                         Later();
+                        KeepViewNowAndThen();
                     });
                 }
                 catch (MarketError error)
@@ -919,6 +939,7 @@ namespace SellerDesk
                 }
             }
             rows.RemoveAll(r => offers.All(o => o.Id != r.Offer.Id));
+            offersRead = true;
             Later();
         }
 

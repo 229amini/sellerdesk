@@ -31,6 +31,7 @@ namespace SellerDesk
                 Post(() =>
                 {
                     handover = fresh;
+                    handoverRead = true;
                     if (handoverNote.StartsWith("Can't", StringComparison.Ordinal)) handoverNote = "";
                     Later();
                 });
@@ -40,7 +41,11 @@ namespace SellerDesk
                 // A server from before hand over answers 404: no list, no section.
                 Post(() =>
                 {
-                    if (error.Status == 404) handover = null;
+                    if (error.Status == 404)
+                    {
+                        handover = null;
+                        handoverRead = true;
+                    }
                     else handoverNote = "Can't read the hand-over list: " + error.Message;
                     Later();
                 });

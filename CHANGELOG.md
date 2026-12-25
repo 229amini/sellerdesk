@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.32.0
+
+- The dashboard opens with what it showed last time instead of empty pages. A line at the top says how old it is ("As of 16:38"), and each section switches to fresh numbers as SellerDesk reads them.
+- While a section still shows old numbers, you can't change prices or stock, deliver, settle or send offers from it. Those buttons come back with the fresh numbers.
+- SellerDesk keeps that copy on your PC, encrypted with your Windows account. If you set a password, it seals the copy with it and shows nothing until you type it.
+- A person's panel on Finance no longer scrolls sideways when a payment has a date range or a long note. The payment's date now sits under what it paid for.
+
 ## 1.31.0
 
 - **Price per unit for the fees** on an offer now counts from the moment you save it. Orders placed earlier keep the price the offer had then, settled or not; before, a new price moved every order you hadn't settled. To change an earlier order, set its own price on Finance.

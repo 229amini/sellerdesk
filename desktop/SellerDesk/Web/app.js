@@ -301,8 +301,52 @@ function quick(o, field, label, value, waiting) {
 
 // A problem can be a long sentence, so it goes in the strip under the tabs, never in the top bar it would squeeze.
 function checked() {
+  if (lastRunAt()) return null;   // the strip below says how old this tab is
   if (!state.checked) return h('span', { class: 'status' }, 'First check is running');
   return h('span', { class: 'status', 'data-ago': '1' }, agoText());
+}
+
+// Until a section's first read lands, the host shows what the last run held and says how old it is (state.stale).
+// Those numbers are for reading: everything that sends a change from them stays off until the fresh ones are in.
+const stale = part => !!(state.stale && state.stale[part]);
+const TAB_PARTS = {
+  home: ['offers', 'market', 'pricing', 'orders', 'sales', 'insights'], offers: ['offers', 'market', 'pricing', 'orders'], orders: ['orders', 'handover'],
+  requests: ['requests'], rivals: ['rivals'], sales: ['sales'], customers: ['orders'], finance: ['finance', 'orders'],
+  insights: ['insights', 'pricing', 'orders'], stock: ['stock'],
+};
+const act = names => names.split(' ').map(n => `[data-do="${n}"]`).join(',');
+const LEDGER_FIELDS = '[data-cost],[data-offer-each],[data-each-order],[data-buyer-note],[data-fee-field],[data-fin="units"],[data-fin="giveOther"]';
+const HOLD = {
+  offers: act('step toggle reopen retry retryAll match confirm undo cancelPrice discard useSuggested setAsk dragSave bulk bulkPriceYes bulkDeliveryYes') + ',[data-edit],[data-bundle]',
+  pricing: act('match useSuggested setAsk'),
+  orders: act('quickAssign giveAll giveHalf giveRest shareStep saveShares clearShares settle addPayment saveFees personImage exportPerson exportAll') + ',[data-offer-each],[data-fin="units"],[data-fin="giveOther"]',
+  finance: act('quickAssign giveAll giveHalf giveRest shareStep saveShares clearShares settle addPayment saveFees personImage exportPerson exportAll deletePayment addPerson newPerson editPerson savePerson archivePerson addFee removeFee') + ',' + LEDGER_FIELDS,
+  handover: act('handoverDone'),
+  requests: act('reqSend reqEdit reqAdjust reqHide reqSkip reqWithdraw reqBlock reqUnblock reqMode reqLive reqSetup reqSave reqAi reqTry reqTrySample'),
+  rivals: act('oppAdd oppPrice oppRemove oppRemoveAsk oppRestore oppStar oppDraft oppCreate') + ',[data-opp="name"]',
+  autoprice: act('autoToggle') + ',[data-auto]',
+  stock: act('stockUnlink') + ',[data-stock-link]',
+};
+const HOLD_ORDER = act('deliverAsk deliverYes extendAsk extendYes');
+
+// The oldest of what this tab still shows from the last run, or 0.
+function lastRunAt() {
+  const ages = TAB_PARTS[tab].filter(stale).map(part => state.stale[part]);
+  return ages.length ? Math.min(...ages) : 0;
+}
+
+function whenText(stamp) {
+  const at = new Date(stamp);
+  const time = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  return at.toDateString() === new Date().toDateString() ? time : at.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' ' + time;
+}
+
+function holdOld(page) {
+  if (!state.stale) return;
+  const off = Object.keys(HOLD).filter(stale).map(part => HOLD[part]);
+  const picked = state.orders.find(o => o.id === pickedOrder);
+  if (picked && picked.old) off.push(HOLD_ORDER);
+  if (off.length) for (const node of page.querySelectorAll(off.join(','))) node.setAttribute('disabled', '');
 }
 
 const agoText = () => `Prices ${ago(state.checked)} ago, site order ${ago(state.siteChecked)} ago`;
@@ -370,11 +414,13 @@ function attention() {
       h('button', { type: 'button', 'data-do': 'notice', 'data-url': notice.link || '' }, h('b', {}, notice.title), notice.text ? ' ' + notice.text : ''),
       h('button', { type: 'button', class: 'x', 'data-do': 'dismiss', 'data-value': notice.id, 'aria-label': 'Dismiss' }, cross())));
   }
+  const old = lastRunAt();
+  if (old) items.unshift(h('span', { class: 'flag old', 'data-key': 'old', title: 'Buttons that change something switch on when the fresh numbers are in.' }, h('b', {}, `As of ${whenText(old)}.`), ' Reading fresh numbers.'));
   if (state.problem) items.unshift(h('span', { class: 'flag problem', 'data-key': 'problem' }, state.problem));
   if (state.closeNote) items.unshift(h('span', { class: 'flag problem', 'data-key': 'close' }, state.closeNote));
   const update = updateFlag();
   if (update) items.unshift(update);
-  if (!items.length && state.checked) items.push(h('span', { class: 'flag calm', 'data-key': 'calm' }, "You're all caught up. Nothing needs you right now."));
+  if (!items.length && state.checked && !state.stale) items.push(h('span', { class: 'flag calm', 'data-key': 'calm' }, "You're all caught up. Nothing needs you right now."));
   if (!items.length) return null;
   const u = state.update;
   const notes = u && updateNotes && u.notes && u.notes.length && u.percent == null && !u.starting
@@ -1779,10 +1825,11 @@ function personPanel(p) {
       h('input', { 'data-fin': 'date', type: 'date', value: finDraft.date || localDay(Date.now()), 'aria-label': 'Date' }),
       h('input', { 'data-fin': 'payNote', value: finDraft.payNote, placeholder: 'Note, like card or crypto', 'aria-label': 'Note' }),
       h('button', { type: 'button', class: 'line', 'data-do': 'addPayment', disabled: state.finance.busy }, 'Add')),
-    pays.length ? [h('h3', { class: 'sub' }, 'Payments'), h('table', { class: 'mini' }, h('tbody', {}, pays.map(x => h('tr', { 'data-key': x.id },
-      h('td', { class: 'quiet' }, x.date),
-      h('td', {}, x.from ? [`Orders ${x.from} to ${x.until}`, x.note ? h('small', { class: 'quiet' }, ' ' + x.note) : null] : x.note),
-      h('td', { class: 'n' }, dollars(x.amount)),
+    pays.length ? [h('h3', { class: 'sub' }, 'Payments'), h('table', { class: 'mini pays' }, h('tbody', {}, pays.map(x => h('tr', { 'data-key': x.id },
+      h('td', {}, x.from ? h('div', {}, 'Orders ', h('span', { class: 'day' }, x.from), ' to ', h('span', { class: 'day' }, x.until)) : null,
+        x.note ? h('div', {}, x.note) : null,
+        h('small', { class: 'quiet' }, 'Paid ', h('span', { class: 'day' }, x.date))),
+      h('td', { class: 'n' }, x.amount < 0 ? '-' + dollars(-x.amount) : dollars(x.amount)),
       h('td', { class: 'n' }, h('button', { type: 'button', class: 'x', 'data-do': 'deletePayment', 'data-value': x.id, 'aria-label': 'Remove payment' }, cross()))))))] : null,
     editing2
       ? h('div', { class: 'payform' },
@@ -2361,6 +2408,7 @@ function draw() {
     send('tab', { value: tab });
   }
   const next = h('div', { id: 'app' }, h('div', { class: 'shell' }, band(state.order), topBar(), attention(), PAGES[tab]()), undoToast());
+  holdOld(next);
   morph(document.getElementById('app'), next);
   // The page's security policy refuses style attributes, but not styles set from script.
   for (const node of document.querySelectorAll('[data-height]')) node.style.height = node.dataset.height + '%';
@@ -2649,6 +2697,7 @@ const CLICKS = {
     draw();
   },
   quickAssign(target) {
+    if (stale('finance') || stale('orders')) return;   // the number keys come here past the switched-off buttons
     const o = state.orders.find(x => x.id === target.dataset.order);
     if (!o) return;
     const l = ledgerOrder(o.id);

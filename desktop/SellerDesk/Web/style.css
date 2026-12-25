@@ -105,6 +105,9 @@ aside .line:hover:not(:disabled) { background: var(--line); }
 .flag.hot { background: var(--tint); color: var(--accent); }
 .flag.hot:is(button):hover { background: var(--tint); filter: brightness(1.15); }
 .flag.problem { max-width: none; padding: 5px 12px; line-height: 1.35; background: var(--warm); color: var(--down); }
+.flag.old { font-weight: 400; color: var(--muted); }
+.flag.old b { font-weight: 600; color: var(--ink); }
+:is(input, select, textarea):disabled { opacity: .55; cursor: default; }
 .flag.calm { background: none; padding: 0; color: var(--muted); font-weight: 400; }
 .flag.notice { padding-right: 3px; font-weight: 400; }
 .flag.notice button:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
@@ -928,6 +931,11 @@ select.chip.more { max-width: 64px; }
 .fees-view .acts button { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 14px; }
 .fees-view .insight { margin: 0; }
 .fees-view .note { justify-self: start; }
+/* The date range and note wrap, so a long one never pushes the panel sideways. */
+.mini.pays { width: 100%; }
+.mini.pays td { padding-block: 6px; }
+.mini.pays td:first-child { width: 100%; white-space: normal; overflow-wrap: anywhere; line-height: 1.35; }
+.mini.pays .day { white-space: nowrap; }
 .mini.sums { width: 100%; }
 .mini.sums .total td { font-weight: 700; }
 

@@ -43,6 +43,9 @@ namespace SellerDesk
         public int Tied { get; private set; }
         public int CheaperCount => cheaperCount;
 
+        /// <summary>This run has read the market for it.</summary>
+        public bool Looked { get; private set; }
+
         /// <summary>Places gained since the dashboard opened. Negative means the offer slipped.</summary>
         public int SiteMove => firstSite == null || SiteValue == null ? 0 : firstSite.Value - SiteValue.Value;
 
@@ -93,6 +96,7 @@ namespace SellerDesk
 
         public void Apply(Standing standing)
         {
+            Looked = true;
             PriceValue = standing.PricePlace;
             LowestValue = standing.Lowest;
             cheaperCount = standing.Cheaper;
