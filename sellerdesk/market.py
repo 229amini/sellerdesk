@@ -289,7 +289,7 @@ def to_rival(raw: dict, place: int, mine: bool) -> dict:
     info = part(raw, "userOrderInfo")
     delivery = part(raw, "deliveryTime")
     median = text(delivery, "deliveryTimeMedian") if delivery else ""
-    score = info.get("feedbackScore") if info else None
+    score = info.get("feedbackScore", info.get("reviewScore")) if info else None
     ratings = info.get("ratingCount") if info else None
     return {
         "Place": place,
@@ -403,6 +403,7 @@ class MarketApi:
         self._token_expires = 0.0
         self._next_call = 0.0
         self._hold_until = 0.0
+        self._no_product = set()   # offers Eldorado gives no product page, so their list is the filtered listing
 
     # --- pacing ---
 
@@ -577,13 +578,29 @@ class MarketApi:
             self.walk_site(offer, standing)
         return standing
 
+    def site_page(self, offer: Offer, page: int) -> dict:
+        """One page of the sellers in the order buyers see: the "Recommended" list on the item's own page.
+
+        The filtered listing comes in another order (seen 2026-12-25: 1 of 50 places the same), so it only stands
+        in for offers without a product page: currency, and kinds that hold many items.
+        """
+        if not offer.is_currency and len(offer.environment_values) > 1 and offer.id not in self._no_product:
+            try:
+                return self._read(f"{LISTING}/{urllib.parse.quote(offer.id)}/product",
+                                  {"pageIndex": str(page), "pageSize": str(PAGE_SIZE)}, False)
+            except MarketError as error:
+                if error.status not in (400, 404):
+                    raise
+                self._no_product.add(offer.id)
+        return self._read(listing_of(offer), filter_of(offer, page), False)
+
     def walk_site(self, offer: Offer, standing: dict) -> None:
         top = []
         standing["Rivals"] = top
         seen = 0
         page = 1
         while True:
-            reply = self._read(listing_of(offer), filter_of(offer, page), False)
+            reply = self.site_page(offer, page)
             rows = results(reply)
             for raw in rows:
                 seen += 1

@@ -167,8 +167,8 @@
       minutes: 30, checked: new Date(Date.now() - 4 * 60000).toISOString(), problem: null,
       rules: { '5': { on: true, floor: 0.3, big: null, title: 'Plasma Core' } },
       results: { '5': { at: new Date(Date.now() - 4 * 60000).toISOString(), name: 'Plasma Core', bar: 100, price: 0.42, target: 0.4, limit: null, changed: true,
-        reference: { seller: 'NorthVault', price: 0.41, each: 0.41, stock: 640 } } },
-      log: [{ at: new Date(Date.now() - 4 * 60000).toISOString(), offer: '5', title: 'Plasma Core', from: 0.36, to: 0.4, seller: 'NorthVault', each: 0.41, stock: 640, limit: null }],
+        reference: { seller: 'ArcDepot', price: 0.41, each: 0.41, stock: 75074 } } },
+      log: [{ at: new Date(Date.now() - 4 * 60000).toISOString(), offer: '5', title: 'Plasma Core', from: 0.36, to: 0.4, seller: 'ArcDepot', each: 0.41, stock: 75074, limit: null }],
     } },
     rivals: { ready: true, note: '', busy: false, data: {
       days: 7, passes: 30, starMinutes: 10, passMinutes: 60, checked: new Date(Date.now() - 12 * 60000).toISOString(), topChecked: null, running: false, problem: null, self: 'me',
@@ -363,6 +363,15 @@
       if (data.field === 'on') rule.on = data.value === '1';
       else rule[data.field] = data.value === '' ? null : data.field === 'name' ? data.value : Number(data.value);
       a.note = 'Saved'; a.noteFor = data.offer;
+    }
+    if (type === 'sellers') {
+      const mine = state.offers.find(x => x.id === data.offer), base = mine.livePrice, cheap = data.order === 'price';
+      const old = state.sellers && state.sellers.offer === data.offer ? state.sellers.lists : {};
+      const names = ['NightOwlBoost', 'SwiftPromise', 'ArcDepot', 'A very long shop name 24h', 'VaultRunner', 'CopperFox', 'NorthVault'];
+      const all = Array.from({ length: 64 }, (_, i) => ({ place: i + 1, seller: names[i % 7] + (i > 6 ? i : ''), price: +(base * (cheap ? 0.94 + i * 0.02 : 1.35 - (i % 5) * 0.04)).toFixed(2), stock: [3, 9999999, 75074, 240, 1, 18250, 5047][i % 7], delivers: i % 9 === 4 ? '' : (1 + i % 12) + ' min', score: i % 11 === 5 ? '' : '99.' + i % 10 + '%', ratings: [13075, 50, 1, 125497, 755, 322, 9120][i % 7], you: false }));
+      Object.assign(all[cheap ? 3 : 7], { seller: 'SampleShop', you: true, price: base, stock: 12, delivers: '11 min', score: '99.3%', ratings: 312 });
+      const count = data.more ? 64 : 50;
+      state.sellers = { offer: data.offer, lists: Object.assign({}, old, { [data.order]: { rows: all.slice(0, count), total: 64, more: count < 64, busy: false, note: '', at: Date.now() } }) };
     }
     if (type === 'rivStar') { const x = watch.sellers.find(y => y.id === data.id); x.starred = data.on === '1'; x.items = x.items || []; state.rivals.note = x.starred ? 'Starred. It is read every few minutes now, and its sales show after two reads.' : 'Unstarred. It goes back to the hourly read.'; }
     if (type === 'rivRemove') { watch.sellers.find(x => x.id === data.id).removed = true; state.rivals.note = 'Removed. It won’t be added back on its own.'; }

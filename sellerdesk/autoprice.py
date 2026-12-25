@@ -5,6 +5,9 @@ would leave you at the bottom once they are gone. "Real stock" is a bar you set 
 units when yours is under 10, else 100). Huge, never-ending stocks count like any other: if you sit
 above them, you are never the one buyers see.
 
+Rivals count at the price Eldorado itself shows under "Cheapest first". Their titles are never read for a pack
+size: sellers write anything there ("x150 ducks=1.05M"), and one misread title would pull your price to its floor.
+
 The price moves both ways, never under your floor, your cost or Eldorado's smallest order ($0.05 for
 the minimum quantity), and stays put when no seller clears the bar.
 """
@@ -50,10 +53,9 @@ _MARKED_SIZE = re.compile(r"(?<![\w.])(?:[x×]\s?(\d{1,5})(?![\d.,])|(\d{1,5})\s
 
 
 def pack_size(title: str, name: str) -> int:
-    """How many items one unit of a rival offer holds, read only from a clear marker: "x30", "30x", "30 Snowball".
+    """How many items one unit of your own offer holds, read only from a clear marker: "x30", "30x", "30 Snowball".
 
-    Stricter than market.bundle_size on purpose: a wrong size makes a rival look far cheaper than it is,
-    and that would pull your price down ("comp3 or silencer 3" is not a pack of 3).
+    Stricter than market.bundle_size on purpose ("comp3 or silencer 3" is not a pack of 3).
     """
     title = title or ""
     match = _MARKED_SIZE.search(title)
@@ -104,16 +106,13 @@ def decide(offer, rows: list, rule: dict, cost: float | None) -> dict:
         title = text(row, "offerTitle")
         if not leaf and not names_item(title, name):
             continue
-        size = pack_size(title, name)
-        stock = whole(row, "quantity") * size
+        stock = whole(row, "quantity")
         price = money(row, "pricePerUnitInUSD")
         if stock < bar or price <= 0:
             continue
-        each = price / size
-        if best is None or each < best["each"]:
+        if best is None or price < best["price"]:
             user = part(raw, "user")
-            best = {"seller": text(user, "username") if user else "", "price": price, "each": round(each, 6),
-                    "stock": stock}
+            best = {"seller": text(user, "username") if user else "", "price": price, "each": price, "stock": stock}
     result = {"name": name, "bar": bar, "price": offer.price, "reference": best, "target": None, "limit": None}
     if best is None:
         result["note"] = f"No seller has {bar}+ in stock, so the price stays."
@@ -214,7 +213,8 @@ class AutoPrice:
 
     # --- work ---
 
-    def _rows(self, offer, name: str) -> list:
+    def _rows(self, offer, name: str, rule: dict) -> list:
+        """The listing, cheapest first like the site, read only as far as the first seller who counts."""
         rows = []
         for page in range(1, PAGES + 1):
             query = filter_of(offer, page)
@@ -225,14 +225,15 @@ class AutoPrice:
             reply = self.api.listing(query)
             read = results(reply)
             rows.extend(read)
-            if not read or page >= min(whole(reply, "totalPages"), PAGES):
+            if (not read or page >= min(whole(reply, "totalPages"), PAGES)
+                    or decide(offer, read, rule, None)["reference"]):
                 break
         return rows
 
     def one(self, offer, rule: dict) -> dict:
         leaf = len(offer.environment_values) > 1
         name = (rule.get("name") or "").strip() or (offer.environment_values[-1] if leaf else item_name(offer.title))
-        result = decide(offer, self._rows(offer, name), rule, self.cost_of(offer.id))
+        result = decide(offer, self._rows(offer, name, rule), rule, self.cost_of(offer.id))
         result["at"] = iso(self._now())
         result["changed"] = False
         target = result["target"]

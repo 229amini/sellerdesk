@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.34.0
+
+- The offer panel lists the other sellers the way the item's page on Eldorado does. Switch between **Recommended** and **Cheapest first**, and press **Show 10 more** to go further down. Each line has the price, stock, delivery time and rating. With Auto price on, the seller it follows is marked.
+- Your place on the site now comes from that same page. It used to come from a listing in another order, so the place, the page number and the top 5 it compared you with weren't what buyers saw. Expect the numbers to jump once.
+- **Auto price** compares you with the prices Eldorado itself shows under "Cheapest first". It used to work out a price per item from rival titles, and a title like "x150 ducks=1.05M" read as 150 lots dropped your price to your lowest price for no reason.
+- Auto price reads the list only as far as the first seller with real stock, so it asks Eldorado for much less.
+
 ## 1.33.0
 
 - **Ring the team** in an offer's side panel: orders for that offer also ring your team on your own alert server, if it has teams. You turn it on per offer, and both PCs share the choice. Members see the offer's title and the quantity; the price and the buyer's name stay with you.

@@ -3,7 +3,6 @@
 // and sends back what the seller did. Opened in a plain browser it runs on sample.js instead.
 
 const host = window.chrome && window.chrome.webview;
-const PAGE = 24;
 const SORTS = [['attention', 'Needs attention'], ['site', 'Site place'], ['price', 'Price rank'], ['lowest', 'Lowest'], ['soldat', 'Others sold at'], ['mine', 'You sold at'], ['cost', 'Your price'], ['stock', 'Stock'], ['sold', 'Sold'], ['name', 'Name']];
 const VIEWS = [['live', 'Live'], ['paused', 'Paused'], ['closed', 'Closed']];
 const PERIODS = [7, 30, 90];
@@ -266,8 +265,9 @@ const promise = code => {
   return `${match[2]} ${unit}`;
 };
 
-const onPageOne = o => o.site !== null && o.site <= PAGE;
-const siteNote = o => o.site === null ? (o.listed ? 'Checking' : '') : 'Page ' + (Math.floor((o.site - 1) / PAGE) + 1);
+const pageOf = o => o.sitePage || 24;   // sellers on one page of the site
+const onPageOne = o => o.site !== null && o.site <= pageOf(o);
+const siteNote = o => o.site === null ? (o.listed ? 'Checking' : '') : 'Page ' + (Math.floor((o.site - 1) / pageOf(o)) + 1);
 const placeText = o => o.site !== null ? String(o.site) : o.listed ? '...' : o.stateText;
 const rowOf = node => {
   const row = node.closest('[data-id]');
@@ -705,21 +705,69 @@ function actions(o) {
     o.canToggle ? h('button', { type: 'button', class: 'line', 'data-do': 'toggle' }, o.toggleText) : null);
 }
 
+// The seller list a buyer sees on the item's page, in the site's own two orders. It is read when you open an offer,
+// switch the order or change the price; never on a timer.
+const SELLERS_FIRST = 5, SELLERS_STEP = 10;   // a short list first, so the price boxes under it stay in reach
+let sellersOrder = 'site';
+let sellersShown = SELLERS_FIRST;
+let sellersAsked = '';
+let sellersTimer = 0;
+
+function askSellers(o) {
+  const key = [o.id, sellersOrder, o.livePrice].join('|');
+  if (key === sellersAsked || stale('offers')) return;
+  if (!sellersAsked.startsWith(o.id + '|')) sellersShown = SELLERS_FIRST;
+  sellersAsked = key;
+  clearTimeout(sellersTimer);   // arrowing down the list asks only for the offer you stop on
+  sellersTimer = setTimeout(() => send('sellers', { offer: o.id, order: sellersOrder }), 350);
+}
+
+const shortCount = n => n < 10000 ? n.toLocaleString('en-US') : n < 1e6 ? Math.floor(n / 1000) + 'K' : +(Math.floor(n / 1e5) / 10).toFixed(1) + 'M';
+
+function sellerRow(o, r, auto) {
+  const followed = auto.ref && !r.you && r.seller === auto.ref.seller && Math.abs(r.price - auto.ref.price) < 1e-9;
+  const few = auto.bar && !r.you && r.stock < auto.bar;
+  return h('tr', { class: r.you ? 'me' : null, 'data-key': 's' + r.place },
+    h('td', { class: 'place' }, r.place),
+    h('td', { class: 'who' }, h('span', { title: r.seller }, r.you ? 'You' : r.seller),
+      h('small', {}, [r.score, r.ratings.toLocaleString('en-US') + (r.ratings === 1 ? ' review' : ' reviews')].filter(Boolean).join(' · ')),
+      followed ? h('small', { class: 'follows' }, 'Auto price follows') : null),
+    h('td', { class: few ? 'num few' : 'num', title: few ? `Under your real stock bar of ${auto.bar}, so Auto price skips this seller` : r.stock.toLocaleString('en-US') + ' in stock' }, shortCount(r.stock)),
+    h('td', { class: 'num' }, r.delivers || '-'),
+    h('td', { class: 'num price' }, o.currency === 'USD' || !r.you ? '$' + (r.price >= 0.01 ? r.price.toFixed(2) : fit(r.price)) : o.priceDraft));
+}
+
 function rivals(o) {
-  if (!o.rivals || !o.rivals.length) return null;
+  if (!o.listed) return null;
+  askSellers(o);
+  const lists = state.sellers && state.sellers.offer === o.id ? state.sellers.lists : {};
+  const list = lists[sellersOrder];
+  const rows = list ? list.rows : [];
+  const rule = ((autoData() || {}).rules || {})[o.id], result = rule && rule.on ? ((autoData() || {}).results || {})[o.id] : null;
+  const auto = { ref: result && result.reference, bar: result && result.bar };
+  const top = rows.slice(0, sellersShown), mine = rows.find(r => r.you);
+  if (mine && !top.includes(mine)) top.push(mine);   // your own line stays in sight, with its place
+  const more = list && (rows.length > sellersShown || list.more);
   return h('section', { class: 'rivals' },
-    h('h3', {}, 'Top of the site order'),
-    h('table', {},
-      h('thead', {}, h('tr', {}, ['#', 'Seller', 'Price', 'Delivers', 'Rating'].map(t => h('th', { scope: 'col' }, t)))),
-      h('tbody', {}, o.rivals.map(r => h('tr', { class: r.you ? 'me' : null, 'data-key': r.place + r.seller },
-        h('td', {}, r.place), h('td', { class: 'who' }, r.seller), h('td', {}, r.price), h('td', {}, r.delivers),
-        h('td', {}, r.score, r.score ? h('small', {}, r.ratings) : null))))));
+    h('h3', {}, list && list.total ? `All offers (${list.total.toLocaleString('en-US')})` : 'All offers'),
+    h('div', { class: 'seg small', role: 'radiogroup', 'aria-label': 'Order of the sellers' },
+      [['site', 'Recommended'], ['price', 'Cheapest first']].map(([key, label]) => h('button', {
+        type: 'button', role: 'radio', 'data-do': 'sellersOrder', 'data-value': key, 'aria-checked': String(sellersOrder === key),
+      }, label))),
+    rows.length ? h('table', { 'aria-busy': list.busy ? 'true' : null },
+      h('thead', {}, h('tr', {}, [['#'], ['Seller'], ['Stock', 'num'], ['Delivers', 'num'], ['Price', 'num']].map(([t, c]) => h('th', { scope: 'col', class: c }, t)))),
+      h('tbody', {}, top.map(r => sellerRow(o, r, auto)))) : null,
+    !rows.length && !(list && list.note) ? h('p', { class: 'hint', role: 'status' }, list && !list.busy && list.at ? 'No other sellers right now.' : 'Reading the sellers from Eldorado.') : null,
+    list && list.note ? h('p', { class: 'note', role: 'status' }, list.note) : null,
+    rows.length ? h('div', { class: 'sellers-foot' },
+      more ? h('button', { type: 'button', class: 'line', 'data-do': 'sellersMore', 'data-id': o.id, disabled: list.busy }, list.busy ? 'Reading' : `Show ${SELLERS_STEP} more`) : null,
+      h('small', {}, `Read ${ago(list.at)} ago`)) : null);
 }
 
 function where(o) {
   if (isClosed(o)) return h('p', { class: 'insight' }, 'Eldorado closed this offer, usually because its stock ran out. Set the price and stock on its row, then Reopen offer.');
   if (o.site === null) return h('p', { class: 'insight' }, o.insight || `This offer is ${o.stateText.toLowerCase()}, so buyers can't see it.`);
-  const away = o.site - PAGE;
+  const away = o.site - pageOf(o);
   return h('div', { class: 'where' },
     h('b', { 'data-flip': placeText(o) }, '#' + o.site),
     h('span', {}, siteNote(o), h('small', {}, away > 0 ? `${away} places from page 1` : 'Buyers see this first')),
@@ -760,6 +808,7 @@ function panel(o) {
       picture(o, 'thumb'),
       h('div', {}, h('h2', {}, o.title), about ? h('small', {}, about) : null)),
     where(o),
+    rivals(o),
     gaps(o),
     cheaperLine(o),
     profitBox(o),
@@ -768,8 +817,7 @@ function panel(o) {
     priceBand(o),
     ladder(o),
     h('p', { class: 'note', role: 'status' }, o.note),
-    actions(o),
-    rivals(o));
+    actions(o));
 }
 
 // What one sale leaves you after Eldorado's fee and your own cost.
@@ -2579,6 +2627,17 @@ const CLICKS = {
   },
   stockRead: () => send('stockRead', {}),
   stockUnlink: target => send('stockLink', { offer: target.dataset.id, items: [] }),
+  sellersOrder(target) {
+    sellersOrder = target.dataset.value;
+    sellersShown = SELLERS_FIRST;
+    draw();
+  },
+  sellersMore(target) {
+    sellersShown += SELLERS_STEP;
+    const list = state.sellers && state.sellers.lists[sellersOrder];
+    if (list && list.more && list.rows.length < sellersShown) send('sellers', { offer: target.dataset.id, order: sellersOrder, more: '1' });
+    draw();
+  },
   autoToggle: target => send('autoSet', { offer: target.dataset.id, title: target.dataset.title, field: 'on', value: target.dataset.on }),
   teamToggle: target => send('teamOffer', { offer: target.dataset.id, on: target.dataset.on }),
   oppShopSales(target) {
@@ -2607,6 +2666,7 @@ const CLICKS = {
   pick(target) {
     if (target.dataset.id !== selected) drag = null;
     selected = target.dataset.id;
+    sellersAsked = '';   // a click asks again; the app reads only when its copy is over a minute old
     draw();
   },
   pickOrder(target) {

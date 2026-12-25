@@ -49,11 +49,19 @@ class DecideTest(unittest.TestCase):
         self.assertEqual(decide(snowball(quantity=50), rows, {}, None)["target"], 0.29)  # bar 100
         self.assertEqual(decide(snowball(quantity=50), rows, {"big": 40}, None)["target"], 0.09)
 
-    def test_bundles_compare_per_item(self):
-        rows = [row("bundle", 3.00, 100, title="x30 Snowball"), row("big", 0.25, 999)]
-        result = decide(snowball(), rows, {}, None)
-        self.assertEqual(result["reference"]["seller"], "bundle")   # 0.10 each
-        self.assertEqual(result["target"], 0.09)
+    def test_rivals_count_at_the_price_the_site_shows(self):
+        offer = snowball(title="1M Coins | ARC Raiders | Fast Delivery", environment_values=["Coins", "1M Coins"],
+                         price=7.5, quantity=1, min_quantity=1)
+        rows = [row("tiny", 5.80, 5, title="1 M Coin"), row("big", 5.87, 75074, title="1M Coins Not Ducks"),
+                row("ducks", 24.99, 176, title="x150 ducks=1.05M")]
+        result = decide(offer, rows, {"floor": 5.4}, None)
+        self.assertEqual((result["reference"]["seller"], result["target"], result["limit"]), ("big", 5.86, None))
+        rows = [row("bundle", 0.50, 100, title="x30 Snowball"), row("big", 0.55, 999)]
+        self.assertEqual(decide(snowball(), rows, {}, None)["target"], 0.49)
+
+    def test_own_pack_is_priced_for_all_it_holds(self):
+        rows = [row("big", 0.25, 999)]
+        self.assertEqual(decide(snowball(title="x30 Snowball | Fast"), rows, {}, None)["target"], 7.49)
 
     def test_own_offers_and_other_items_are_left_out(self):
         rows = [row("me", 0.01, 999, offer_id="mine"), row("me2", 0.01, 999), row("x", 0.01, 999, title="Herbal Bandage"),
@@ -120,6 +128,19 @@ class AutoPriceTest(unittest.TestCase):
             saved = json.load(file)
         self.assertEqual(saved["rules"]["mine"]["floor"], 0.04)
         self.assertEqual(saved["log"][0]["to"], 0.21)
+
+    def test_reads_only_as_far_as_the_first_seller_who_counts(self):
+        class Paged(FakeApi):
+            def listing(self, query):
+                self.queries.append(query)
+                rows = {"1": [row("tiny", 0.05, 3)], "2": [row("big", 0.22, 999)], "3": [row("late", 0.30, 999)]}
+                return {"results": rows[query["pageIndex"]], "totalPages": 3}
+        api, offer = Paged([]), snowball()
+        auto = AutoPrice(api, self.path, lambda: [offer])
+        auto.set_rule("mine", {"on": True})
+        auto.run_pass()
+        self.assertEqual([q["pageIndex"] for q in api.queries], ["1", "2"])
+        self.assertEqual(api.writes[0][2]["amount"], 0.21)
 
     def test_off_and_unready(self):
         api = FakeApi([row("big", 0.22, 999)])

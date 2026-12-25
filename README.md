@@ -47,7 +47,7 @@ The server runs on the Python standard library. No packages, no database, 128 MB
 
 You then get:
 
-- **Offers:** your place on the site, your price rank, and price and stock you edit on the row. A side panel compares you with the top 5 sellers.
+- **Offers:** your place on the site, your price rank, and price and stock you edit on the row. A side panel lists the other sellers in the site's own two orders, Recommended and Cheapest first, and compares you with the top 5.
 - **Orders:** open orders and the last 30 days, with Mark delivered and Extend.
 - **Sales:** what you sold and what has cleared, your best sellers, and items worth bringing back.
 - **Insights:** money lost to late delivery, the hours buyers buy, and an estimate of what sells on the market that you don't stock.

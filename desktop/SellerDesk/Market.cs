@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
@@ -42,6 +43,12 @@ namespace SellerDesk
 
         public bool IsListed => State == "Active";
         public bool IsCurrency => Category == "Currency";
+
+        /// <summary>One item with its own page on the site, unlike currency or a kind that holds many items.</summary>
+        public bool HasItem => !IsCurrency && EnvironmentValues.Length > 1;
+
+        /// <summary>How many sellers the site shows on one page.</summary>
+        public int SitePage => HasItem ? 10 : 24;
     }
 
     /// <summary>An item offer to list: one item per unit, sold one or more at a time.</summary>
@@ -86,7 +93,16 @@ namespace SellerDesk
         public double? Minutes;     // median delivery time, when Eldorado has one
         public double? Score;       // positive feedback, 0 to 100
         public long Ratings;
+        public long Stock;
         public bool IsYou;
+    }
+
+    /// <summary>Part of the seller list a buyer sees for one item, in one of the site's two orders.</summary>
+    public sealed class SellerPage
+    {
+        public List<Rival> Rows = new List<Rival>();
+        public int Total;
+        public bool More;
     }
 
     /// <summary>An order someone placed with you.</summary>
@@ -157,7 +173,6 @@ namespace SellerDesk
     /// </summary>
     public sealed class Market
     {
-        public const int SitePageSize = 24;
         private const string Base = "https://www.eldorado.gg";
         private const string Pictures = "https://assetsdelivery.eldorado.gg/v7/_offers-v2_/";   // the API only gives file names
         private const int PageSize = 50;   // the API rejects 100
@@ -442,6 +457,65 @@ namespace SellerDesk
 
         private static string ListingOf(Offer offer) => offer.IsCurrency ? CurrencyListing : Listing;
 
+        // Offers Eldorado gives no product page, so their list is the filtered listing.
+        private readonly ConcurrentDictionary<string, bool> noProduct = new ConcurrentDictionary<string, bool>();
+
+        /// <summary>
+        /// One page of the sellers as the item's own page on the site lists them: "Recommended", or "Cheapest first".
+        /// The filtered listing's own order isn't the one buyers see, so it only stands in where there is no such page.
+        /// </summary>
+        private Dictionary<string, object> SitePage(Offer offer, int page, bool cheapest)
+        {
+            void Order(Dictionary<string, string> query)
+            {
+                if (!cheapest) return;
+                query["offerSortingCriterion"] = "Price";
+                query["isAscending"] = "true";
+            }
+            if (offer.HasItem && !noProduct.ContainsKey(offer.Id))
+            {
+                var own = new Dictionary<string, string> { ["pageIndex"] = page.ToString(), ["pageSize"] = PageSize.ToString() };
+                Order(own);
+                try
+                {
+                    return Read($"{Listing}/{offer.Id}/product", own, false);
+                }
+                catch (MarketError error) when (error.Status == 400 || error.Status == 404)
+                {
+                    noProduct[offer.Id] = true;
+                }
+            }
+            var filter = Filter(offer, page);
+            // A kind like "Other" holds many items, so the item's name narrows it.
+            if (!offer.IsCurrency && !offer.HasItem) filter["searchQuery"] = ItemName(offer.Title);
+            Order(filter);
+            return Read(ListingOf(offer), filter, false);
+        }
+
+        /// <summary>"Snowball x1 | ARC Raiders | Fast Delivery" is a Snowball. Mirrors item_name in sellerdesk/autoprice.py.</summary>
+        private static string ItemName(string title)
+        {
+            var name = (title ?? "").Split('|')[0];
+            name = Regex.Replace(name, @"^\s*(?:x\s*\d+|\d+\s*[x×*])\s*", "", RegexOptions.IgnoreCase);
+            return Regex.Replace(name, @"\s*(?:x\s*\d+|\d+\s*[x×*]|[x×]\s*\d+)\s*$", "", RegexOptions.IgnoreCase).Trim();
+        }
+
+        /// <summary>The seller list for the offer panel. Page 1 is the top of the list; places count on from there.</summary>
+        public SellerPage Sellers(Offer offer, bool cheapest, int page)
+        {
+            var reply = SitePage(offer, page, cheapest);
+            var place = (page - 1) * PageSize;
+            var list = new SellerPage { Total = Whole(reply, "recordCount"), More = page < Whole(reply, "totalPages") };
+            foreach (var raw in Results(reply))
+            {
+                place++;
+                var row = Inner(raw);
+                if (offer.IsCurrency && UnitName(Text(row, "unitSystem")) != offer.Unit) continue;   // prices per 1K and per 1M don't compare
+                list.Rows.Add(ToRival(raw, place, Text(row, "id") == offer.Id));
+            }
+            return list;
+        }
+
         private void WalkSite(Offer offer, Standing standing)
         {
             var top = new List<Rival>();
@@ -449,7 +523,7 @@ namespace SellerDesk
             var seen = 0;
             for (var page = 1; ; page++)
             {
-                var reply = Read(ListingOf(offer), Filter(offer, page), false);
+                var reply = SitePage(offer, page, false);
                 var rows = Results(reply).ToList();
                 foreach (var raw in rows)
                 {
@@ -477,10 +551,11 @@ namespace SellerDesk
                 Seller = user == null ? "" : Text(user, "username"),
                 Price = Money(Inner(raw), "pricePerUnitInUSD"),
                 Minutes = TimeSpan.TryParse(median, CultureInfo.InvariantCulture, out var span) ? span.TotalMinutes : (double?)null,
-                Score = info != null && info.TryGetValue("feedbackScore", out var score) && score != null
+                Score = info != null && (info.TryGetValue("feedbackScore", out var score) || info.TryGetValue("reviewScore", out score)) && score != null
                     ? Convert.ToDouble(score, CultureInfo.InvariantCulture) : (double?)null,
                 Ratings = info != null && info.TryGetValue("ratingCount", out var count) && count != null
                     ? Convert.ToInt64(count, CultureInfo.InvariantCulture) : 0,
+                Stock = Inner(raw).TryGetValue("quantity", out var stock) && stock != null ? Convert.ToInt64(stock, CultureInfo.InvariantCulture) : 0,
                 IsYou = mine,
             };
         }

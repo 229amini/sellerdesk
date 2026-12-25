@@ -158,6 +158,20 @@ class Look(unittest.TestCase):
         self.assertEqual(query["tradeEnvironmentValue1"], "Rifle")
         self.assertNotIn("Authorization", transport.calls[0][3])
 
+    def test_site_place_comes_from_the_items_own_page(self):
+        offer = Offer(id="mine", title="1M Coins", price=5.4, environment_values=["Coins", "1M Coins"], environment_id="9-2",
+                      game_id="319", category="CustomItem", state="Active", seller_id="me")
+        listing = "/api/v1/item-management/offers"
+        cheap = page([row("mine", 5.4), row("b", 6.0)])
+        client, transport = api({listing: [cheap],
+                                 listing + "/mine/product": [page([row("a", 7.4), row("mine", 5.4)])]})
+        self.assertEqual(client.look(offer, True)["SitePlace"], 2)
+        client, transport = api({listing: [cheap, page([row("mine", 5.4)]), page([row("mine", 5.4)])],
+                                 listing + "/mine/product": [MarketError("Eldorado said: Provided offer is not a product", 400)]})
+        self.assertEqual(client.look(offer, True)["SitePlace"], 1)   # no product page: the listing stands in
+        client.walk_site(offer, {})                                  # and it isn't asked for again
+        self.assertEqual(len([c for c in transport.calls if c[1].endswith("/product")]), 1)
+
     def test_site_walk_finds_place_and_top_rivals(self):
         price = [page([row("a", 4.0), row("me", 5.0), row("z", 9.0)])]
         site = [page([row(f"r{i}", 6.0) for i in range(6)], pages=2), page([row("me", 5.0)], pages=2)]
@@ -165,7 +179,7 @@ class Look(unittest.TestCase):
         def listing(query):
             return (price if "offerSortingCriterion" in query else site).pop(0)
 
-        market, _ = api({"/api/v1/item-management/offers": listing})
+        market, _ = api({"/api/v1/item-management/offers": listing, "/api/v1/item-management/offers/me/product": listing})
         standing = market.look(self.ITEM, True)
         self.assertEqual(standing["PricePlace"], 2)
         self.assertEqual(standing["SitePlace"], 7)

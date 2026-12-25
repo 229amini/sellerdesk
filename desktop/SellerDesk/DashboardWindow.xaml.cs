@@ -296,6 +296,7 @@ namespace SellerDesk
                 ["requests"] = RequestsToWeb(),
                 ["rivals"] = RivalsToWeb(),
                 ["autoprice"] = AutoPriceToWeb(),
+                ["sellers"] = SellersToWeb(),
                 ["stock"] = StockToWeb(),
                 ["team"] = TeamToWeb(),
                 ["zoom"] = web == null ? 100 : Math.Round(web.ZoomFactor * 100),
@@ -458,6 +459,7 @@ namespace SellerDesk
             if (WaitsForRead(type)) return;
             if (HandleRivals(Text("type"), Text, message)) return;
             if (HandleAutoPrice(Text("type"), Text)) return;
+            if (HandleSellers(Text("type"), Text)) return;
             if (HandleStock(Text("type"), Text, message)) return;
             if (HandleTeam(Text("type"), Text)) return;
             if (HandleRequests(Text("type"), Text, message)) return;

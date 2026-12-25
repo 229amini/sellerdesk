@@ -225,11 +225,22 @@ aside .hint { margin: 0; }
 .rivals table { table-layout: auto; font-size: 13px; border-spacing: 0; }
 .rivals th { position: static; padding: 3px 5px 3px 0; font-size: 12px; background: none; }
 .rivals td, .rivals th:first-child { padding: 0 5px 0 0; }
-.rivals td { height: 30px; border-radius: 0; }
+.rivals td { height: 40px; border-radius: 0; }
+.rivals .seg { margin: 4px 0 6px; }
+.rivals .place { width: 26px; color: var(--muted); }
+.rivals .num { padding: 0 0 0 8px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rivals .price { font-weight: 600; }
+.rivals .few { color: var(--muted); }
+.rivals [aria-busy] { opacity: .6; }
 .rivals tbody tr { cursor: default; }
 .rivals tbody tr:hover td { background: none; }
-.rivals .who { max-width: 96px; }
-.rivals small { display: block; font-size: 11px; line-height: 1; color: var(--muted); }
+.rivals .who { max-width: 130px; }
+.rivals .who span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rivals small { display: block; font-size: 11px; line-height: 1.3; color: var(--muted); }
+@media (max-width: 1120px) { .rivals .who { max-width: 104px; } }
+.rivals .follows { color: var(--accent); font-weight: 600; }
+.sellers-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
+.sellers-foot small { margin-left: auto; }
 .rivals .me td { font-weight: 600; color: var(--accent); }
 
 /* Order band */
