@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.36.0
+
+- Every item on the **Stock** tab has a picture now, listed or not. SellerDesk gets them once from the game's wiki and keeps them on your PC. A blueprint shows the item it makes on blue. ARC Raiders only for now; other games show the item's first letter.
+- Each game account has its own column, so you can compare piles straight down and sort by one account. The account's name also says how old its inventory is, in red after 6 hours.
+- **Add offer** moved into the **Listed** column and stays quiet until you point at the row. An arrow marks the items you can open to see their offers.
+
 ## 1.35.0
 
 - **Stock** opens with one table of what you hold: biggest pile first, who has it, and how many you list. You can search it or narrow it to one account, and a click on an item shows its offers.

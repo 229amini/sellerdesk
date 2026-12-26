@@ -3,6 +3,7 @@
 (function () {
   const art = (a, b) => 'data:image/svg+xml,' + encodeURIComponent(
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400"><defs><linearGradient id="g" x2="1" y2="1"><stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient></defs><rect width="400" height="400" fill="url(#g)"/></svg>`);
+  const cutout = c => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><path d="M24 74 62 22l42 30-14 50-46 6z" fill="${c}"/><path d="M62 22l4 44 38-14M66 66 44 108M66 66 24 74" stroke="#0006" stroke-width="5" fill="none"/></svg>`);
   const rivals = price => [
     { place: 1, seller: 'QuickLoot', price: (price * 1.2).toFixed(2), delivers: '3 min', score: '100%', ratings: '22,667', you: false },
     { place: 2, seller: 'NorthVault', price: (price * 0.9).toFixed(2), delivers: '5 min', score: '99.8%', ratings: '9,120', you: false },
@@ -128,7 +129,7 @@
       trouble: [{ name: 'hana', orders: 1, units: 5, spent: 1.1, first: now - 9 * 864e5, last: now - 9 * 864e5, items: ['Arc Cell'], problems: ['1 bad review'], every: '' }],
       pairs: [{ a: 'Copper Coil', b: 'Plasma Core', buyers: 3 }, { a: 'Arc Cell', b: 'Night Visor', buyers: 2 }],
     },
-    stock: { ready: true, off: false, note: '', noteFor: '', busy: false, reportNote: '', report: {
+    stock: { ready: true, off: false, pictures: { 'Copper Coil': cutout('#c98d4f'), 'Motion Core': cutout('#7fb4d6'), 'Plasma Core': cutout('#b18be0'), 'Pulse Grenade': cutout('#d6c37f'), 'Workshop Blueprint': cutout('#dfe8f5'), Bandage: cutout('#d98f8f') }, note: '', noteFor: '', busy: false, reportNote: '', report: {
       from: Date.now() / 1000 - 8 * 3600, to: Date.now() / 1000, first: Date.now() / 1000 - 30 * 3600,
       all: { label: 'All', coins: 41200, changes: 9, gainedValue: 186400, lostValue: 52300, netValue: 175300, items: [
         { title: 'Pressure Regulator', gained: 12, lost: 0, net: 12, value: 5000, netValue: 60000 },
@@ -159,7 +160,7 @@
       items: [
         ['Copper Coil', 200, { Main: 120, Alt: 95, Farm: 101 }, ['6']], ['Motion Core', 1000, { Main: 82, Alt: 7, Farm: 21 }, []], ['Plasma Core', 2500, { Main: 18, Alt: 8 }, ['5']],
         ['Pressure Regulator', 5000, { Main: 23 }, []], ['Arc Cell', 640, { Alt: 9, Farm: 6 }, ['12']], ['Night Visor II', 3000, { Alt: 1, Farm: 3 }, ['7']], ['Field Charger', 520, { Main: 3 }, ['11']],
-        ['Pulse Grenade', 550, { Main: 2 }, ['9']], ['Workshop Blueprint With A Very Long Item Name Indeed', 5000, { Farm: 1 }, []], ['Light Barrier', 900, {}, ['10']],
+        ['Pulse Grenade', 550, { Main: 2 }, ['9']], ['Workshop Blueprint With A Very Long Item Name Indeed', 5000, { Farm: 1 }, []], ['Light Barrier', 900, {}, ['10']], ['Workshop Blueprint', 5000, { Main: 1 }, []],
       ].map(([title, value, held, offers]) => { const total = Object.values(held).reduce((a, b) => a + b, 0); return { key: title.toLowerCase().replace(/[^a-z0-9]/g, ''), title, type: '', value, coins: false, held, total, free: total, offers }; }),
       spare: [],
       shared: [{ resource: 'Copper Coil', coins: false, need: 340, have: 316, offers: ['Copper Coil', 'Light Barrier', 'Pulse Grenade'] }],

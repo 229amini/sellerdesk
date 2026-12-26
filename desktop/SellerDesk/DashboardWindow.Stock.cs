@@ -25,6 +25,9 @@ namespace SellerDesk
         private string stockReportNote = "";
         private int stockReportAsk;      // only the newest report request lands
         private readonly HashSet<string> stockMade = new HashSet<string>();   // listed from here, until the server's view shows them
+        private readonly ItemArt itemArt = new ItemArt();
+        private bool itemArtBusy;
+        private DateTime itemArtAfter;   // the wiki couldn't be reached: not before this
         private readonly AutoResetEvent stockWake = new AutoResetEvent(false);
 
         private Dictionary<string, object> StockToWeb() => new Dictionary<string, object>
@@ -38,6 +41,7 @@ namespace SellerDesk
             ["report"] = stockReport,
             ["reportNote"] = stockReportNote,
             ["made"] = stockMade.ToList(),
+            ["pictures"] = itemArt.Known(),
         };
 
         private void StartStock()
@@ -56,6 +60,7 @@ namespace SellerDesk
                             stockData = fresh;
                             stockOff = false;
                             ForgetMade(fresh);
+                            FetchItemArt();
                             Later();
                         });
                     }
@@ -123,6 +128,34 @@ namespace SellerDesk
                 if (item.TryGetValue("offers", out var offers) && offers is IEnumerable list && list.Cast<object>().Any())
                     stockMade.Remove(Convert.ToString(item["key"]));
         }
+
+        /// <summary>Pictures for the items on the Stock tab that have none yet, in the background.</summary>
+        private async void FetchItemArt()
+        {
+            if (itemArtBusy || DateTime.UtcNow < itemArtAfter) return;
+            // Inventories don't name their game: take the one you list most items in that has a picture source.
+            var game = rows.Select(r => r.Offer).Where(o => !o.IsCurrency && ItemArt.Knows(o.GameId))
+                .GroupBy(o => o.GameId).OrderByDescending(g => g.Count()).Select(g => g.Key).FirstOrDefault();
+            var names = itemArt.Wanted(Titles(stockData, "items").Concat(Titles(stockReport != null && stockReport.TryGetValue("all", out var all) ? all as Dictionary<string, object> : null, "items")));
+            if (game == null || names.Count == 0) return;
+            itemArtBusy = true;
+            try
+            {
+                await Task.Run(() => itemArt.Fetch(game, names, () => closing, () => Post(Later)));
+            }
+            catch (Exception error)   // pictures are a nicety: the table works without them
+            {
+                Config.Log("item pictures: " + error.Message);
+                itemArtAfter = DateTime.UtcNow.AddMinutes(10);
+            }
+            itemArtBusy = false;
+        }
+
+        private static IEnumerable<string> Titles(Dictionary<string, object> from, string key) =>
+            from != null && from.TryGetValue(key, out var raw) && raw is IEnumerable list
+                ? list.OfType<Dictionary<string, object>>().Where(i => !(i.TryGetValue("coins", out var c) && c is bool coins && coins))
+                    .Select(i => i.TryGetValue("title", out var title) ? Convert.ToString(title) : "")
+                : Enumerable.Empty<string>();
 
         private bool stockFinding;
 
@@ -238,6 +271,7 @@ namespace SellerDesk
                 var fresh = await Task.Run(() => hub.StockReport(from, to));
                 if (ask != stockReportAsk) return;
                 stockReport = fresh;
+                FetchItemArt();
             }
             catch (MarketError error)
             {

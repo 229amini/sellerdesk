@@ -91,7 +91,9 @@ Units planned for an order stay set aside from that account until its inventory 
 - **Needs fixing**: offers listing more than you hold, shared materials that run short, and offers with no item tied to them.
 - **Gained and lost**: what each account gained and lost over a range (today, yesterday, 7 or 30 days, or dates you pick), item by item, with coins and the game value of each change.
 
-The line at the top says how old each inventory is. It turns red after 6 hours.
+Under each account's name you see how old its inventory is. It turns red after 6 hours. Click the name to sort by that account.
+
+Item pictures come from the game's wiki (ARC Raiders only for now). The desktop app asks for each item once, by name, and keeps the pictures on your PC.
 
 ## List an item you hold
 
