@@ -37,6 +37,7 @@ namespace SellerDesk
             ["addPerson"] = new[] { "finance" }, ["editPerson"] = new[] { "finance" }, ["orderEach"] = new[] { "finance" },
             ["deletePayment"] = new[] { "finance" }, ["setCost"] = new[] { "finance" }, ["buyerNote"] = new[] { "finance" },
             ["handoverDone"] = new[] { "handover" }, ["autoSet"] = new[] { "autoprice" }, ["stockLink"] = new[] { "stock" },
+            ["stockDraft"] = new[] { "stock", "offers" }, ["stockCreate"] = new[] { "stock", "offers" },
             ["teamOffer"] = new[] { "team" }, ["teamPerson"] = new[] { "team", "finance" },
             ["reqSettings"] = new[] { "requests" }, ["reqTry"] = new[] { "requests" }, ["reqOffer"] = new[] { "requests" },
             ["reqWithdraw"] = new[] { "requests" }, ["reqHide"] = new[] { "requests" }, ["reqSkip"] = new[] { "requests" },

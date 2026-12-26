@@ -110,7 +110,7 @@ Eldorado closes an offer when its stock runs out. Under **Closed**, type a price
 
 ### Stock
 
-Shows up when your server has Stock turned on (see docs/stock.md). Each offer lists its stock on Eldorado, what your game accounts really hold and one column per account. **Over** shows offers promising more than you hold. **Not matched** shows offers SellerDesk couldn't tie to an inventory item by name: pick the item once from the list. **Held, not listed** shows items you hold with no offer, most valuable first. **Gained and lost** shows what each account gained and lost over a range you pick, with the game value of each change.
+Shows up when your server has Stock turned on (see docs/stock.md). **All items** lists what your game accounts hold, biggest pile first, with who has it and how many you list. Click an item to see its offers. **Not listed** shows items with no offer on sale: click **Add offer** and SellerDesk fills in a new one with your stock and a price from the market. **Needs fixing** collects offers that list more than you hold and offers SellerDesk couldn't tie to an inventory item by name: pick the item once from the list. **Gained and lost** shows what each account gained and lost over a range you pick, with the game value of each change.
 
 ### Orders
 

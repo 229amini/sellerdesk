@@ -586,12 +586,34 @@ class Stock:
                             "text": self.describe(r), "closed": r.get("closed")} for k, r in self.data["reserved"].items()]
             names = sorted({it["title"] for a in self.accounts for k, it in a.items.items() if k != COINS and it.get("title")},
                            key=str.lower)
+            items = self._items(rows, used)
         for row in rows:
             row.pop("keys", None)
-        return {"accounts": accounts, "offers": rows, "spare": spare_rows, "orders": open_orders, "shared": shared,
+        return {"accounts": accounts, "offers": rows, "items": items, "spare": spare_rows, "orders": open_orders, "shared": shared,
                 "recipes": {"craft": len(self.recipes["craft"]), "buy": len(self.recipes["buy"]),
                             "coinItems": sorted(self.recipes["coinTypes"])},
                 "names": [COINS] + names}
+
+    def _items(self, rows: list[dict], used: dict) -> list[dict]:
+        """Every item your accounts hold or your offers sell, the one held most first: how many each account
+        has, how many no open order took, and the offers that sell it. Wallet coins show only when an offer
+        sells them."""
+        offers: dict = {}
+        for row in rows:
+            for key in dict.fromkeys(row["keys"]) if row["matched"] else ():
+                offers.setdefault(key, []).append(row["offerId"])
+        keys = dict.fromkeys(k for a in self.accounts for k, it in a.items.items() if k != COINS and it["total"] > 0)
+        keys.update(dict.fromkeys(offers))
+        out = []
+        for key in keys:
+            info = next((a.items[key] for a in self.accounts if key in a.items), {})
+            held = {a.label: n for a in self.accounts if (n := self._have(a, key)) > 0}
+            coins = key in (COINS, COIN_ITEMS)
+            out.append({"key": key, "title": "Coins" if coins else self._title(key), "type": info.get("type") or "",
+                        "value": 1 if coins else info.get("value") or 0, "coins": coins, "held": held, "total": sum(held.values()),
+                        "free": sum(max(0, self._free_of(a, key, used)) for a in self.accounts), "offers": offers.get(key, [])})
+        out.sort(key=lambda r: (-r["total"], r["title"].lower()))
+        return out
 
     def _shared(self, rows: list[dict], used: dict) -> list[dict]:
         """Materials (and coins) that two or more live offers lean on, when all of them together can't be

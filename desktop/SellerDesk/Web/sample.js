@@ -156,7 +156,12 @@
         { offerId: '11', title: 'Field Charger x5 | Sample Gear | Fast Delivery', item: 'Field Charger', state: 'Active', listed: 9500, pack: 5, real: 48, free: { Main: 3, Alt: 0, Farm: 0 }, make: { Main: 160, Alt: 80, Farm: 0 }, from: { held: 3, buy: 240, craft: 0 }, unlimited: true, linked: false, matched: true, over: false, picture: '' },
         { offerId: '8', title: 'Amplified Arc Rifle | Sample Weapons | Fast Delivery', item: 'Weapons', state: 'Active', listed: 2, pack: 1, real: null, free: {}, linked: false, matched: false, over: false, picture: '' },
       ],
-      spare: [{ title: 'Pressure Regulator', value: 5000, held: { Main: 23 } }, { title: 'Motion Core', value: 1000, held: { Main: 82, Alt: 7, Farm: 21 } }],
+      items: [
+        ['Copper Coil', 200, { Main: 120, Alt: 95, Farm: 101 }, ['6']], ['Motion Core', 1000, { Main: 82, Alt: 7, Farm: 21 }, []], ['Plasma Core', 2500, { Main: 18, Alt: 8 }, ['5']],
+        ['Pressure Regulator', 5000, { Main: 23 }, []], ['Arc Cell', 640, { Alt: 9, Farm: 6 }, ['12']], ['Night Visor II', 3000, { Alt: 1, Farm: 3 }, ['7']], ['Field Charger', 520, { Main: 3 }, ['11']],
+        ['Pulse Grenade', 550, { Main: 2 }, ['9']], ['Workshop Blueprint With A Very Long Item Name Indeed', 5000, { Farm: 1 }, []], ['Light Barrier', 900, {}, ['10']],
+      ].map(([title, value, held, offers]) => { const total = Object.values(held).reduce((a, b) => a + b, 0); return { key: title.toLowerCase().replace(/[^a-z0-9]/g, ''), title, type: '', value, coins: false, held, total, free: total, offers }; }),
+      spare: [],
       shared: [{ resource: 'Copper Coil', coins: false, need: 340, have: 316, offers: ['Copper Coil', 'Light Barrier', 'Pulse Grenade'] }],
       orders: [{ orderId: 'o1', item: 'Plasma Core', plan: [['Main', 12]], short: 0, text: 'From Main 12', closed: null }],
       names: ['coins', 'Arc Rifle IV', 'Copper Coil', 'Motion Core', 'Night Visor', 'Plasma Core', 'Pressure Regulator'],
@@ -376,6 +381,13 @@
     if (type === 'rivStar') { const x = watch.sellers.find(y => y.id === data.id); x.starred = data.on === '1'; x.items = x.items || []; state.rivals.note = x.starred ? 'Starred. It is read every few minutes now, and its sales show after two reads.' : 'Unstarred. It goes back to the hourly read.'; }
     if (type === 'rivRemove') { watch.sellers.find(x => x.id === data.id).removed = true; state.rivals.note = 'Removed. It won’t be added back on its own.'; }
     if (type === 'rivDraft') { state.rivals.draft = { stamp: String(Date.now()), key: data.key, game: '319', name: data.name, kind: data.kind, title: `${data.name} x1 | Sample ${data.kind} | Fast Delivery`, description: `You get: 1 × ${data.name} (${data.kind}).\nDelivery: usually within 20 minutes while we're online.`, delivery: 'Minute20', price: data.price ? (+data.price).toFixed(2) : '', quantity: '', from: 'Medium Gun Parts x1 | Sample Materials | Fast Delivery', picture: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="#090b1b"/><circle cx="48" cy="50" r="26" fill="#e8c547"/></svg>'), pictureNote: '' }; state.rivals.note = ''; }
+    if (type === 'stockDraft') {
+      // Like the window: the form opens first, the picture and the price land a moment later.
+      const draft = state.rivals.draft = { stamp: String(Date.now()), tab: 'stock', held: data.name, key: 'k1', game: '319', name: data.name, kind: 'Materials', title: `${data.name} x1 | Sample Materials | Fast Delivery`, description: `You get: 1 × ${data.name} (Materials).\nDelivery: usually within 20 minutes while we're online.`, delivery: 'Minute20', price: '', quantity: data.quantity, from: 'Medium Gun Parts x1 | Sample Materials | Fast Delivery', picture: '', pictureNote: 'Getting the item’s picture', market: 'Reading the cheapest sellers' };
+      state.rivals.note = '';
+      setTimeout(() => { Object.assign(draft, { price: '0.02', market: 'Cheapest seller with real stock: ArcDepot at $0.03, 75,074 in stock. 24 offers in all.', pictureNote: '', picture: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="#090b1b"/><circle cx="48" cy="50" r="26" fill="#7fb2e8"/></svg>') }); window.managerState(state); }, 250);
+    }
+    if (type === 'stockCreate') { state.stock.made = [state.rivals.draft.held.toLowerCase().replace(/[^a-z0-9]/g, '')]; state.rivals.draft = null; state.rivals.noteTab = 'stock'; state.rivals.note = `${data.title.split(' x1')[0]} is listed at $${(+data.price).toFixed(2)} with ${data.quantity} in stock. It shows on Offers after the next read.`; }
     if (type === 'rivDraftClear') state.rivals.draft = null;
     if (type === 'rivCreate') { state.rivals.draft = null; state.rivals.note = `${data.title.split(' x1')[0]} is listed at $${(+data.price).toFixed(2)} with ${data.quantity} in stock. It shows on Offers after the next read.`; }
     const desk = state.requests.data;

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.35.0
+
+- **Stock** opens with one table of what you hold: biggest pile first, who has it, and how many you list. You can search it or narrow it to one account, and a click on an item shows its offers.
+- **Add offer** on an item you hold fills in a new Eldorado offer with your stock, the item's picture and a price just under the cheapest seller with real stock. You check it and click **Create offer on Eldorado**.
+- **Needs fixing** replaces Over and Not matched. It lists offers with more stock than you hold, materials that run short and offers with no item, and a click opens the offer.
+- New offers set the fewest items a buyer can take, so items under $0.05 go up without a refusal from Eldorado.
+- In Opportunities, the picture now shows in the **Add offer** form when it arrives late. A new offer copies from a single-item offer before a bundle.
+
 ## 1.34.1
 
 - The server sends its calls to Eldorado through one line, one at a time. The market check, rival shops, auto price, requests and messages each had a line of their own before, and together they ran into Eldorado's rate limit. Your price changes and offers to buyers go first.

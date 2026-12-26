@@ -20,6 +20,7 @@ namespace SellerDesk
 
         private Dictionary<string, object> rivalsData;
         private string rivalsNote = "";
+        private string rivalsNoteTab = "rivals";     // the new-offer form also opens on Stock; the note shows where it belongs
         private bool rivalsBusy;
         private volatile bool rivalsShown;
         private readonly AutoResetEvent rivalsWake = new AutoResetEvent(false);
@@ -29,12 +30,13 @@ namespace SellerDesk
         {
             ["ready"] = rivalsData != null,
             ["note"] = rivalsNote,
+            ["noteTab"] = rivalsNoteTab,
             ["busy"] = rivalsBusy,
             ["data"] = rivalsData,
             ["draft"] = rivalsDraft,
         };
 
-        private Dictionary<string, object> rivalsDraft;   // the new offer the page is filling in, or null
+        private Dictionary<string, object> rivalsDraft;   // the new offer the page is filling in, or null; its "tab" says where
         private int rivalsDraftStamp;
 
         private void StartRivals()
@@ -74,6 +76,7 @@ namespace SellerDesk
 
         private bool HandleRivals(string type, Func<string, string> text, Dictionary<string, object> message)
         {
+            if (type == "rivAdd" || type == "rivStar" || type == "rivRemove" || type == "rivPrice") rivalsNoteTab = "rivals";
             switch (type)
             {
                 case "tab":
@@ -151,9 +154,10 @@ namespace SellerDesk
         /// Fills in a new offer from your own offer of the same kind (or any item offer): its title, description
         /// and delivery promise, with the item's name and kind swapped in. Nothing is sent yet.
         /// </summary>
-        private void RivalDraft(string key, string name, string kind, string price)
+        private void RivalDraft(string key, string name, string kind, string price, string tab = "rivals", int quantity = 0, string inGame = null)
         {
             if (rivalsBusy) return;
+            rivalsNoteTab = tab;
             if (key.Length == 0 || name.Length == 0)
             {
                 RivalsTold("That item has no name yet. Wait for the next read and try again.");
@@ -162,9 +166,14 @@ namespace SellerDesk
             var items = rows.Select(r => r.Offer)
                 .Where(o => !o.IsCurrency && o.Category == "CustomItem" && o.EnvironmentValues != null && o.EnvironmentValues.Length > 1)
                 .ToList();
-            var from = items.Where(o => o.EnvironmentValues[0] == kind).Concat(items)
-                .FirstOrDefault(o => o.Title.Contains(o.EnvironmentValues.Last()));
-            var game = from?.GameId ?? items.FirstOrDefault()?.GameId;
+            // A single-item offer first: copied from "x30", the new title and text would promise 30. Then the same
+            // kind, then the plainest title, since an extra part such as "Full Durability" belongs to that one item.
+            var from = items.Where(o => o.Title.Contains(o.EnvironmentValues.Last()) && (inGame == null || o.GameId == inGame))
+                .OrderBy(o => Bundle.Size(o.Title, o.EnvironmentValues.Last()) > 1 ? 1 : 0)
+                .ThenBy(o => o.EnvironmentValues[0] == kind ? 0 : 1)
+                .ThenBy(o => o.Title.Count(c => c == '|'))
+                .FirstOrDefault();
+            var game = inGame ?? from?.GameId ?? items.FirstOrDefault()?.GameId;
             if (game == null)
             {
                 RivalsTold("Add offer needs one item offer of yours to copy from. List one on Eldorado first.");
@@ -174,6 +183,7 @@ namespace SellerDesk
             rivalsDraft = new Dictionary<string, object>
             {
                 ["stamp"] = (++rivalsDraftStamp).ToString(CultureInfo.InvariantCulture),
+                ["tab"] = tab,
                 ["key"] = key,
                 ["game"] = game,
                 ["name"] = name,
@@ -182,7 +192,8 @@ namespace SellerDesk
                 ["description"] = from == null ? "" : Swap(from.Description, from, name, kind),
                 ["delivery"] = from != null && from.Delivery.Length > 0 ? from.Delivery : "Minute20",
                 ["price"] = each > 0 ? OfferRow.FormatPrice(OfferRow.Fit(each)).TrimStart('$') : "",
-                ["quantity"] = "",
+                ["quantity"] = quantity > 0 ? quantity.ToString(CultureInfo.InvariantCulture) : "",
+                ["market"] = "",                               // what the cheapest sellers ask, once read
                 ["from"] = from?.Title ?? "",
                 ["picture"] = "",                              // a small preview, as a data: address
                 ["pictureNote"] = "Getting the item's picture",
@@ -193,6 +204,7 @@ namespace SellerDesk
             FetchPicture(rivalsDraft, game, key, name);
         }
 
+        private const double SmallestOrder = 0.05;   // Eldorado refuses an offer whose price x minimum quantity is under this
         private byte[] rivalsPicture;   // the full picture for the current draft, uploaded on Create
 
         /// <summary>Eldorado wants a picture with every new offer, so the form gets the item's icon as soon as it opens.</summary>
@@ -280,6 +292,14 @@ namespace SellerDesk
                 CreateRefused("The offer needs a title.");
                 return;
             }
+            each = OfferRow.Fit(each);
+            var least = Math.Max(1, (int)Math.Ceiling(SmallestOrder / each - 1e-9));
+            if (stock < least)
+            {
+                CreateRefused($"Eldorado's smallest order is $0.05. At ${OfferRow.FormatPrice(each)} that takes {least} in stock, " +
+                              $"so raise the price to ${OfferRow.FormatPrice(Math.Ceiling(SmallestOrder / stock * 100 - 1e-9) / 100)} or list more.");
+                return;
+            }
             var picture = rivalsPicture;
             if (picture == null)
             {
@@ -293,8 +313,9 @@ namespace SellerDesk
                 Title = title.Trim(),
                 Description = description ?? "",
                 Delivery = (string)draft["delivery"],
-                Price = OfferRow.Fit(each),
+                Price = each,
                 Quantity = stock,
+                MinQuantity = least,
             };
             rivalsBusy = true;
             rivalsNote = "Creating the offer on Eldorado";
@@ -314,6 +335,7 @@ namespace SellerDesk
                 Config.Log($"rivals: created offer {id} for {key} at {offer.Price} x{offer.Quantity}");
                 rivalsDraft = null;
                 rivalsPicture = null;
+                if ((string)draft["tab"] == "stock") stockMade.Add(Market.NameKey((string)draft["name"]));
                 rivalsNote = $"{draft["name"]} is listed at ${OfferRow.FormatPrice(offer.Price)} with {stock} in stock. " +
                              "It shows on Offers after the next read.";
                 wake.Set();

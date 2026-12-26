@@ -170,6 +170,18 @@ class Recipes(unittest.TestCase):
         self.assertEqual(rows["sr"]["real"], 3)                                         # packs of 5
         self.assertEqual(rows["cash"]["real"], 1)                                       # 3 ducks + 2 pastas = 4000, wallet ignored
 
+    def test_items_list_what_is_held_most_first_with_its_offers(self):
+        self.stock.plan("o1", "yank", "Yank Grenade", 1, 1)
+        items = self.stock.view()["items"]
+        by = {r["title"]: r for r in items}
+        self.assertEqual([r["total"] for r in items], sorted((r["total"] for r in items), reverse=True))
+        self.assertEqual(by["Rope"]["held"], {"Main": 12, "Alt": 5})
+        self.assertEqual((by["Rope"]["total"], by["Rope"]["offers"]), (17, []))
+        self.assertEqual((by["Yank Grenade"]["total"], by["Yank Grenade"]["free"]), (1, 0))   # the open order took it
+        self.assertEqual(by["Yank Grenade"]["offers"], ["yank"])
+        self.assertEqual((by["Snap Hook"]["total"], by["Snap Hook"]["held"]), (0, {}))         # listed, only craftable
+        self.assertEqual((by["Coins"]["total"], by["Coins"]["offers"]), (4000, ["cash"]))      # trinkets, not the wallet
+
     def test_offers_sharing_a_material_are_flagged_together(self):
         shared = self.stock.view()["shared"]
         rope = next(g for g in shared if g["resource"] == "Rope")

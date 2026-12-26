@@ -31,7 +31,7 @@ One JSON file per account, named `<account>.json` or `<account>/latest.json`:
 - `label` is the short name you see on orders. Leave it out and the file name is used.
 - `updatedAt` (or `fetchedAt`) says when you read the inventory from the game, as an ISO time or Unix seconds. Write the time of the read, not the time you saved the file.
 - `items` keys can be anything. Rows with the same `title` add up.
-- `value` is optional. It sorts the list of items you hold with no offer, and prices coin items (see below).
+- `value` is optional. It fills the game value column under **Not listed**, and prices coin items (see below).
 - `type` is optional. It matters only for `coinItems` in `recipes.json`.
 - `wallet.coins` counts as an item called Coins, for coin offers like "100K Coins".
 
@@ -58,11 +58,11 @@ Some offers list what you could make, not what you hold: items you craft when an
 - `buy`: the shop price in coins, and the shop's daily limit if it has one. An account can buy as many as its coins pay for. An item with no daily limit is never flagged as over, since you can list it high and buy per order; the Stock tab tags its listed stock "shop".
 - `coinItems`: item types or item names whose game value you hand over for coin orders, for games where coins can't be given to another player. Coin offers then count the value of those items, not the wallet, and the wallet goes to buying.
 
-Each account crafts and buys from its own materials and coins. **You hold** on the Stock tab then means held plus what can be made, with the split in items underneath ("items: 2 held + 13 to craft"). The account columns show free packs, then `+` the packs that account can make.
+Each account crafts and buys from its own materials and coins. On the Stock tab an item shows the extra under **You hold** ("+ 13 to craft"). Open the item and **You can fill** adds both up for each offer, with the split underneath ("items: 2 held + 13 to craft"). The account columns show free packs, then `+` the packs that account can make.
 
 When an order needs more than the accounts hold, the plan says so, for example "From Main 3 (craft 2)", and the materials or coins it takes are set aside like held units.
 
-Offers that craft from the same material, or buy with the same coins, are each counted as if they had the material to themselves. When all of them together need more than you hold, **Shared materials** on **Over** lists the material, how short you are and which offers use it. Those offers also carry a "shares Copper Coil" tag in the item column (the material's own offer says "needed for crafts"), and the Over count and the Stock tab count include them.
+Offers that craft from the same material, or buy with the same coins, are each counted as if they had the material to themselves. When all of them together need more than you hold, **Shared materials** under **Needs fixing** lists the material, how short you are and which offers use it. Those offers also carry a "shares Copper Coil" tag in the item column (the material's own offer says "needed for crafts"), and the counts on **Needs fixing** and the Stock tab include them.
 
 Item types come from the `type` of each row in your inventory files; when your tool doesn't write a useful type, list the item names instead. Crafting counts one step: materials you'd have to craft first count only when you already hold them.
 
@@ -70,7 +70,7 @@ Item types come from the `type` of each row in your inventory files; when your t
 
 An offer matches an item by name. Case, spaces and punctuation don't count, and "Magazine" matches "Mag". A bundle offer ("x30 Shield Recharger") counts 30 items per unit sold.
 
-Offers that don't match show under **Not matched** on the **Stock** tab. Pick the item once from the list and SellerDesk keeps the link. **Unlink** goes back to matching by name.
+Offers that don't match show on the **Stock** tab, at the bottom of **Needs fixing**. Pick the item once from the list and SellerDesk keeps the link. To undo it, open the item under **All items** and click **Unlink**: the offer goes back to matching by name.
 
 ## Which account an order comes from
 
@@ -86,11 +86,22 @@ Units planned for an order stay set aside from that account until its inventory 
 
 ## The Stock tab
 
-- **Over**: offers listing more stock than your accounts hold. Lower the stock on Eldorado or move items.
-- **Not matched**: offers with no item tied to them.
-- **All offers**: every offer with its listed stock, the real total and one column per account.
-- **Held, not listed**: items you hold with no offer, most valuable first.
+- **All items**: what you hold, biggest pile first, with who has it and how many you list. Type a name to find an item, or pick one account to see only its items in its own order. Click an item to see its offers.
+- **Not listed**: items you hold with no offer on sale, with what the game pays for them.
+- **Needs fixing**: offers listing more than you hold, shared materials that run short, and offers with no item tied to them.
 - **Gained and lost**: what each account gained and lost over a range (today, yesterday, 7 or 30 days, or dates you pick), item by item, with coins and the game value of each change.
+
+The line at the top says how old each inventory is. It turns red after 6 hours.
+
+## List an item you hold
+
+Click **Add offer** next to an item. A form opens under it with your free stock filled in, the item's picture, and a title and description copied from one of your own single-item offers with the item's name swapped in. SellerDesk also reads the sellers of that item and suggests one cent under the cheapest one with real stock, or the same price when that is under $0.03. Real stock means 10 or more when you hold fewer than 10, else 100.
+
+Change what you like and click **Create offer on Eldorado**. SellerDesk sends nothing before that click. Eldorado's smallest order is $0.05, so for a cheap item the form says how many a buyer takes at least.
+
+If you have a closed offer for the item, the button says **Reopen** and takes you to that offer.
+
+The form needs at least one item offer of yours to copy from, and it gets pictures for ARC Raiders only.
 
 ## Gained and lost
 

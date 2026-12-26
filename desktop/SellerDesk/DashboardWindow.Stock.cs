@@ -24,6 +24,7 @@ namespace SellerDesk
         private Dictionary<string, object> stockReport;
         private string stockReportNote = "";
         private int stockReportAsk;      // only the newest report request lands
+        private readonly HashSet<string> stockMade = new HashSet<string>();   // listed from here, until the server's view shows them
         private readonly AutoResetEvent stockWake = new AutoResetEvent(false);
 
         private Dictionary<string, object> StockToWeb() => new Dictionary<string, object>
@@ -36,6 +37,7 @@ namespace SellerDesk
             ["busy"] = stockBusy,
             ["report"] = stockReport,
             ["reportNote"] = stockReportNote,
+            ["made"] = stockMade.ToList(),
         };
 
         private void StartStock()
@@ -53,6 +55,7 @@ namespace SellerDesk
                         {
                             stockData = fresh;
                             stockOff = false;
+                            ForgetMade(fresh);
                             Later();
                         });
                     }
@@ -92,6 +95,17 @@ namespace SellerDesk
                 StockReport(from, to);
                 return true;
             }
+            if (type == "stockDraft")
+            {
+                int.TryParse(text("quantity"), out var held);
+                StockDraft(text("name"), held);
+                return true;
+            }
+            if (type == "stockCreate")
+            {
+                RivalCreate(text("key"), text("title"), text("description"), text("price"), text("quantity"), text("stamp"));
+                return true;
+            }
             if (type != "stockLink") return false;
             var id = text("offer");
             var items = message.TryGetValue("items", out var raw) && raw is IEnumerable list && !(raw is string)
@@ -99,6 +113,117 @@ namespace SellerDesk
                 : new List<string>();
             StockLink(id, items);
             return true;
+        }
+
+        /// <summary>An offer listed from here is known to the server once its item has one.</summary>
+        private void ForgetMade(Dictionary<string, object> fresh)
+        {
+            if (stockMade.Count == 0 || !(fresh.TryGetValue("items", out var raw) && raw is IEnumerable items)) return;
+            foreach (var item in items.OfType<Dictionary<string, object>>())
+                if (item.TryGetValue("offers", out var offers) && offers is IEnumerable list && list.Cast<object>().Any())
+                    stockMade.Remove(Convert.ToString(item["key"]));
+        }
+
+        private bool stockFinding;
+
+        /// <summary>
+        /// Add offer on an item you hold: finds it in Eldorado's catalog, fills in the new-offer form with your stock,
+        /// then reads the cheapest sellers for a price. Nothing goes up until Create.
+        /// </summary>
+        private async void StockDraft(string name, int held)
+        {
+            if (stockFinding || rivalsBusy || name.Length == 0) return;
+            void Told(string note)
+            {
+                stockNote = note;
+                stockNoteFor = "item:" + name;
+                Later();
+            }
+            if (market == null)
+            {
+                Told("Add your Eldorado key in Settings first.");
+                return;
+            }
+            // Inventories don't name their game, so the games you list items in are tried, the busiest first.
+            var games = rows.Select(r => r.Offer).Where(o => !o.IsCurrency && o.Category == "CustomItem")
+                .GroupBy(o => o.GameId).OrderByDescending(g => g.Count()).Select(g => g.Key).ToList();
+            if (games.Count == 0)
+            {
+                Told("Add offer needs one item offer of yours to copy from. List one on Eldorado first.");
+                return;
+            }
+            stockFinding = true;
+            Told("Looking it up on Eldorado");
+            try
+            {
+                var item = await Task.Run(() => games.Select(g => market.FindItem(g, name)).FirstOrDefault(i => i != null));
+                if (item == null)
+                {
+                    Told("Eldorado's catalog has no item with this name. Add the offer on Eldorado, then match it here.");
+                    return;
+                }
+                var mine = rows.Select(r => r.Offer).FirstOrDefault(o => o.GameId == item.GameId && o.State != "Closed" && o.EnvironmentValues != null
+                    && o.EnvironmentValues.Length > 1 && o.EnvironmentValues[0] == item.Kind && o.EnvironmentValues.Last() == item.Name);
+                if (mine != null)
+                {
+                    Told($"You already list it: {mine.Title}. It shows here after the server's next read.");
+                    return;
+                }
+                Told("");
+                RivalDraft(item.Id, item.Name, item.Kind, "", "stock", held, item.GameId);
+                var draft = rivalsDraft;
+                if (draft == null || (string)draft["key"] != item.Id) return;
+                draft["held"] = name;   // the row it belongs to: the catalog can spell the name differently
+                draft["market"] = "Reading the cheapest sellers";
+                Later();
+                StockPrice(draft, item, held);
+            }
+            catch (MarketError error)
+            {
+                Config.Log("stock draft: " + error.Message);
+                Told("Can't look it up on Eldorado. " + error.Message);
+            }
+            catch (Exception error)   // an unreadable catalog must not take the window down
+            {
+                Config.Log("stock draft: " + error);
+                Told("Can't look it up on Eldorado. " + error.Message);
+            }
+            finally
+            {
+                stockFinding = false;
+            }
+        }
+
+        /// <summary>One cent under the cheapest seller with real stock, by Auto price's own bar; the same price for cheap items.</summary>
+        private async void StockPrice(Dictionary<string, object> draft, CatalogItem item, int held)
+        {
+            var note = "";
+            var price = "";
+            try
+            {
+                var list = await Task.Run(() => market.Cheapest(item));
+                var real = held < 10 ? 10 : 100;
+                var rival = list.Rows.FirstOrDefault(r => r.Stock >= real);
+                var lead = rival ?? list.Rows.FirstOrDefault();
+                if (lead == null) note = "Nobody else lists it right now, so the price is up to you.";
+                else
+                {
+                    // Under three cents a whole cent off is half the price or more, so match the seller there.
+                    price = OfferRow.FormatPrice(OfferRow.Fit(lead.Price < 0.03 ? lead.Price : lead.Price - 0.01));
+                    note = (rival == null ? "Cheapest seller, with little stock" : "Cheapest seller with real stock") +
+                           $": {lead.Seller} at ${OfferRow.FormatPrice(lead.Price)}, {lead.Stock:N0} in stock. " +
+                           (list.Total == 1 ? "1 offer in all." : $"{list.Total:N0} offers in all.");
+                }
+            }
+            catch (Exception error)
+            {
+                Config.Log("stock price: " + error.Message);
+                note = "Can't read the other sellers right now. Type a price yourself.";
+            }
+            if (!ReferenceEquals(rivalsDraft, draft)) return;   // the form moved on
+            draft["price"] = price;
+            draft["market"] = note;
+            Later();
         }
 
         private async void StockReport(long from, long to)

@@ -61,7 +61,15 @@ namespace SellerDesk
         public string Delivery;
         public double Price;
         public int Quantity;
+        public int MinQuantity = 1;    // the fewest a buyer can take at once
         public OfferPicture Picture;   // Eldorado refuses a new offer without one (seen 2026-12-01)
+    }
+
+    /// <summary>An item in a game's catalog on Eldorado.</summary>
+    public sealed class CatalogItem
+    {
+        public string GameId, Id, Name;
+        public string KindId, Kind;    // the item type it sits under, such as Materials
     }
 
     /// <summary>An uploaded picture: the three file names Eldorado made from it.</summary>
@@ -386,18 +394,57 @@ namespace SellerDesk
         /// <summary>The catalog's picture file name for an item (such as Rubber_Duck.png), or "" when it has none.</summary>
         public string ItemImageName(string gameId, string itemId)
         {
-            Dictionary<string, object> library;
-            lock (libraries) libraries.TryGetValue(gameId, out library);
-            if (library == null)
-            {
-                library = Read($"/api/library/{Uri.EscapeDataString(gameId)}/CustomItem", new Dictionary<string, string>(), false);
-                lock (libraries) libraries[gameId] = library;
-            }
+            var library = Library(gameId);
             // Item types hold their items in childTradeEnvironments, any depth.
             IEnumerable<Dictionary<string, object>> All(IEnumerable<Dictionary<string, object>> level) =>
                 level.SelectMany(e => new[] { e }.Concat(All(List(e, "childTradeEnvironments"))));
             var item = All(List(library, "tradeEnvironments")).FirstOrDefault(e => Text(e, "id") == itemId);
             return item == null ? "" : Text(item, "imageLocation");
+        }
+
+        private Dictionary<string, object> Library(string gameId)
+        {
+            Dictionary<string, object> library;
+            lock (libraries) libraries.TryGetValue(gameId, out library);
+            if (library != null) return library;
+            library = Read($"/api/library/{Uri.EscapeDataString(gameId)}/CustomItem", new Dictionary<string, string>(), false);
+            lock (libraries) libraries[gameId] = library;
+            return library;
+        }
+
+        /// <summary>Lower case letters and digits, with the spellings that differ between sites made the same.
+        /// Mirrors name_key in sellerdesk/stock.py.</summary>
+        public static string NameKey(string name) =>
+            Regex.Replace((name ?? "").ToLowerInvariant().Replace("magazine", "mag").Replace("blueprint", "recipe"), "[^a-z0-9]", "");
+
+        /// <summary>The game's catalog entry with this name, or null.</summary>
+        public CatalogItem FindItem(string gameId, string name)
+        {
+            var key = NameKey(name);
+            if (key.Length == 0) return null;
+            foreach (var kind in List(Library(gameId), "tradeEnvironments"))
+            {
+                var left = new Stack<Dictionary<string, object>>(List(kind, "childTradeEnvironments"));
+                while (left.Count > 0)
+                {
+                    var entry = left.Pop();
+                    var inside = List(entry, "childTradeEnvironments").ToList();
+                    foreach (var child in inside) left.Push(child);
+                    if (inside.Count == 0 && NameKey(Text(entry, "value")) == key)
+                        return new CatalogItem { GameId = gameId, Id = Text(entry, "id"), Name = Text(entry, "value"), KindId = Text(kind, "id"), Kind = Text(kind, "value") };
+                }
+            }
+            return null;
+        }
+
+        /// <summary>The cheapest sellers of a catalog item, lowest price first: one page of the public listing.</summary>
+        public SellerPage Cheapest(CatalogItem item)
+        {
+            var query = Filter(new Offer { GameId = item.GameId, Category = "CustomItem", EnvironmentId = item.KindId, EnvironmentValues = new[] { item.Kind, item.Name } }, 1);
+            query["offerSortingCriterion"] = "Price";
+            query["isAscending"] = "true";
+            var reply = Read(Listing, query, false);
+            return new SellerPage { Total = Whole(reply, "recordCount"), Rows = Results(reply).Select((raw, i) => ToRival(raw, i + 1, false)).ToList() };
         }
 
         /// <summary>
@@ -428,7 +475,7 @@ namespace SellerDesk
                     ["pricing"] = new Dictionary<string, object>
                     {
                         ["quantity"] = offer.Quantity,
-                        ["minQuantity"] = 1,
+                        ["minQuantity"] = Math.Max(1, offer.MinQuantity),
                         ["pricePerUnit"] = new Dictionary<string, object> { ["amount"] = offer.Price, ["currency"] = "USD" },
                     },
                 },
