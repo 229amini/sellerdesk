@@ -184,7 +184,7 @@ namespace SellerDesk
                 RequestTold("Requests need your shared server. Add it in Settings, Eldorado key.");
                 return;
             }
-            if (requestsBusy) return;
+            while (requestsBusy) await Task.Delay(150);   // a click made while another save runs used to be dropped without a word
             requestsBusy = true;
             requestsNote = "Sending";
             Later();
@@ -202,6 +202,10 @@ namespace SellerDesk
             {
                 Config.Log("requests: " + error.Message);
                 requestsNote = error.Message;
+            }
+            catch (Exception error)
+            {
+                requestsNote = Odd("requests", error);
             }
             requestsBusy = false;
             Later();

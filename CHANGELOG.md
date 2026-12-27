@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.37.1
+
+- Clearing a price or stock box and pausing no longer sends the last digit it held. Clearing 120 went through 12 and 1, and that 1 used to go out as your stock.
+- A save made while your PC is offline says so. It used to stay on "Saving", and that part of the app ignored every click until you restarted it.
+- An unexpected error while sending turns that row red and the next change goes out. It used to block every change behind it.
+- A click on Requests, Ideas, Auto price or Team while another save runs waits its turn instead of being dropped.
+- If Windows ends the browser behind the window, the page opens again by itself and keeps your edits.
+
 ## 1.37.0
 
 - **Stock** has a new list, **Running low**: offers that sell and last less than 5 days, either on Eldorado or in your game accounts. Best sellers come first, and you can sort by units sold, what you hold, what is listed or the price. Each game account has its own column with how old its inventory is.

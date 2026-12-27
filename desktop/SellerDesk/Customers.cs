@@ -120,7 +120,7 @@ namespace SellerDesk
         }
 
         private static string Span(double days) =>
-            days < 1 ? $"{Math.Max(1, Math.Round(days * 24)):0} h" : days < 14 ? $"{days:0.#} days" : $"{days / 7:0.#} weeks";
+            days < 1 ? $"{Math.Max(1, Math.Round(days * 24)):0} h" : days < 14 ? (days < 1.05 ? "1 day" : $"{days:0.#} days") : $"{days / 7:0.#} weeks";
 
         private static double Stamp(DateTime moment) => (moment - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
     }

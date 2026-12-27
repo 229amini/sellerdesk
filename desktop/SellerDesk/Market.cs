@@ -1125,17 +1125,17 @@ namespace SellerDesk
             request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
             if (signed) request.Headers[HttpRequestHeader.Authorization] = "Bearer " + Token();
             Pace();
+            var bytes = body ?? new byte[0];
             if (method != "GET" || body != null)
             {
                 if (method == "GET") AllowBody(request);
-                var bytes = body ?? new byte[0];
                 request.ContentType = contentType;
                 request.ContentLength = bytes.Length;
-                if (bytes.Length > 0)
-                    using (var stream = request.GetRequestStream()) stream.Write(bytes, 0, bytes.Length);
             }
             try
             {
+                if (bytes.Length > 0)
+                    using (var stream = request.GetRequestStream()) stream.Write(bytes, 0, bytes.Length);
                 using (var response = request.GetResponse())
                 using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
                     return reader.ReadToEnd();
@@ -1163,6 +1163,10 @@ namespace SellerDesk
                 throw new MarketError("Can't reach Eldorado. " + error.Message);
             }
             catch (IOException error)
+            {
+                throw new MarketError("Eldorado's answer broke off. " + error.Message);
+            }
+            catch (ObjectDisposedException error)   // the connection was closed under the read
             {
                 throw new MarketError("Eldorado's answer broke off. " + error.Message);
             }

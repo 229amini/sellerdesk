@@ -202,17 +202,17 @@ namespace SellerDesk
             request.Accept = "application/json";
             if (token.Length > 0) request.Headers[HttpRequestHeader.Authorization] = "Bearer " + token;
             if (seen != null) request.Headers[HttpRequestHeader.IfMatch] = "\"" + seen.Value.ToString(CultureInfo.InvariantCulture) + "\"";
+            var bytes = method == "GET" ? new byte[0] : Encoding.UTF8.GetBytes(body == null ? "" : json.Serialize(body));
             if (method != "GET")
             {
                 request.Headers["X-Manager"] = "1";   // the server refuses writes without it, which keeps other sites out
-                var bytes = Encoding.UTF8.GetBytes(body == null ? "" : json.Serialize(body));
                 request.ContentType = "application/json";
                 request.ContentLength = bytes.Length;
-                if (bytes.Length > 0)
-                    using (var stream = request.GetRequestStream()) stream.Write(bytes, 0, bytes.Length);
             }
             try
             {
+                if (bytes.Length > 0)
+                    using (var stream = request.GetRequestStream()) stream.Write(bytes, 0, bytes.Length);
                 using (var response = request.GetResponse())
                 using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
                 {
@@ -230,6 +230,10 @@ namespace SellerDesk
                 }
             }
             catch (IOException error)
+            {
+                throw new MarketError("The shared server's answer broke off. " + error.Message);
+            }
+            catch (ObjectDisposedException error)   // the connection was closed under the read
             {
                 throw new MarketError("The shared server's answer broke off. " + error.Message);
             }

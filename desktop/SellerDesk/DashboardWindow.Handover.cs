@@ -76,6 +76,10 @@ namespace SellerDesk
                 handoverNote = error.Status == 404 ? "" : "Can't save Done: " + error.Message;
                 if (error.Status == 404) wake.Set();   // already gone (Done elsewhere, or Received): read again
             }
+            catch (Exception error)
+            {
+                handoverNote = Odd("hand over", error);
+            }
             finally
             {
                 handoverSending.Remove(id);

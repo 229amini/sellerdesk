@@ -255,10 +255,11 @@ namespace SellerDesk
                     ledger = fresh;
                     financeNote = next.Value;
                 }
-                catch (Exception error) when (error is MarketError || error is InvalidOperationException || error is IOException)
+                catch (Exception error)
                 {
+                    var said = error is MarketError || error is InvalidOperationException || error is IOException ? error.Message : Odd("finance", error);
                     Config.Log("finance: " + error.Message);
-                    failed = failed ?? error.Message;
+                    failed = failed ?? said;
                     if (error is MarketError market && market.Status == 409)   // another PC saved first: show what it saved
                     {
                         try { ledger = await Task.Run(() => hub.Ledger()); }

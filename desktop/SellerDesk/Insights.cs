@@ -162,7 +162,7 @@ namespace SellerDesk
                 .Where(x => x.Left < LowStockDays).OrderBy(x => x.Left).Take(MostLow);
             foreach (var item in low)
                 Add("low" + item.Row.Offer.Id, "stock", $"{item.Row.Title}: running low",
-                    $"{item.Row.Offer.Quantity} left and {item.Units} sold in {Days} days, so about {Math.Max(item.Left, 0):0} days of stock at this pace.", item.Row.Offer.Id);
+                    $"{item.Row.Offer.Quantity} left and {item.Units} sold in {Days} days, so {(item.Left < 1.5 ? "about a day" : $"about {item.Left:0} days")} of stock at this pace.", item.Row.Offer.Id);
 
             var earners = sold.GroupBy(o => o.OfferId).OrderByDescending(g => g.Sum(o => o.Total)).ToList();
             var liveCount = rows.Count(IsLive);
@@ -172,7 +172,7 @@ namespace SellerDesk
                 var top = earners[0];
                 var share = top.Sum(o => o.Total) / sold.Sum(o => o.Total);
                 Add("idle", "note", $"{idle} of {liveCount} live offers sold nothing",
-                    $"{top.First().Title} brought in {share:P0} of your sales in {Days} days. The market list below shows what other sellers are moving, if you want to swap the quiet ones.");
+                    $"{top.First().Title} brought in {share * 100:0}% of your sales in {Days} days. The market list below shows what other sellers are moving, if you want to swap the quiet ones.");
             }
             return moves;
         }

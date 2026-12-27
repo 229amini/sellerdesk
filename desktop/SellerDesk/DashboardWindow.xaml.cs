@@ -85,6 +85,7 @@ namespace SellerDesk
         private int? updatePercent;      // downloading
         private bool updateStarting;     // the new exe is running and will close this window
         private string updateProblem = "";
+        private const int PageRetrySeconds = 10, DoubleClickMs = 600;
         private const int FirstUpdateCheckSeconds = 20, UpdateCheckHours = 1, RecheckOnShowMinutes = 10;
         // Opening SellerDesk again only brings this window forward, so showing it is a cue to look again.
         private readonly AutoResetEvent lookForUpdate = new AutoResetEvent(false);
@@ -130,6 +131,7 @@ namespace SellerDesk
             Closed += (_, __) =>
             {
                 closing = true;
+                ready = false;
                 wake.Set();
                 lookForUpdate.Set();
             };
@@ -155,6 +157,11 @@ namespace SellerDesk
                 StartTeam();
             }
             new Thread(WatchUpdates) { IsBackground = true, Name = "updates" }.Start();
+            await OpenPage();
+        }
+
+        private async Task OpenPage()
+        {
             try
             {
                 var environment = await WebEnvironment();
@@ -171,6 +178,38 @@ namespace SellerDesk
                 Config.Log("dashboard: " + error.Message);
                 if (web != null) Host.Children.Remove(web);
                 Missing.Visibility = Visibility.Visible;
+            }
+        }
+
+        private DateTime pageFailed = DateTime.MinValue;
+
+        /// <summary>
+        /// The browser behind the page can crash or be ended by Windows, which left a dead, blank window. Your offers
+        /// and edits live in this process, so the page only has to open again.
+        /// </summary>
+        private async void RevivePage(CoreWebView2ProcessFailedKind kind)
+        {
+            Config.Log("page process failed: " + kind);
+            if (closing || kind != CoreWebView2ProcessFailedKind.BrowserProcessExited && kind != CoreWebView2ProcessFailedKind.RenderProcessExited) return;
+            ready = false;
+            var again = DateTime.UtcNow - pageFailed < TimeSpan.FromSeconds(PageRetrySeconds);
+            pageFailed = DateTime.UtcNow;
+            if (again) await Task.Delay(TimeSpan.FromSeconds(PageRetrySeconds));   // failing at once again: don't spin
+            if (closing) return;
+            try
+            {
+                if (kind == CoreWebView2ProcessFailedKind.RenderProcessExited)
+                {
+                    web.CoreWebView2.Reload();
+                    return;
+                }
+                Host.Children.Remove(web);
+                web.Dispose();
+                await OpenPage();
+            }
+            catch (Exception error)
+            {
+                Config.Log("page reopen: " + error);
             }
         }
 
@@ -225,12 +264,33 @@ namespace SellerDesk
             settings.IsGeneralAutofillEnabled = false;
             settings.IsPasswordAutosaveEnabled = false;
             core.SetVirtualHostNameToFolderMapping(Domain, WebHost.PageFolder, CoreWebView2HostResourceAccessKind.Deny);
+            core.ProcessFailed += (_, e) =>
+            {
+                var kind = e.ProcessFailedKind;
+                Dispatcher.BeginInvoke(new Action(() => RevivePage(kind)));   // the page can't be replaced from inside its own event
+            };
             core.NewWindowRequested += (_, e) => e.Handled = true;
             core.NavigationStarting += (_, e) => { if (!e.Uri.StartsWith(Origin, StringComparison.Ordinal)) e.Cancel = true; };
             core.WebMessageReceived += (_, e) =>
             {
-                if (e.Source.StartsWith(Origin, StringComparison.Ordinal)) Handle(json.Deserialize<Dictionary<string, object>>(e.WebMessageAsJson));
+                if (!e.Source.StartsWith(Origin, StringComparison.Ordinal)) return;
+                var message = json.Deserialize<Dictionary<string, object>>(e.WebMessageAsJson);
+                if (!IsDoubleClick(message, e.WebMessageAsJson, DateTime.UtcNow)) Handle(message);
             };
+        }
+
+        private string lastSave = "";
+        private DateTime lastSaveAt = DateTime.MinValue;
+
+        /// <summary>These saves wait their turn, so the second half of a double click would send the same thing again.</summary>
+        private bool IsDoubleClick(Dictionary<string, object> message, string whole, DateTime now)
+        {
+            var type = message.TryGetValue("type", out var value) ? value as string ?? "" : "";
+            if (!new[] { "req", "riv", "auto", "team" }.Any(start => type.StartsWith(start, StringComparison.Ordinal))) return false;
+            var twice = whole == lastSave && now - lastSaveAt < TimeSpan.FromMilliseconds(DoubleClickMs);
+            lastSave = whole;
+            lastSaveAt = now;
+            return twice;
         }
 
         // ---------- what the page is told ----------
@@ -251,7 +311,7 @@ namespace SellerDesk
 
         private void Push()
         {
-            if (!ready) return;
+            if (!ready || web?.CoreWebView2 == null) return;
             web.CoreWebView2.PostWebMessageAsJson(json.Serialize(WithLastRun(WebState())));
         }
 
@@ -702,6 +762,10 @@ namespace SellerDesk
                 Config.Log("order write: " + error.Message);
                 orderNotes[id] = error.Message;
             }
+            catch (Exception error)
+            {
+                orderNotes[id] = Odd("order write", error);
+            }
             Later();
         }
 
@@ -808,6 +872,10 @@ namespace SellerDesk
                 Config.Log("bulk delivery: " + error.Message);
                 bulkNote = error.Message;
             }
+            catch (Exception error)
+            {
+                bulkNote = Odd("bulk delivery", error);
+            }
             bulkBusy = false;
             wake.Set();
             Later();
@@ -841,7 +909,7 @@ namespace SellerDesk
                     // Request orders get the buyer's own words as their title (a missed one costs a few reads).
                     market.BackfillRequests(recent == null ? open : open.Concat(recent).ToList(), recentPass ? 20 : 1);
                     Post(() => TakeOrders(open, recent, unread));
-                    if (recentPass) FetchSales(salesDays);
+                    if (recentPass || sales == null) FetchSales(salesDays);   // a period that failed to load is asked again
                     ReadLedger();
                     ReadHandover();
                     var shared = hub == null ? null : ReadHub();
@@ -1081,7 +1149,11 @@ namespace SellerDesk
         private void PriceTyped(OfferRow row, string text)
         {
             row.PriceDraft = text;
-            if (!TryPrice(text, out var price) || price <= 0) return;
+            if (!TryPrice(text, out var price) || price <= 0)
+            {
+                Unfinished(row, "price");
+                return;
+            }
             if (!Fits(price))
             {
                 StopWaiting(row, "price");
@@ -1092,6 +1164,22 @@ namespace SellerDesk
             row.PendingPrice = price;
             row.Note = Waiting;
             Soon(row, "price", () => CommitPrice(row));
+        }
+
+        /// <summary>
+        /// The box is empty or half typed. The number it held a moment ago must not go out: clearing 120 passes
+        /// through 12 and 1, and that 1 used to be sent a few seconds later.
+        /// </summary>
+        private void Unfinished(OfferRow row, string field)
+        {
+            StopWaiting(row, field);
+            if (field == "price")
+            {
+                row.PendingPrice = null;
+                row.NeedsConfirm = false;
+            }
+            else row.PendingQuantity = null;
+            row.Note = "Nothing is sent until you type a number. Esc puts the old one back.";
         }
 
         private void MatchLowest(OfferRow row)
@@ -1109,6 +1197,8 @@ namespace SellerDesk
             StopWaiting(row, "price");
             if (!TryPrice(text, out var price) || price <= 0)
             {
+                row.PendingPrice = null;
+                row.NeedsConfirm = false;
                 row.Note = "Enter a price above zero, like 0.25.";
             }
             else if (!Fits(price))
@@ -1252,7 +1342,11 @@ namespace SellerDesk
         private void QuantityTyped(OfferRow row, string text)
         {
             row.QuantityDraft = text;
-            if (!int.TryParse(text, out var quantity) || quantity < 0) return;
+            if (!int.TryParse(text, out var quantity) || quantity < 0)
+            {
+                Unfinished(row, "stock");
+                return;
+            }
             row.PendingQuantity = quantity;
             row.Note = Waiting;
             Soon(row, "stock", () => SendQuantity(row));
@@ -1269,6 +1363,7 @@ namespace SellerDesk
             }
             else
             {
+                row.PendingQuantity = null;
                 row.Note = "Enter a whole number, like 20.";
             }
         }
@@ -1489,6 +1584,12 @@ namespace SellerDesk
                         job.Row.Note = why;
                         if (job.Keep) job.Row.Unsaved = why;
                     }
+                    catch (Exception error)   // a surprise must not leave this change stuck first in line, with every later one behind it
+                    {
+                        outbox.Remove(job);
+                        job.Row.Note = Odd("market write", error);
+                        if (job.Keep) job.Row.Unsaved = job.Row.Note;
+                    }
                     NoteQueue();
                     if (outbox.Count > 0 && outboxHeld <= DateTime.UtcNow) await Task.Delay(WriteGapMs);
                 }
@@ -1499,6 +1600,13 @@ namespace SellerDesk
                 NoteQueue();
                 wake.Set();   // one read of your offers confirms everything that was sent
             }
+        }
+
+        /// <summary>An error nobody expected, said plainly. The log keeps the whole of it.</summary>
+        private static string Odd(string where, Exception error)
+        {
+            Config.Log(where + ": " + error);
+            return "Something went wrong, so this may not be saved. Check it, then try again.";
         }
 
         /// <summary>Each waiting row says where it stands in line, or when the outbox sends again.</summary>

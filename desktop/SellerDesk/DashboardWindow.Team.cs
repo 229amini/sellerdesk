@@ -91,7 +91,8 @@ namespace SellerDesk
 
         private async void TeamChange(string offer, Func<Dictionary<string, object>> call, string done)
         {
-            if (hub == null || teamBusy) return;
+            if (hub == null) return;
+            while (teamBusy) await Task.Delay(150);   // a click made while another save runs used to be dropped without a word
             teamBusy = true;
             teamNote = "Saving";
             teamNoteFor = offer;
@@ -105,6 +106,10 @@ namespace SellerDesk
             {
                 Config.Log("team: " + error.Message);
                 teamNote = error.Message;
+            }
+            catch (Exception error)
+            {
+                teamNote = Odd("team", error);
             }
             teamBusy = false;
             Later();

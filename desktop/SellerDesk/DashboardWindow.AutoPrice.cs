@@ -112,7 +112,7 @@ namespace SellerDesk
                 AutoTold(id, "Auto price needs your shared server. Add it in Settings, Eldorado key.");
                 return;
             }
-            if (autoBusy) return;
+            while (autoBusy) await Task.Delay(150);   // a click made while another save runs used to be dropped without a word
             autoBusy = true;
             AutoTold(id, "Saving");
             try
@@ -124,6 +124,10 @@ namespace SellerDesk
             {
                 Config.Log("autoprice: " + error.Message);
                 autoNote = error.Message;
+            }
+            catch (Exception error)
+            {
+                autoNote = Odd("autoprice", error);
             }
             autoBusy = false;
             Later();

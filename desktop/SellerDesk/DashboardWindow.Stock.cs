@@ -300,6 +300,10 @@ namespace SellerDesk
                 Config.Log("stock: " + error.Message);
                 stockNote = error.Message;
             }
+            catch (Exception error)
+            {
+                stockNote = Odd("stock", error);
+            }
             stockBusy = false;
             Later();
         }

@@ -374,7 +374,7 @@ namespace SellerDesk
                 RivalsTold("Opportunities need your shared server. Add it in Settings, Eldorado key.");
                 return;
             }
-            if (rivalsBusy) return;
+            while (rivalsBusy) await Task.Delay(150);   // a click made while another save runs used to be dropped without a word
             rivalsBusy = true;
             rivalsNote = "Sending";
             Later();
@@ -392,6 +392,10 @@ namespace SellerDesk
             {
                 Config.Log("rivals: " + error.Message);
                 rivalsNote = error.Message;
+            }
+            catch (Exception error)
+            {
+                rivalsNote = Odd("rivals", error);
             }
             rivalsBusy = false;
             Later();
