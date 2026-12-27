@@ -1,7 +1,9 @@
 import json
 import os
 import tempfile
+import time
 import unittest
+from unittest.mock import patch
 
 from sellerdesk.autoprice import AutoPrice, decide, item_name, pack_size
 from sellerdesk.market import MarketError, Offer
@@ -43,10 +45,10 @@ class DecideTest(unittest.TestCase):
         rows = [row("fake", 0.09, 9999999), row("big", 0.22, 999)]
         self.assertEqual(decide(snowball(), rows, {}, None)["target"], 0.08)
 
-    def test_bar_follows_own_stock_and_rule(self):
+    def test_bar_is_100_unless_the_rule_says_otherwise(self):
         rows = [row("mid", 0.10, 50), row("big", 0.30, 500)]
-        self.assertEqual(decide(snowball(quantity=5), rows, {}, None)["target"], 0.09)   # yours < 10: bar 10
-        self.assertEqual(decide(snowball(quantity=50), rows, {}, None)["target"], 0.29)  # bar 100
+        self.assertEqual(decide(snowball(quantity=5), rows, {}, None)["target"], 0.29)   # few of your own: still 100
+        self.assertEqual(decide(snowball(quantity=50), rows, {}, None)["target"], 0.29)
         self.assertEqual(decide(snowball(quantity=50), rows, {"big": 40}, None)["target"], 0.09)
 
     def test_rivals_count_at_the_price_the_site_shows(self):
@@ -150,6 +152,50 @@ class AutoPriceTest(unittest.TestCase):
         auto.set_rule("mine", {"on": False})
         self.assertTrue(auto.run_pass())
         self.assertEqual(api.writes, [])
+
+    def test_offer_that_comes_back_is_priced_before_the_next_pass(self):
+        offer = snowball(state="Closed")
+        offers = [offer]
+        api = FakeApi([row("big", 0.22, 999)])
+        auto = AutoPrice(api, self.path, lambda: offers)
+        auto.set_rule("mine", {"on": True})
+        auto.run_pass()
+        self.assertEqual((api.writes, auto._back()), ([], set()))
+        offers[0] = snowball(state="Active")
+        self.assertEqual(auto._back(), {"mine"})
+        auto.run_pass(auto._back())
+        self.assertEqual(api.writes[0][2]["amount"], 0.21)
+        self.assertEqual(auto._back(), set())
+
+    def test_failed_offer_is_retried_once_and_clears_the_problem(self):
+        api = FakeApi([row("big", 0.22, 999)])
+        good, calls = api.listing, []
+
+        def listing(query):
+            calls.append(query)
+            if len(calls) == 1:
+                raise MarketError("no answer")
+            return good(query)
+        api.listing = listing
+        auto = AutoPrice(api, self.path, lambda: [snowball()])
+        auto.set_rule("mine", {"on": True})
+        auto._wake.clear()
+        auto.run_pass()
+        self.assertEqual((auto.view()["problem"], set(auto._failed)), ("no answer", {"mine"}))
+        with patch("sellerdesk.autoprice.LOOK_SECONDS", 0.01):
+            auto._rest(time.monotonic() + 0.2, 0)
+        self.assertEqual((len(calls), auto.view()["problem"]), (2, None))
+        self.assertEqual(api.writes[0][2]["amount"], 0.21)
+
+    def test_a_price_that_stays_is_explained_once(self):
+        api = FakeApi([row("big", 0.22, 999)])
+        auto = AutoPrice(api, self.path, lambda: [snowball(price=0.21)])
+        auto.set_rule("mine", {"on": True})
+        with self.assertLogs("sellerdesk", "INFO") as logs:
+            auto.run_pass()
+            auto.run_pass()
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("stays 0.21 (big at 0.22 with 999 in stock)", logs.output[0])
 
     def test_bad_input(self):
         auto = AutoPrice(FakeApi([]), self.path, lambda: [])

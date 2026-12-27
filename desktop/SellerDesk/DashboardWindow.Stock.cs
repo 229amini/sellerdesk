@@ -209,7 +209,7 @@ namespace SellerDesk
                 draft["held"] = name;   // the row it belongs to: the catalog can spell the name differently
                 draft["market"] = "Reading the cheapest sellers";
                 Later();
-                StockPrice(draft, item, held);
+                StockPrice(draft, item);
             }
             catch (MarketError error)
             {
@@ -228,14 +228,14 @@ namespace SellerDesk
         }
 
         /// <summary>One cent under the cheapest seller with real stock, by Auto price's own bar; the same price for cheap items.</summary>
-        private async void StockPrice(Dictionary<string, object> draft, CatalogItem item, int held)
+        private async void StockPrice(Dictionary<string, object> draft, CatalogItem item)
         {
             var note = "";
             var price = "";
             try
             {
                 var list = await Task.Run(() => market.Cheapest(item));
-                var real = held < 10 ? 10 : 100;
+                const int real = 100;   // BAR in sellerdesk/autoprice.py
                 var rival = list.Rows.FirstOrDefault(r => r.Stock >= real);
                 var lead = rival ?? list.Rows.FirstOrDefault();
                 if (lead == null) note = "Nobody else lists it right now, so the price is up to you.";

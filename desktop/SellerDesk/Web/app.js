@@ -737,14 +737,13 @@ function sellerRow(o, r, auto) {
     h('td', { class: 'num price' }, o.currency === 'USD' || !r.you ? '$' + (r.price >= 0.01 ? r.price.toFixed(2) : fit(r.price)) : o.priceDraft));
 }
 
-function rivals(o) {
-  if (!o.listed) return null;
+function rivals(o) {   // closed and paused offers too: that is when you pick the price to come back at
   askSellers(o);
   const lists = state.sellers && state.sellers.offer === o.id ? state.sellers.lists : {};
   const list = lists[sellersOrder];
   const rows = list ? list.rows : [];
   const rule = ((autoData() || {}).rules || {})[o.id], result = rule && rule.on ? ((autoData() || {}).results || {})[o.id] : null;
-  const auto = { ref: result && result.reference, bar: result && result.bar };
+  const auto = { ref: result && result.reference, bar: (result && result.bar) || (rule && rule.on && rule.big) };
   const top = rows.slice(0, sellersShown), mine = rows.find(r => r.you);
   if (mine && !top.includes(mine)) top.push(mine);   // your own line stays in sight, with its place
   const more = list && (rows.length > sellersShown || list.more);
@@ -867,7 +866,7 @@ function autoBox(o) {
     on ? null : h('p', { class: 'hint' }, `Every ${data.minutes || 30} minutes your server prices this one cent under the cheapest seller with real stock, up or down, never under your lowest price.`),
     on ? field('floor', 'Lowest price', rule.floor, 'Not set', 'Auto price never goes under this. Press Enter to save, clear it to remove.') : null,
     on ? field('big', 'Real stock from', rule.big, result && result.bar ? String(result.bar) : 'Auto',
-      'Sellers with less stock than this are ignored: they sell out fast. Blank = 10 when you have under 10, else 100.') : null,
+      'Sellers with less stock than this are ignored: they sell out fast. Blank = 100.') : null,
     on && !String(o.kind || '').includes(', ') ? field('name', 'Item name in titles', rule.name, (result && result.name) || 'From your title',
       'This kind holds many items, so rival offers are matched by this name in their title.') : null,
     status,

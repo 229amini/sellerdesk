@@ -1,8 +1,8 @@
 """Auto price: keeps chosen offers one cent under the cheapest seller who holds real stock.
 
 A seller with only a few units is left out on purpose: they sell out fast, and a price pinned under them
-would leave you at the bottom once they are gone. "Real stock" is a bar you set per offer (default: 10
-units when yours is under 10, else 100). Huge, never-ending stocks count like any other: if you sit
+would leave you at the bottom once they are gone. "Real stock" is a bar you set per offer (default: 100
+units; more for items sold in bulk). Huge, never-ending stocks count like any other: if you sit
 above them, you are never the one buyers see.
 
 Rivals count at the price Eldorado itself shows under "Cheapest first". Their titles are never read for a pack
@@ -31,10 +31,12 @@ log = logging.getLogger("sellerdesk")
 
 STEP = 0.01             # how far under the reference seller you go
 SMALLEST_ORDER = 0.05   # Eldorado refuses an offer whose price x minimum quantity is under this
-SMALL_BAR, BIG_BAR = 10, 100
+BAR = 100               # "real stock" when the offer has no bar of its own
 PAGES = 6               # listing pages read per offer (300 rows), cheapest first
 KEEP_LOG = 200
 WAKE_DELAY = 5          # seconds after a rule change before the pass that applies it
+LOOK_SECONDS = 15       # between passes: how often to look for an offer that went live again
+RETRY_SECONDS = 60      # an offer Eldorado didn't answer for gets one more try after this
 
 
 def item_name(title: str) -> str:
@@ -68,10 +70,6 @@ def pack_size(title: str, name: str) -> int:
     return 1
 
 
-def default_bar(quantity: int) -> int:
-    return SMALL_BAR if quantity < SMALL_BAR else BIG_BAR
-
-
 def cents_down(value: float) -> float:
     return math.floor(value * 100 + 1e-9) / 100
 
@@ -96,7 +94,7 @@ def decide(offer, rows: list, rule: dict, cost: float | None) -> dict:
     """Works out one offer's price from the public listing rows (cheapest first). Pure: no calls."""
     leaf = len(offer.environment_values) > 1
     name = (rule.get("name") or "").strip() or (offer.environment_values[-1] if leaf else item_name(offer.title))
-    bar = rule.get("big") or default_bar(offer.quantity)
+    bar = rule.get("big") or BAR
     mine_size = pack_size(offer.title, name)
     best = None
     for raw in rows:
@@ -144,6 +142,9 @@ class AutoPrice:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._wake = threading.Event()
+        self._idle: set[str] = set()         # rule on, but not live at the last look
+        self._failed: dict[str, str] = {}    # offer id -> why its last check failed
+        self._said: dict[str, tuple] = {}    # offer id -> the outcome last written to the log
         self._data = self._load()
 
     # --- persistence ---
@@ -251,53 +252,109 @@ class AutoPrice:
             offer.price = target   # the hub's copy is a few minutes old; don't move it twice before it refreshes
         return result
 
-    def run_pass(self) -> bool:
-        """One pass over the offers with the rule on. False when your offers aren't read yet."""
+    def run_pass(self, only: set | None = None) -> bool:
+        """One pass over the offers with the rule on (or just `only`). False when your offers aren't read yet."""
         with self._lock:
             rules = {k: dict(v) for k, v in self._data["rules"].items() if v.get("on")}
+        self._idle &= set(rules)
+        self._failed = {k: v for k, v in self._failed.items() if k in rules}
         if not rules:
             return True
         offers = {offer.id: offer for offer in self.own_offers()}
         if not offers:
             return False   # the market hub hasn't read your offers yet
-        problem = None
         for offer_id, rule in rules.items():
             if self._stop.is_set():
                 return True
+            if only is not None and offer_id not in only:
+                continue
             offer = offers.get(offer_id)
+            self._failed.pop(offer_id, None)
+            self._idle.discard(offer_id)
             if offer is None:
+                self._idle.add(offer_id)
                 result = {"at": iso(self._now()), "note": "This offer isn't in your list.", "target": None}
-            elif not offer.is_listed or offer.is_currency or offer.currency != "USD":
+            elif not self._priced(offer):
+                self._idle.add(offer_id)
                 result = {"at": iso(self._now()), "target": None,
                           "note": "Only live item offers priced in USD are priced automatically."}
             else:
                 try:
                     result = self.one(offer, rule)
                 except MarketError as error:
-                    problem = str(error)
-                    result = {"at": iso(self._now()), "target": None, "note": problem}
+                    self._failed[offer_id] = str(error)
+                    result = {"at": iso(self._now()), "target": None, "note": str(error)}
+            self._say(offer_id, offer.title if offer else rule.get("title") or offer_id, result)
             with self._lock:
                 if offer_id in self._data["rules"] and self._data["rules"][offer_id].get("on"):
                     self._data["results"][offer_id] = result
         with self._lock:
-            self._data["checked"] = iso(self._now())
-            self._data["problem"] = problem
+            if only is None:
+                self._data["checked"] = iso(self._now())
+            self._data["problem"] = next(iter(self._failed.values()), None)
         return True
+
+    @staticmethod
+    def _priced(offer) -> bool:
+        return offer.is_listed and not offer.is_currency and offer.currency == "USD"
+
+    def _say(self, offer_id: str, title: str, result: dict) -> None:
+        """Logs a check that left the price alone, once per outcome, so a price that stood still can be explained."""
+        ref = result.get("reference") or {}
+        outcome = (ref.get("seller"), ref.get("each"), result.get("target"), result.get("limit"), result.get("note"))
+        if self._said.get(offer_id) == outcome:
+            return
+        self._said[offer_id] = outcome
+        if result.get("changed"):
+            return   # one() has logged the change
+        if ref:
+            log.info("autoprice: %s stays %.2f (%s at %.2f with %d in stock%s)", title, result["target"],
+                     ref["seller"], ref["each"], ref["stock"], f", your {result['limit']}" if result["limit"] else "")
+        else:
+            log.info("autoprice: %s not priced: %s", title, result.get("note"))
+
+    def _back(self) -> set:
+        """Offers that weren't live at the last look and are now: they came back at their old price."""
+        if not self._idle:
+            return set()
+        return {offer.id for offer in self.own_offers() if offer.id in self._idle and self._priced(offer)}
+
+    def _guarded(self, only: set | None = None) -> bool:
+        ready = True
+        try:
+            ready = self.run_pass(only)
+        except Exception as error:  # never take the process down
+            log.exception("autoprice pass failed: %s", error)
+            with self._lock:
+                self._data["problem"] = f"Auto price failed: {error}"
+        self._save()
+        return ready
+
+    def _rest(self, until: float, retry_at: float) -> None:
+        """Waits for the next pass; meanwhile prices offers that came back and retries failed ones once."""
+        while not self._stop.is_set():
+            left = until - time.monotonic()
+            if left <= 0:
+                return
+            if self._wake.wait(min(LOOK_SECONDS, left)):
+                self._wake.clear()
+                self._stop.wait(WAKE_DELAY)
+                return
+            due = self._back()
+            if self._failed and time.monotonic() >= retry_at:
+                due |= set(self._failed)
+                retry_at = math.inf
+            if due:
+                self._guarded(due)
 
     def run(self) -> None:
         while not self._stop.is_set():
-            ready = True
-            try:
-                ready = self.run_pass()
-            except Exception as error:  # never take the process down
-                log.exception("autoprice pass failed: %s", error)
-                with self._lock:
-                    self._data["problem"] = f"Auto price failed: {error}"
-            self._save()
-            woke = self._wake.wait(self.seconds if ready else 60)
-            if woke:
-                self._wake.clear()
-                time.sleep(WAKE_DELAY)
+            started = time.monotonic()
+            ready = self._guarded()
+            now = time.monotonic()
+            if ready:   # counted from the start of the pass, so the time it takes doesn't push the next one back
+                log.info("autoprice: pass done in %d s, %d failed", now - started, len(self._failed))
+            self._rest(started + self.seconds if ready else now + 60, now + RETRY_SECONDS)
 
     def start(self) -> threading.Thread:
         thread = threading.Thread(target=self.run, daemon=True, name="autoprice")

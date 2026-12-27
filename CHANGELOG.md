@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.36.1
+
+- The seller list shows on closed and paused offers too, so you can see the market before you reopen one. It used to vanish as soon as your last unit sold.
+- **Auto price** checks an offer within a few minutes of it going live again instead of leaving it at its old price until the next pass, and tries once more a minute after a failed read.
+- **Real stock from** is 100 when you leave it blank, however few you hold. With fewer than 10 of your own it used to be 10, so a seller with 26 units could pull your price down to your lowest.
+- Auto price passes start on a fixed beat. The time a pass took used to push the next one back.
+- The server log says why a price stayed where it was: the seller it follows, their price and their stock.
+
 ## 1.36.0
 
 - Every item on the **Stock** tab has a picture now, listed or not. SellerDesk gets them once from the game's wiki and keeps them on your PC. A blueprint shows the item it makes on blue. ARC Raiders only for now; other games show the item's first letter.
