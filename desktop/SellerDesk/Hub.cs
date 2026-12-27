@@ -147,6 +147,10 @@ namespace SellerDesk
         /// <summary>Auto price rules, the last result per offer and the change log.</summary>
         public Dictionary<string, object> AutoPrice() => Call("GET", "/api/autoprice", null);
 
+        /// <summary>What Auto price would set right now: {target, reference, limit, note}. Changes nothing.</summary>
+        public Dictionary<string, object> AutoPriceQuote(string offerId) =>
+            Call("GET", "/api/autoprice/" + Uri.EscapeDataString(offerId) + "/quote", null);
+
         public Dictionary<string, object> SetAutoPrice(string offerId, Dictionary<string, object> change) =>
             Call("PUT", "/api/autoprice/" + Uri.EscapeDataString(offerId), change);
 

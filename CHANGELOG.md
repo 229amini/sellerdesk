@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.37.0
+
+- **Stock** has a new list, **Running low**: offers that sell and last less than 5 days, either on Eldorado or in your game accounts. Best sellers come first, and you can sort by units sold, what you hold, what is listed or the price. Each game account has its own column with how old its inventory is.
+- Change an offer's stock right there with the arrows or by typing. An offer you changed stays in the list until you leave it.
+- Raising the stock of a closed offer there puts it back on sale. With Auto price on, your server works out today's price first and both go out together. With it off, you check the price and press **Open**.
+- **Offers** sorts again when you pick an order. An edit kept on any row, like new stock on a closed offer, used to freeze the whole list without saying so.
+- **Sold 30 d** on Offers counts units, the same as on Stock. Point at the number for the orders.
+
 ## 1.36.1
 
 - The seller list shows on closed and paused offers too, so you can see the market before you reopen one. It used to vanish as soon as your last unit sold.

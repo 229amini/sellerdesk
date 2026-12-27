@@ -483,12 +483,12 @@ namespace SellerDesk
                 case "zoom": Zoom(Convert.ToInt32(message["step"], CultureInfo.InvariantCulture)); return;
                 case "sort":
                     sort = Text("value");
-                    Resort();
+                    Resort(asked: true);
                     Later();
                     return;
                 case "sortFlip":
                     descending = !descending;
-                    Resort();
+                    Resort(asked: true);
                     Later();
                     return;
                 case "sortBy":
@@ -496,7 +496,7 @@ namespace SellerDesk
                     // Keys the host can't order by (lowest, soldat, mine) keep the default order; the page sorts those.
                     sort = Text("value");
                     descending = message.TryGetValue("descending", out var sortDown) && sortDown is bool sortDownOn && sortDownOn;
-                    Resort();
+                    Resort(asked: true);
                     Later();
                     return;
                 case "theme": SetTheme(Text("value")); return;
@@ -539,6 +539,7 @@ namespace SellerDesk
                 case "retry": Retry(row); break;
                 case "bundle": SetBundle(row, Text("text")); break;
             }
+            if (Text("low") == "1" && Text("type").EndsWith("Stock", StringComparison.Ordinal)) OpenSoon(row, Text("type") == "enterStock");
         }
 
         /// <summary>Settings runs as its own process, so a theme picked there reaches this window through the file.</summary>
@@ -748,8 +749,14 @@ namespace SellerDesk
             {
                 recentRead = true;
                 var since = DateTime.UtcNow.AddDays(-SoldDays);
-                var counts = recent.Where(o => o.IsSale && o.Placed >= since).GroupBy(o => o.OfferId).ToDictionary(g => g.Key, g => g.Count());
-                foreach (var row in rows) row.Sold = counts.TryGetValue(row.Offer.Id, out var count) ? count : 0;
+                var counts = recent.Where(o => o.IsSale && o.Placed >= since).GroupBy(o => o.OfferId).ToDictionary(g => g.Key, g => new { Orders = g.Count(), Units = g.Sum(o => o.Quantity) });
+                foreach (var row in rows)
+                {
+                    counts.TryGetValue(row.Offer.Id, out var count);
+                    row.SoldUnits = count?.Units ?? 0;
+                    row.Sold = count?.Orders ?? 0;
+                }
+                if (sort == "sold") Resort();
             }
             Later();
         }
@@ -949,18 +956,21 @@ namespace SellerDesk
             Later();
         }
 
-        /// <summary>Holds still while an edit is open, so offers never jump under the pointer.</summary>
-        private void Resort()
+        /// <summary>
+        /// A refresh holds the order still while an edit is on its way, so offers never jump under the pointer. An
+        /// order you pick yourself always applies. An edit kept on a row (red, or on a closed offer) can wait for
+        /// hours, so it doesn't freeze the order.
+        /// </summary>
+        private void Resort(bool asked = false)
         {
-            // A red row can wait for hours, so it doesn't freeze the order.
-            if (rows.Any(r => (r.PendingPrice != null || r.PendingQuantity != null) && r.Unsaved == null || r.NeedsConfirm)) return;
+            if (!asked && (waiting.Count > 0 || outbox.Count > 0 || rows.Any(r => r.NeedsConfirm))) return;
             switch (sort)
             {
                 case "site": rows = Ordered(r => r.SiteValue); break;
                 case "price": rows = Ordered(r => r.PriceValue); break;
                 case "cost": rows = Ordered(r => r.LivePrice); break;
                 case "stock": rows = Ordered(r => r.Offer.Quantity); break;
-                case "sold": rows = Ordered(r => r.Sold); break;
+                case "sold": rows = Ordered(r => r.SoldUnits); break;
                 case "name":
                     rows = rows.OrderBy(r => r.Title, StringComparer.CurrentCultureIgnoreCase).ToList();
                     if (descending) rows.Reverse();
@@ -1151,6 +1161,8 @@ namespace SellerDesk
         {
             StopWaiting(row, "price");
             StopWaiting(row, "stock");
+            StopWaiting(row, "reopen");
+            row.AskOpen = false;
             outbox.RemoveAll(job => job.Row == row && !job.Running);
             NoteQueue();
             ResetPrice(row);
@@ -1332,6 +1344,8 @@ namespace SellerDesk
             }
             StopWaiting(row, "price");
             StopWaiting(row, "stock");
+            StopWaiting(row, "reopen");
+            row.AskOpen = false;
             string refused = null;
             Run(row, () =>
             {
@@ -1369,6 +1383,11 @@ namespace SellerDesk
         {
             StopWaiting(row, field);
             if (Held(row)) return;
+            Wait(row, field, send);
+        }
+
+        private void Wait(OfferRow row, string field, Action send)
+        {
             var key = row.Offer.Id + field;
             var timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(SendDelaySeconds) };
             timer.Tick += (_, __) =>

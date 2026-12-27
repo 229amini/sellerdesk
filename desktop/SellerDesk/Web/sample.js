@@ -10,13 +10,13 @@
     { place: 3, seller: 'ArcDepot', price: price.toFixed(2), delivers: '4 min', score: '99.5%', ratings: '4,312', you: false },
     { place: 31, seller: 'You', price: price.toFixed(2), delivers: '11 min', score: '100%', ratings: '312', you: true },
   ];
-  const offer = (id, title, kind, site, move, place, total, lowest, price, stock, sold, a, b, stateText = 'Active') => {
+  const offer = (id, title, kind, site, move, place, total, lowest, price, stock, sold, a, b, stateText = 'Active', units = sold * 7) => {
     const prices = Array.from({ length: 50 }, (_, i) => +(lowest + (price * 1.4 - lowest) * i / 49).toFixed(4));
     const cheaper = prices.filter(p => p < price).length;
     const gap = site - 24;
     const listed = stateText === 'Active';
     return {
-      id, title, kind, game: 'Arc Raiders', gameId: '319', category: 'CustomItem', delivery: 'Minute20', sold, cheaperCount: cheaper,
+      id, title, kind, game: 'Arc Raiders', gameId: '319', category: 'CustomItem', delivery: 'Minute20', sold, soldUnits: units, stockLive: stock, askOpen: false, cheaperCount: cheaper,
       gaps: listed ? { deliveryYou: '11 min', deliveryTop: '4 min', deliveryBehind: gap > 0, ratingsYou: '312', ratingsTop: '9,120', ratingsBehind: gap > 0, priceTop: (price * 1.1).toFixed(2), priceBehind: false } : null,
       site: listed ? site : null, move: listed ? move : 0, rank: `${place} of ${total}`, lowest, lowestText: lowest.toFixed(2), livePrice: price,
       priceDraft: price.toFixed(2), stockDraft: String(stock), currency: 'USD', listed, stateText, canToggle: stateText !== 'Closed', toggleText: listed ? 'Pause offer' : 'Resume offer',
@@ -55,7 +55,8 @@
       offer('8', 'Sun Shard', 'Materials, Sun Shard', 5, 0, 2, 33, 3.1, 3.2, 12, 1, '#ff9a3d', '#7a1b4a'),
       { ...offer('9', 'Arc Raiders Coins', 'Currency', 4, 0, 4, 147, 6, 6.93, 2, 14, '#000', '#000'), unit: '1M', picture: '', largePicture: '', category: 'Currency' },
       offer('10', 'Old Bundle', 'Gear, Old Bundle', 0, 0, 0, 0, 1, 1.4, 3, 0, '#555', '#222', 'Paused'),
-      offer('11', 'Season Pass', 'Gear, Season Pass', 0, 0, 0, 0, 1, 2.2, 0, 0, '#444', '#111', 'Closed'),
+      offer('11', 'Season Pass', 'Gear, Season Pass', 0, 0, 0, 0, 1, 2.2, 0, 5, '#444', '#111', 'Closed'),
+      offer('12', 'Ember Blade', 'Weapons, Ember Blade', 0, 0, 0, 0, 1, 5.4, 0, 9, '#d64', '#411', 'Closed', 60),
     ],
     orders: [
       order('o1', 'Plasma Core', 'marko_77', 12, '5.04 USD', 'Paid', 9),
@@ -171,7 +172,7 @@
       members: [{ id: '1', name: 'Owner', person: null }, { id: '7', name: 'Sam', person: 'p1' }, { id: '8', name: 'Kim', person: null }] } },
     autoprice: { ready: true, note: '', noteFor: '', busy: false, data: {
       minutes: 30, checked: new Date(Date.now() - 4 * 60000).toISOString(), problem: null,
-      rules: { '5': { on: true, floor: 0.3, big: null, title: 'Plasma Core' } },
+      rules: { '5': { on: true, floor: 0.3, big: null, title: 'Plasma Core' }, '12': { on: true, floor: 1, big: null, title: 'Ember Blade' } },
       results: { '5': { at: new Date(Date.now() - 4 * 60000).toISOString(), name: 'Plasma Core', bar: 100, price: 0.42, target: 0.4, limit: null, changed: true,
         reference: { seller: 'ArcDepot', price: 0.41, each: 0.41, stock: 75074 } } },
       log: [{ at: new Date(Date.now() - 4 * 60000).toISOString(), offer: '5', title: 'Plasma Core', from: 0.36, to: 0.4, seller: 'ArcDepot', each: 0.41, stock: 75074, limit: null }],
@@ -405,6 +406,18 @@
       state.requests.trial = { rows, counts };
       if (data.sample) state.requests.trial.sample = { id: '', category: data.sample.category, price: 1.2, delivery: 'Hour1', basis: 'levels 10 → 50', outcome: 'send', why: '', steps: ['10 → 40: 30 × $0.03 = $0.90', '40 → 50: 10 × $0.035 = $0.35', 'Delivery 1 hour (2 jobs of your time)'] };
     }
+    if (/^(step|typed|enter)Stock$/.test(type) || type === 'reopen') {
+      const o = state.offers.find(x => x.id === data.id);
+      if (o && type !== 'reopen') {
+        o.stockDraft = type === 'stepStock' ? String(Math.max(0, Number(o.stockDraft) + data.dir)) : data.text;
+        o.pendingStock = true;
+        const auto = (state.autoprice.data.rules[o.id] || {}).on;
+        o.askOpen = o.stateText === 'Closed' && !auto && Number(o.stockDraft) > 0;
+        o.note = o.stateText !== 'Closed' ? 'Sending when you stop' : auto ? "Opens at today's price in a few seconds. Set 0 to stop." : 'Auto price is off here. Check the price, then open it.';
+      } else if (o) {
+        Object.assign(o, { stateText: 'Active', listed: true, stockLive: Number(o.stockDraft), pendingStock: false, askOpen: false, note: "Reopened. The next check confirms it's listed." });
+      }
+    }
     if (type === 'theme') state.theme = data.value;
     if (type === 'updateLater') state.update = null;
     if (type === 'update' && state.update) { state.update.percent = 0; const step = () => { state.update.percent = Math.min(100, state.update.percent + 25); if (state.update.percent < 100) setTimeout(step, 150); else state.update.percent = null, state.update.starting = true; window.managerState(state); }; setTimeout(step, 150); }
@@ -413,7 +426,7 @@
       // A stand-in for the host's Resort: blanks last, the page sorts lowest, soldat and mine itself.
       state.sort = data.value;
       state.descending = !!data.descending;
-      const pick = { name: o => o.title, site: o => o.site, price: o => o.listed ? o.rank : null, cost: o => o.livePrice, stock: o => Number(o.stockDraft), sold: o => o.sold }[data.value];
+      const pick = { name: o => o.title, site: o => o.site, price: o => o.listed ? o.rank : null, cost: o => o.livePrice, stock: o => Number(o.stockDraft), sold: o => o.soldUnits || 0 }[data.value];
       if (pick) {
         const dir = state.descending ? -1 : 1;
         const known = state.offers.filter(o => pick(o) !== null && pick(o) !== undefined);

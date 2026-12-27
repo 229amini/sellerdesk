@@ -7,7 +7,7 @@ import unittest
 
 from sellerdesk import dashboard
 from sellerdesk.ledger import Ledger
-from sellerdesk.market import empty_snapshot
+from sellerdesk.market import MarketError, empty_snapshot
 from sellerdesk.team import Team
 
 
@@ -246,6 +246,36 @@ class Dashboard(unittest.TestCase):
         self.assertEqual(self.call("POST", "/api/ack/abc")[0], 202)
         self.assertEqual(self.engine.acked, ["abc"])
         self.assertEqual(self.call("GET", "/api/state")[1], {"orders": []})
+
+
+class FakeAuto:
+    def view(self):
+        return {"rules": {}}
+
+    def quote(self, offer_id):
+        if offer_id == "busy":
+            raise MarketError("Eldorado asked for fewer requests.")
+        if offer_id != "mine":
+            raise ValueError("This offer isn't in your list yet.")
+        return {"target": 5.97, "reference": {"seller": "big", "price": 5.98}}
+
+
+class AutoPriceQuote(unittest.TestCase):
+    def setUp(self):
+        self.server = dashboard.start(FakeEngine(), "127.0.0.1", 0, "sekrit", market=FakeHub(), autoprice=FakeAuto())
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def ask(self, offer_id, token="sekrit"):
+        client = http.client.HTTPConnection("127.0.0.1", self.server.server_address[1], timeout=5)
+        self.addCleanup(client.close)
+        client.request("GET", f"/api/autoprice/{offer_id}/quote", headers={"Authorization": f"Bearer {token}"} if token else {})
+        reply = client.getresponse()
+        return reply.status, json.loads(reply.read())
+
+    def test_quote(self):
+        self.assertEqual(self.ask("mine")[1]["target"], 5.97)
+        self.assertEqual([self.ask("mine", None)[0], self.ask("other")[0], self.ask("busy")[0]], [401, 400, 502])
 
 
 if __name__ == "__main__":

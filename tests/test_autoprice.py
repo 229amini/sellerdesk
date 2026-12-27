@@ -197,6 +197,15 @@ class AutoPriceTest(unittest.TestCase):
         self.assertEqual(len(logs.output), 1)
         self.assertIn("stays 0.21 (big at 0.22 with 999 in stock)", logs.output[0])
 
+    def test_quote_prices_a_closed_offer_and_writes_nothing(self):
+        api = FakeApi([row("mid", 0.10, 26), row("big", 0.22, 999)])
+        auto = AutoPrice(api, self.path, lambda: [snowball(state="Closed", quantity=0)])
+        auto.set_rule("mine", {"on": True, "floor": 0.05})
+        self.assertEqual(auto.quote("mine")["target"], 0.21)
+        self.assertEqual((api.writes, auto.view()["log"], auto.view()["results"]), ([], [], {}))
+        with self.assertRaises(ValueError):
+            auto.quote("other")
+
     def test_bad_input(self):
         auto = AutoPrice(FakeApi([]), self.path, lambda: [])
         with self.assertRaises(ValueError):

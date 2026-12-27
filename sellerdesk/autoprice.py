@@ -231,10 +231,24 @@ class AutoPrice:
                 break
         return rows
 
-    def one(self, offer, rule: dict) -> dict:
+    def quote(self, offer_id: str) -> dict:
+        """The price this offer would get right now, by its own rule. Writes nothing; works for a closed offer."""
+        with self._lock:
+            rule = dict(self._data["rules"].get(offer_id) or {})
+        offer = next((o for o in self.own_offers() if o.id == offer_id), None)
+        if offer is None:
+            raise ValueError("This offer isn't in your list yet.")
+        if offer.is_currency or offer.currency != "USD":
+            raise ValueError("Only item offers priced in USD are priced automatically.")
+        return self._look(offer, rule)
+
+    def _look(self, offer, rule: dict) -> dict:
         leaf = len(offer.environment_values) > 1
         name = (rule.get("name") or "").strip() or (offer.environment_values[-1] if leaf else item_name(offer.title))
-        result = decide(offer, self._rows(offer, name, rule), rule, self.cost_of(offer.id))
+        return decide(offer, self._rows(offer, name, rule), rule, self.cost_of(offer.id))
+
+    def one(self, offer, rule: dict) -> dict:
+        result = self._look(offer, rule)
         result["at"] = iso(self._now())
         result["changed"] = False
         target = result["target"]

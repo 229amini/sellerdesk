@@ -141,7 +141,7 @@ aside .line:hover:not(:disabled) { background: var(--line); }
 
 /* Tables: one soft line per offer, so a whole shop fits on one screen */
 table { width: 100%; border-collapse: separate; border-spacing: 0 2px; table-layout: fixed; }
-.c-place { width: 112px; } .c-rank { width: 96px; } .c-low { width: 76px; } .c-price { width: 150px; } .c-stock { width: 146px; } .c-sold { width: 74px; }
+.c-place { width: 112px; } .c-rank { width: 96px; } .c-low { width: 76px; } .c-price { width: 150px; } .c-stock { width: 146px; } .c-sold { width: 100px; }
 .c-due { width: 104px; } .c-buyer { width: 150px; } .c-qty { width: 60px; } .c-total { width: 108px; } .c-state { width: 96px; } .c-review { width: 86px; }
 thead th { position: sticky; top: 0; z-index: 2; text-align: left; font-size: 13px; font-weight: 600; color: var(--muted); padding: 4px 8px; background: var(--ground); white-space: nowrap; }
 tbody tr { cursor: pointer; }
@@ -1024,6 +1024,15 @@ select.chip.more { max-width: 64px; }
 .stock .stock-offers .stock-name:hover b, .stock .opp-sold .stock-name:hover b { text-decoration: underline; }
 .stock td.listed .stock-note { color: var(--muted); text-align: right; padding-bottom: 6px; }
 .stock .opp-sold-row td { white-space: normal; }
+.stock-low > table { width: auto; max-width: 100%; }
+.l-item { width: clamp(210px, 22vw, 420px); } .l-acct { width: clamp(84px, 7vw, 130px); } .l-who { width: 22vw; } .l-sold { width: clamp(84px, 7vw, 130px); } .l-held { width: clamp(96px, 9vw, 150px); } .l-listed { width: clamp(172px, 17vw, 270px); } .l-price { width: clamp(140px, 12vw, 200px); }
+.stock-low .low-name { display: grid; min-width: 0; line-height: 1.25; }
+.stock-low .low-name small { color: var(--muted); font-size: 12.5px; font-weight: 400; white-space: normal; }
+.stock-low .quick { width: 150px; margin-left: auto; }
+.stock-low .low-price .quick { width: 128px; }
+.stock-low tbody tr .quick button { visibility: visible !important; }
+.stock-low .low-note { font-size: 12.5px; color: var(--muted); white-space: normal; margin-top: 4px; }
+.stock-low .low-price .solid { margin-top: 6px; min-height: 28px; height: 28px; padding: 0 12px; font-size: 13px; border-radius: 7px; }
 .stock-items tr.open > td { background: var(--raised); box-shadow: 0 2px 0 var(--raised); }   /* fills the gap between rows */
 .stock-items tr.open > td:first-child { border-bottom-left-radius: 0; }
 .stock-items tr.open > td:last-child { border-bottom-right-radius: 0; }

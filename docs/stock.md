@@ -87,6 +87,7 @@ Units planned for an order stay set aside from that account until its inventory 
 ## The Stock tab
 
 - **All items**: what you hold, biggest pile first, with who has it and how many you list. Type a name to find an item, or pick one account to see only its items in its own order. Click an item to see its offers.
+- **Running low**: offers with 2 or more orders in 30 days whose stock on Eldorado, or whose items in your accounts, last less than 5 days at that pace. See below.
 - **Not listed**: items you hold with no offer on sale, with what the game pays for them.
 - **Needs fixing**: offers listing more than you hold, shared materials that run short, and offers with no item tied to them.
 - **Gained and lost**: what each account gained and lost over a range (today, yesterday, 7 or 30 days, or dates you pick), item by item, with coins and the game value of each change.
@@ -95,9 +96,20 @@ Under each account's name you see how old its inventory is. It turns red after 6
 
 Item pictures come from the game's wiki (ARC Raiders only for now). The desktop app asks for each item once, by name, and keeps the pictures on your PC.
 
+## Refill what sells
+
+**Running low** starts with your best seller. Each row shows the units sold in 30 days, what you hold in all and on each account, what is listed and the price, and says which pile is short. Click a heading to sort by it.
+
+Change the number under **Listed** with the arrows or by typing. It goes to Eldorado 6 seconds after your last change; Enter sends it now and Esc cancels.
+
+A closed offer goes back on sale when you raise its stock here:
+
+- With **Auto price** on, your server works out today's price by that offer's own rule and sends it with the stock. If no price can be worked out, nothing is sent and you get the **Open** button.
+- With Auto price off, check the price in the row and press **Open**.
+
 ## List an item you hold
 
-Click **Add offer** next to an item. A form opens under it with your free stock filled in, the item's picture, and a title and description copied from one of your own single-item offers with the item's name swapped in. SellerDesk also reads the sellers of that item and suggests one cent under the cheapest one with real stock, or the same price when that is under $0.03. Real stock means 10 or more when you hold fewer than 10, else 100.
+Click **Add offer** next to an item. A form opens under it with your free stock filled in, the item's picture, and a title and description copied from one of your own single-item offers with the item's name swapped in. SellerDesk also reads the sellers of that item and suggests one cent under the cheapest one with real stock, or the same price when that is under $0.03. Real stock means 100 or more.
 
 Change what you like and click **Create offer on Eldorado**. SellerDesk sends nothing before that click. Eldorado's smallest order is $0.05, so for a cheap item the form says how many a buyer takes at least.
 

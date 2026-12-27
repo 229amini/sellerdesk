@@ -126,7 +126,11 @@ namespace SellerDesk
             {
                 var id = (string)offer["id"];
                 if (!known.TryGetValue(id, out var old)) continue;
-                if (!recentRead) offer["sold"] = old["sold"];
+                if (!recentRead)
+                {
+                    offer["sold"] = old["sold"];
+                    if (old.TryGetValue("soldUnits", out var units)) offer["soldUnits"] = units;
+                }
                 // A paused or closed offer has another story to tell than the one it had while listed.
                 if (looked.Contains(id) || !Equals(old["stateText"], offer["stateText"])) continue;
                 foreach (var field in MarketFields) offer[field] = old.TryGetValue(field, out var value) ? value : null;
@@ -237,7 +241,7 @@ namespace SellerDesk
                 ["priceDraft"] = OfferRow.FormatPrice(row.LivePrice),
                 ["stockDraft"] = row.Offer.Quantity.ToString(CultureInfo.InvariantCulture),
                 ["pendingPrice"] = false, ["pendingStock"] = false, ["unsaved"] = null, ["checking"] = false,
-                ["note"] = "", ["needsConfirm"] = false, ["showUndo"] = false, ["move"] = 0,
+                ["note"] = "", ["needsConfirm"] = false, ["showUndo"] = false, ["move"] = 0, ["askOpen"] = false,
             };
         }
     }

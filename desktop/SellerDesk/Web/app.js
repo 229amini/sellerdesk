@@ -312,12 +312,12 @@ const stale = part => !!(state.stale && state.stale[part]);
 const TAB_PARTS = {
   home: ['offers', 'market', 'pricing', 'orders', 'sales', 'insights'], offers: ['offers', 'market', 'pricing', 'orders'], orders: ['orders', 'handover'],
   requests: ['requests'], rivals: ['rivals'], sales: ['sales'], customers: ['orders'], finance: ['finance', 'orders'],
-  insights: ['insights', 'pricing', 'orders'], stock: ['stock'],
+  insights: ['insights', 'pricing', 'orders'], stock: ['stock', 'offers'],
 };
 const act = names => names.split(' ').map(n => `[data-do="${n}"]`).join(',');
 const LEDGER_FIELDS = '[data-cost],[data-offer-each],[data-each-order],[data-buyer-note],[data-fee-field],[data-fin="units"],[data-fin="giveOther"]';
 const HOLD = {
-  offers: act('step toggle reopen retry retryAll match confirm undo cancelPrice discard useSuggested setAsk dragSave bulk bulkPriceYes bulkDeliveryYes stockDraft stockCreate') + ',[data-edit],[data-bundle]',
+  offers: act('step toggle reopen retry retryAll match confirm undo cancelPrice discard useSuggested setAsk dragSave bulk bulkPriceYes bulkDeliveryYes stockDraft stockCreate lowOpen') + ',[data-edit],[data-bundle]',
   pricing: act('match useSuggested setAsk'),
   orders: act('quickAssign giveAll giveHalf giveRest shareStep saveShares clearShares settle addPayment saveFees personImage exportPerson exportAll') + ',[data-offer-each],[data-fin="units"],[data-fin="giveOther"]',
   finance: act('quickAssign giveAll giveHalf giveRest shareStep saveShares clearShares settle addPayment saveFees personImage exportPerson exportAll deletePayment addPerson newPerson editPerson savePerson archivePerson addFee removeFee') + ',' + LEDGER_FIELDS,
@@ -486,7 +486,7 @@ function offerTable(list, pick) {
   return h('div', { class: 'scroll' }, h('table', { class: 'offers' },
     h('colgroup', {}, ['offer', 'place', 'rank', 'low', 'soldat', 'mine', 'price', 'stock', 'sold'].map(c => h('col', { class: 'c-' + c }))),
     h('thead', {}, h('tr', {}, [['name', 'Offer'], ['site', 'Place'], ['price', 'Price rank'], ['lowest', 'Lowest'], ['soldat', 'Others sold at', 'The typical price other sellers sold this item for this week. Green: your price is in the usual range. Red: it is outside it.'],
-      ['mine', 'You sold at', 'Your own last sale in 30 days, and the highest price that still sold. Red: your price is above every price you have sold at.'], ['cost', 'Your price'], ['stock', 'Stock'], ['sold', 'Sold 30 d']]
+      ['mine', 'You sold at', 'Your own last sale in 30 days, and the highest price that still sold. Red: your price is above every price you have sold at.'], ['cost', 'Your price'], ['stock', 'Stock'], ['sold', 'Sold 30 d', 'Units sold in 30 days. Point at a number to see how many orders.']]
       .map(([col, t, tip]) => offerHead(col, t, tip)))),
     h('tbody', {}, list.flatMap(o => [h('tr', {
       'data-key': o.id, 'data-do': 'pick', 'data-id': o.id, tabindex: 0,
@@ -503,7 +503,7 @@ function offerTable(list, pick) {
         o.checking ? h('small', { class: 'checking' }, 'Checking it stuck')
           : overBest(o, Number(o.priceDraft)) ? h('small', { class: 'over', title: `You have no sale above ${fit(mineOf(o).top)} in 30 days` }, `Above your ${fit(mineOf(o).top)}`) : null),
       h('td', {}, quick(o, 'stock', 'Stock', o.stockDraft, o.pendingStock)),
-      h('td', { class: o.sold ? null : 'quiet' }, o.sold)),
+      h('td', { class: o.soldUnits ? null : 'quiet', title: o.sold ? plural(o.sold, 'order') : null }, (o.soldUnits || 0).toLocaleString('en-US'))),
       o.unsaved ? unsavedLine(o) : null].filter(Boolean)))));
 }
 
@@ -2298,7 +2298,8 @@ function rivalsPage() {
 
 // Your server reads the game-account inventories. One table shows what you hold, most first, who holds it and what
 // is listed; what needs a fix and the gained and lost report have views of their own.
-let stockShown = 'items';      // items | unlisted | fix | report
+let stockShown = 'items';      // items | low | unlisted | fix | report
+let lowKept = new Set();       // offers you changed on Running low: they stay in sight until you leave the list
 let stockAcct = 'All';         // the account the item table is narrowed to
 let stockFind = '';            // the item search
 let stockOpen = null;          // the item whose offers are open under its row
@@ -2355,15 +2356,16 @@ function stockPage() {
   });
   const unlisted = items.filter(i => !i.live.length && i.total > 0);
   const shown = stockShown === 'unlisted' ? unlisted : items.filter(i => i.live.length || i.total > 0);
-  const inHead = accounts.length <= STOCK_ACCT_COLS && (stockShown === 'items' || stockShown === 'unlisted');
+  const low = stockLow(d, items);
+  const inHead = accounts.length <= STOCK_ACCT_COLS && ['items', 'unlisted', 'low'].includes(stockShown);
   return h('div', { class: 'scroll sales stock' },
     h('div', { class: 'bar' },
-      segment('Show', [['items', 'All items'], ['unlisted', `Not listed ${unlisted.length}`], ['fix', `Needs fixing ${stockOverCount()}`], ['report', 'Gained and lost']], stockShown, 'stockShown'),
+      segment('Show', [['items', 'All items'], ['low', `Running low ${low.filter(x => x.short).length}`], ['unlisted', `Not listed ${unlisted.length}`], ['fix', `Needs fixing ${stockOverCount()}`], ['report', 'Gained and lost']], stockShown, 'stockShown'),
       // The item table says each inventory's age over its own column.
       inHead ? h('span', { class: 'stock-read' }) : h('p', { class: 'stock-read' }, 'Read ', d.accounts.map((a, i) => [i ? ', ' : '',
         h('span', { class: stockStale(a) ? 'fall' : null, title: stockReadTip(a) }, `${a.label} ${stockAgo(a.updated)}`)])),
       h('button', { type: 'button', class: 'tool', 'data-do': 'stockRead', title: 'Ask your server for the newest inventory now' }, 'Read again')),
-    stockShown === 'report' ? stockReport(st) : stockShown === 'fix' ? stockFix(d, accounts) : stockTable(d, shown, accounts));
+    stockShown === 'report' ? stockReport(st) : stockShown === 'low' ? stockLowTable(low, d.accounts) : stockShown === 'fix' ? stockFix(d, accounts) : stockTable(d, shown, accounts));
 }
 
 // ---------- stock: what you hold, item by item ----------
@@ -2410,11 +2412,6 @@ function stockTable(d, items, accounts) {
     if (open) rows.push(h('tr', { class: 'opp-sold-row', 'data-key': 'in:' + i.key }, h('td', { colspan: cols.length }, h('div', { class: 'opp-sold' }, stockOffers(d, i.live, accounts)))));
     if (formKey === i.key) rows.push(h('tr', { class: 'opp-sold-row', 'data-key': 'new:' + i.key }, h('td', { colspan: cols.length }, oppNew(mine, true))));
   }
-  const acctHead = a => {
-    const head = sortHead('stockItems', sorts, 'acct:' + a.label, a.label, { class: 'n' + (a.label === stockAcct ? ' on' : ''), title: stockReadTip(a) });
-    head.append(h('small', { class: stockStale(a) ? 'fall' : null }, stockAgo(a.updated)));
-    return head;
-  };
   return h('section', { class: 'card items stock-items' },
     h('div', { class: 'stock-find' },
       h('input', { class: 'filter', 'data-stock-find': '1', type: 'search', value: stockFind, placeholder: 'Find an item', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Find an item' }),
@@ -2426,11 +2423,97 @@ function stockTable(d, items, accounts) {
       h('colgroup', {}, cols.map(c => h('col', { class: 't-' + c }))),
       h('thead', {}, h('tr', {}, sortHead('stockItems', sorts, 'item', 'Item'),
         sortHead('stockItems', sorts, 'held', 'You hold', { class: 'n' }),
-        apart ? d.accounts.map(acctHead) : h('th', { scope: 'col', class: 'who' }, 'Who has it'),
+        apart ? d.accounts.map(a => stockAcctHead('stockItems', sorts, a)) : h('th', { scope: 'col', class: 'who' }, 'Who has it'),
         worth ? sortHead('stockItems', sorts, 'value', 'Game value', { class: 'n', title: 'What the game pays for all of them, not dollars' }) : null,
         sortHead('stockItems', sorts, 'listed', 'Listed', { class: 'n listed', title: 'Items on sale on Eldorado, all offers together' }))),
       h('tbody', {}, rows))
       : h('p', { class: 'empty' }, word ? `No item matches “${stockFind.trim()}”.` : stockShown === 'unlisted' ? 'Everything you hold has an offer.' : 'These accounts hold nothing yet.'));
+}
+
+// ---------- stock: best sellers about to run out ----------
+
+const LOW_DAYS = 5;        // a pile that lasts less than this, at the last 30 days' pace, is running low
+const LOW_ORDERS = 2;      // one order in 30 days is no pace
+const lowCols = accounts => Object.assign({
+  item: [x => x.o.title, 'text'],
+  sold: [x => x.o.soldUnits],
+  held: [x => x.held],
+  listed: [x => x.o.stockLive],
+  price: [x => x.o.livePrice],
+}, ...accounts.map(a => ({ ['acct:' + a.label]: [x => (x.each && x.each[a.label]) || null] })));
+
+// Your offers that sell, with what is left on the offer and in your accounts. `short` = one of the two runs out soon.
+function stockLow(d, items) {
+  const read = {}, itemOf = {};
+  for (const r of d.offers) read[r.offerId] = r;
+  for (const i of items) for (const id of i.offers) itemOf[id] = i;
+  return state.offers.filter(o => o.sold >= LOW_ORDERS && o.soldUnits > 0).map(o => {
+    const r = read[o.id], i = itemOf[o.id], perDay = o.soldUnits / 30;
+    const fill = r && r.matched && r.real !== null ? r.real : null;   // packs of this offer you could hand over
+    const offerDays = (o.stockLive || 0) / perDay, heldDays = fill === null || r.unlimited ? null : fill / perDay;
+    const offerLow = isClosed(o) || offerDays < LOW_DAYS, heldLow = heldDays !== null && heldDays < LOW_DAYS;
+    // Per account in the same unit as You hold: items, or this offer's packs for coins.
+    const each = !i ? null : !i.coins ? i.held : Object.fromEntries(Object.entries(i.held).map(([a, n]) => [a, Math.floor(n / Math.max(1, r ? r.pack : 1))]));
+    return { o, r, each, fill, held: i && !i.coins ? i.total : fill, offerDays, heldDays, offerLow, heldLow, short: offerLow || heldLow };
+  }).filter(x => x.short || lowKept.has(x.o.id)).sort((a, b) => b.o.soldUnits - a.o.soldUnits);
+}
+
+const lowDays = n => n < 1 ? 'less than a day' : plural(Math.round(n), 'day');
+
+// An account's column: its name to sort by, and how old its inventory is.
+function stockAcctHead(table, sorts, a) {
+  const head = sortHead(table, sorts, 'acct:' + a.label, a.label, { class: 'n' + (table === 'stockItems' && a.label === stockAcct ? ' on' : ''), title: stockReadTip(a) });
+  head.append(h('small', { class: stockStale(a) ? 'fall' : null }, stockAgo(a.updated)));
+  return head;
+}
+
+function stockLowTable(low, accounts) {
+  const cols = lowCols(accounts), apart = accounts.length <= STOCK_ACCT_COLS;
+  const word = stockFind.trim().toLowerCase();
+  const list = sortRows('stockLow', low.filter(x => !word || x.o.title.toLowerCase().includes(word)), cols);
+  const head = (col, label, title) => sortHead('stockLow', cols, col, label, { class: col === 'item' ? null : 'n', title });
+  return h('section', { class: 'card items stock-items stock-low' },
+    h('div', { class: 'stock-find' },
+      h('input', { class: 'filter', 'data-stock-find': '1', type: 'search', value: stockFind, placeholder: 'Find an item', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Find an item' }),
+      h('span', { class: 'quiet' }, `What sells and lasts less than ${LOW_DAYS} days at the pace of the last 30`)),
+    list.length ? h('table', {},
+      h('colgroup', {}, ['item', 'sold', 'held', ...(apart ? accounts.map(() => 'acct') : ['who']), 'listed', 'price'].map(c => h('col', { class: 'l-' + c }))),
+      h('thead', {}, h('tr', {}, head('item', 'Item'), head('sold', 'Sold 30 d', 'Units sold in 30 days'),
+        head('held', 'You hold', 'In all your game accounts'), apart ? accounts.map(a => stockAcctHead('stockLow', cols, a)) : h('th', { scope: 'col', class: 'who' }, 'Who has it'), head('listed', 'Listed', 'Stock on Eldorado. Change it here'), head('price', 'Price'))),
+      h('tbody', {}, list.map(x => stockLowRow(x, apart ? accounts : null))))
+      : h('p', { class: 'empty' }, word ? `No item matches “${stockFind.trim()}”.` : 'Nothing that sells is running low.'));
+}
+
+function stockLowRow(x, columns) {
+  const { o, r } = x, n = v => v.toLocaleString('en-US'), closed = isClosed(o);
+  const rule = ((autoData() || {}).rules || {})[o.id], auto = !!(rule && rule.on) && o.currency === 'USD' && o.category !== 'Currency';
+  const draft = Number(o.stockDraft), drafted = o.pendingStock && draft > 0;
+  const pickPrice = closed && (!auto || o.askOpen);
+  const make = r && r.from && r.from.craft + r.from.buy > 0 ? r.from : null;
+  const why = [x.offerLow ? closed ? 'Closed' : o.stockLive ? `Offer lasts ${lowDays(x.offerDays)}` : 'Offer is empty' : null,
+    o.stateText === 'Paused' ? 'Paused' : null,
+    x.heldLow ? x.fill ? `You hold ${lowDays(x.heldDays)} of sales` : 'You hold none' : null].filter(Boolean);
+  return h('tr', { 'data-key': 'low:' + o.id, 'data-id': o.id, class: o.unsaved ? 'unsaved' : null },
+    h('td', {}, h('button', { type: 'button', class: 'it stock-name', 'data-do': 'openOffer', 'data-offer': o.id, title: o.title }, picture(o, 'thumb'),
+      h('span', { class: 'low-name' }, h('b', {}, o.title.split(' | ')[0]), h('small', {}, why.join(' · ') || 'Enough for now')))),
+    h('td', { class: 'n' }, h('b', {}, n(o.soldUnits)), h('span', { class: 'sub' }, plural(o.sold, 'order'))),
+    h('td', { class: 'n' + (x.heldLow ? ' bad' : '') }, x.held === null || x.held === undefined ? h('span', { class: 'quiet', title: 'No inventory item is tied to this offer. See Needs fixing' }, '-') : n(x.held),
+      make ? h('span', { class: 'sub' }, '+ ' + [make.craft ? `${n(make.craft)} to craft` : '', make.buy ? `${n(make.buy)} to buy` : ''].filter(Boolean).join(', ')) : null),
+    columns ? columns.map(a => { const v = x.each && x.each[a.label]; return h('td', { class: 'n acct' + (v ? '' : ' nil') }, v ? n(v) : '-'); })
+      : h('td', { class: 'who' }, stockOwners(x.each || {})),
+    h('td', { class: 'n low-stock' }, quick(o, 'stock', 'Stock', o.stockDraft, o.pendingStock),
+      x.fill !== null && r && !r.unlimited && draft > x.fill ? h('span', { class: 'sub fall' }, x.fill ? `More than the ${n(x.fill)} you can fill` : 'You hold none') : null,
+      o.unsaved ? h('div', { class: 'low-note', role: 'alert' }, h('b', {}, 'Not on Eldorado. '), o.unsaved, ' ',
+        h('button', { type: 'button', class: 'line small', 'data-do': 'retry' }, 'Send again'), ' ', h('button', { type: 'button', class: 'line small', 'data-do': 'discard' }, 'Discard'))
+        : lowKept.has(o.id) && o.note ? h('div', { class: 'low-note', role: 'status' }, o.note) : null),
+    h('td', { class: 'n low-price' }, pickPrice ? quick(o, 'price', 'Price', o.priceDraft, o.pendingPrice) : '$' + (o.livePrice >= 0.01 ? o.livePrice.toFixed(2) : fit(o.livePrice)),
+      auto && !pickPrice ? h('span', { class: 'sub' }, closed ? 'Opens at today’s price' : 'Auto price') : null,
+      pickPrice && drafted && !o.unsaved ? h('button', { type: 'button', class: 'solid small', 'data-do': 'lowOpen' }, `Open at $${o.priceDraft}`) : null));
+}
+
+function stockOwners(held) {
+  const own = Object.entries(held).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
+  return own.length ? own.map(([label, units]) => h('span', { class: 'own' + (label === stockAcct ? ' on' : '') }, h('span', {}, label), ' ', h('b', {}, units.toLocaleString('en-US')))) : h('span', { class: 'quiet' }, 'Nobody');
 }
 
 function stockItemRow(i, st, open, filling, worth, columns) {
@@ -2441,13 +2524,12 @@ function stockItemRow(i, st, open, filling, worth, columns) {
   const paused = i.live.length > 0 && i.live.every(o => o.state === 'Paused');
   const note = st.noteFor === 'item:' + i.title && st.note;
   const name = [itemPicture(i.title, i.coins), h('b', { title: i.title }, i.title)];
-  const own = columns ? null : Object.entries(i.held).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
   return h('tr', Object.assign({ 'data-key': i.key }, i.live.length ? { class: 'link' + (open ? ' open' : ''), 'data-do': 'stockOpen', 'data-id': i.key, title: open ? null : 'Show its offers' } : filling ? { class: 'open' } : {}),
     h('td', {}, i.live.length ? h('button', { type: 'button', class: 'it stock-name', 'data-do': 'stockOpen', 'data-id': i.key, 'aria-expanded': String(open) }, name) : h('div', { class: 'it' }, name)),
     h('td', { class: 'n' }, h('b', { class: 'tot' }, n(i.total)),
       make ? h('span', { class: 'sub' }, '+ ' + [make.craft ? `${n(make.craft)} to craft` : '', make.buy ? `${n(make.buy)} to buy` : ''].filter(Boolean).join(', ')) : null),
     columns ? columns.map(a => h('td', { class: 'n acct' + (i.held[a] ? '' : ' nil') + (a === stockAcct ? ' on' : '') }, i.held[a] ? n(i.held[a]) : '-'))
-      : h('td', { class: 'who' }, own.length ? own.map(([label, units]) => h('span', { class: 'own' + (label === stockAcct ? ' on' : '') }, h('span', {}, label), ' ', h('b', {}, n(units)))) : h('span', { class: 'quiet' }, 'Nobody')),
+      : h('td', { class: 'who' }, stockOwners(i.held)),
     worth ? h('td', { class: 'n quiet' }, i.value ? n(i.value * stockHere(i)) : '-') : null,
     h('td', { class: 'n listed' + (over ? ' bad' : '') }, i.live.length ? h('span', { class: 'on-sale' },
       shop ? h('span', { class: 'pill quiet shop', title: 'Bought in the game shop when an order comes, so a high stock is fine' }, 'shop') : null,
@@ -2683,7 +2765,14 @@ function tick() {
 
 function editMessage(node, kind) {
   const price = node.dataset.edit === 'price';
-  return [(kind === 'typed' ? (price ? 'typedPrice' : 'typedStock') : price ? 'enterPrice' : 'enterStock'), { id: rowOf(node), text: node.value }];
+  return [(kind === 'typed' ? (price ? 'typedPrice' : 'typedStock') : price ? 'enterPrice' : 'enterStock'), { id: rowOf(node), text: node.value, ...lowEdit(node, price) }];
+}
+
+// A stock edit on Running low also puts a closed offer back on sale; the app needs to know it came from there.
+function lowEdit(node, price) {
+  if (!node.closest('.stock-low')) return {};
+  lowKept.add(rowOf(node));
+  return price ? {} : { low: '1' };
 }
 
 const CLICKS = {
@@ -2746,6 +2835,7 @@ const CLICKS = {
   oppStar: target => send('rivStar', { id: target.dataset.id, on: target.dataset.on }),
   stockShown(target) {
     stockShown = target.dataset.value;
+    lowKept = new Set();
     if (stockShown === 'report') askStockReport();
     draw();
   },
@@ -2818,7 +2908,7 @@ const CLICKS = {
   },
   step(target) {
     editing = null;
-    send(target.dataset.field === 'price' ? 'stepPrice' : 'stepStock', { id: rowOf(target), dir: +target.dataset.dir });
+    send(target.dataset.field === 'price' ? 'stepPrice' : 'stepStock', { id: rowOf(target), dir: +target.dataset.dir, ...lowEdit(target, target.dataset.field === 'price') });
   },
   flipTheme: () => send('theme', { value: state.theme === 'light' ? 'dark' : 'light' }),
   sortFlip: () => setOfferSort({ value: state.sort, descending: !state.descending }),
@@ -2840,6 +2930,7 @@ const CLICKS = {
     else if (!!state.descending === first) setOfferSort({ value: col, descending: !first });
     else setOfferSort({ value: 'attention', descending: false });
   },
+  lowOpen: target => send('reopen', { id: rowOf(target) }),
   retry: target => send('retry', { id: rowOf(target) }),
   discard: target => send('cancel', { id: rowOf(target) }),
   retryAll: () => send('retryAll', {}),
@@ -4655,7 +4746,7 @@ document.addEventListener('keydown', event => {
   } else if (field && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
     event.preventDefault();
     editing = null;
-    send(field === 'price' ? 'stepPrice' : 'stepStock', { id: rowOf(node), dir: event.key === 'ArrowUp' ? 1 : -1 });
+    send(field === 'price' ? 'stepPrice' : 'stepStock', { id: rowOf(node), dir: event.key === 'ArrowUp' ? 1 : -1, ...lowEdit(node, field === 'price') });
   } else if (field && event.key === 'Enter') {
     editing = null;
     const [type, data] = editMessage(node, 'enter');

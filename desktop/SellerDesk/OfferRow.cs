@@ -36,6 +36,8 @@ namespace SellerDesk
         public string Title => Offer.Title;
         public double? PendingPrice;
         public int? PendingQuantity;
+        public int SoldUnits;       // units in the same 30 days as Sold, which counts orders
+        public bool AskOpen;        // Running low: closed, and waiting for you to agree to the price
         public double? LowestValue { get; private set; }
         public int? SiteValue { get; private set; }
         public int? PriceValue { get; private set; }
@@ -203,6 +205,9 @@ namespace SellerDesk
             ["category"] = Offer.Category,
             ["delivery"] = Offer.Delivery,
             ["sold"] = sold,
+            ["soldUnits"] = SoldUnits,
+            ["stockLive"] = Offer.Quantity,
+            ["askOpen"] = AskOpen,
             ["gaps"] = Gaps(),
             ["cheaperCount"] = cheaperCount,
             ["rivals"] = RivalsToWeb(),

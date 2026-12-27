@@ -80,7 +80,7 @@ Each offer takes one row:
 
 - **Place** is where buyers find the offer in the site's default order. The arrow shows how far it moved since you opened the dashboard.
 - **Price rank** counts sellers by price alone. The two often disagree: Eldorado doesn't rank by price.
-- **Sold 30 d** comes from your order list.
+- **Sold 30 d** counts units and comes from your order list. Point at the number to see how many orders.
 
 Type a new price or stock on the row. SellerDesk sends it 6 seconds after your last change, or right away when you press Enter. A price change over 50% asks you to confirm.
 

@@ -199,6 +199,20 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
                     self._error(404, "auto price is turned off on the server")
                 else:
                     self._json(200, autoprice.view())
+            elif re.fullmatch(r"/api/autoprice/[\w-]{1,64}/quote", path):
+                if not self._shared():
+                    return
+                if not self._authorized():
+                    self._send(401, b'{"error":"token required"}')
+                elif autoprice is None:
+                    self._error(404, "auto price is turned off on the server")
+                else:
+                    try:
+                        self._json(200, autoprice.quote(path.split("/")[3]))
+                    except ValueError as error:
+                        self._error(400, str(error))
+                    except MarketError as error:
+                        self._error(502, str(error))
             elif path == "/api/team":
                 if not self._shared():
                     return
