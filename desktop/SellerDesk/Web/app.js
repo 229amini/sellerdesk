@@ -10,6 +10,15 @@ const EXTEND_TIMES = [['Minute5', '5 min'], ['Minute15', '15 min'], ['Minute30',
 const EXTEND_REASONS = [['WaitingForBuyer', 'Waiting for the buyer'], ['InGameCoordination', 'Meeting in game'], ['PreparationDelay', 'Still preparing'], ['TechnicalIssue', 'Technical issue']];
 const PROMISES = [['Minute5', '5 min'], ['Minute20', '20 min'], ['Hour1', '1 hour'], ['Hour2', '2 hours'], ['Hour3', '3 hours'], ['Hour5', '5 hours'], ['Hour8', '8 hours'], ['Hour12', '12 hours'], ['Day1', '1 day'], ['Day2', '2 days'], ['Day3', '3 days'], ['Day7', '7 days']];
 const MAX_BULK = 50;
+// The five places in the rail and the pages inside each. The keys are the host's own names for the pages.
+const GROUPS = [
+  ['today', 'Today', ['home']],
+  ['orders', 'Orders', ['orders', 'requests', 'customers']],
+  ['offers', 'Offers', ['offers', 'stock', 'rivals']],
+  ['money', 'Money', ['sales', 'finance']],
+  ['insights', 'Insights', ['insights']],
+];
+const TAB_NAMES = { home: 'Today', orders: 'Orders', requests: 'Requests', customers: 'Customers', offers: 'Offers', stock: 'Stock', rivals: 'Ideas', sales: 'Sales', finance: 'Finance', insights: 'Insights' };
 const SVG = 'http://www.w3.org/2000/svg';
 // Currency offers carry no image of their own.
 const COIN = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" fill="#16181d"/><circle cx="100" cy="100" r="66" fill="#f2b632"/><circle cx="100" cy="100" r="50" fill="none" stroke="#a8740f" stroke-width="7"/><rect x="92" y="68" width="16" height="64" fill="#a8740f"/></svg>');
@@ -32,6 +41,10 @@ let editing = null;   // the field being typed in, which a redraw must leave alo
 let updateNotes = false;   // the update's list of changes, opened from the strip
 let drag = null;      // { id, price, held }: a price picked on the sales line, not sent until Save price
 let fresh = null;     // a field just focused by the pointer, whose selection the click would clear
+let menu = null;      // the one small menu that is open: 'alerts', or 'req:<id>'
+const opened = new Set();   // the folds and "?" notes the seller has open
+const lastIn = {};    // the page last used in each group, so going back to a group lands where you were
+let offerTab = 'sellers';   // the offer panel's view: sellers | sales | rules
 
 const send = (type, data) => host ? host.postMessage(Object.assign({ type }, data)) : window.sampleSend && window.sampleSend(type, data);
 
@@ -69,18 +82,35 @@ function s(tag, attrs, ...kids) {
   return node;
 }
 
-const icon = path => s('svg', { viewBox: '0 0 24 24', class: 'icon', 'aria-hidden': 'true' }, s('path', { d: path }));
-const bell = () => icon('M12 2a7 7 0 0 0-7 7v5l-2 3h18l-2-3V9a7 7 0 0 0-7-7zm0 20a3 3 0 0 0 3-3H9a3 3 0 0 0 3 3z');
+// One icon family: 24 px grid, 2 px round strokes, drawn here.
+const icon = (...paths) => s('svg', { viewBox: '0 0 24 24', class: 'icon', 'aria-hidden': 'true' }, ...paths.map(d => s('path', { d })));
+const ICONS = {
+  today: ['M4 11 12 4l8 7', 'M6 9.5V20h12V9.5', 'M10 20v-5h4v5'],
+  orders: ['M4 8.5 12 4l8 4.5v7L12 20l-8-4.5z', 'M4 8.5l8 4.5 8-4.5', 'M12 13v7'],
+  offers: ['M4 4h8l8 8-8 8-8-8z', 'M8.5 8.5h.01'],
+  money: ['M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z', 'M4 7l11-3v3', 'M16 13.5h.01'],
+  insights: ['M5 20v-6', 'M12 20V5', 'M19 20v-9'],
+  bell: ['M6 16V10a6 6 0 0 1 12 0v6l1.5 2h-15z', 'M10 21h4'],
+  mute: ['M6 16V10a6 6 0 0 1 9-5.2', 'M18 11v5l1.5 2h-15', 'M10 21h4', 'M20 4 4 20'],
+  refresh: ['M20 11a8 8 0 0 0-14.5-3.5L4 9', 'M4 4v5h5', 'M4 13a8 8 0 0 0 14.5 3.5L20 15', 'M20 20v-5h-5'],
+  moon: ['M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z'],
+  sun: ['M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z', 'M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.4 1.4M17.6 17.6 19 19M5 19l1.4-1.4M17.6 6.4 19 5'],
+  settings: ['M4 7h9M17 7h3M4 17h3M11 17h9', 'M15 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4z', 'M9 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4z'],
+  search: ['M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12z', 'M20 20l-4.5-4.5'],
+  plus: ['M12 6v12M6 12h12'], minus: ['M6 12h12'], ok: ['M5 12.5 10 17l9-10'], cross: ['M7 7l10 10M17 7 7 17'],
+  warn: ['M12 4 3 19.5h18z', 'M12 10v4', 'M12 16.8h.01'],
+  dots: ['M6 12h.01M12 12h.01M18 12h.01'], pen: ['M5 19l1-4L16 5l3 3L9 18z'], right: ['M9 6l6 6-6 6'], down: ['M6 9l6 6 6-6'],
+  columns: ['M4 5h16v14H4z', 'M10 5v14M15 5v14'], bolt: ['M13 3 5 13.5h6L10 21l9-11h-6.5z'], message: ['M4 5h16v11H10l-4 4v-4H4z'],
+};
+const ico = name => icon(...ICONS[name]);
 const logo = () => s('svg', { viewBox: '0 0 256 256', class: 'logo', 'aria-hidden': 'true' },
   s('path', { d: 'M150 80H102a25 25 0 0 0 0 50h52a25 25 0 0 1 0 50H76', class: 'glyph' }),
   s('circle', { cx: 200, cy: 66, r: 22, class: 'ping' }));
-const plus = () => icon('M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z');
-const minus = () => icon('M5 11h14v2H5z');
-const moon = () => icon('M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z');
-const sun = () => icon('M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM11 1h2v3h-2zM11 20h2v3h-2zM1 11h3v2H1zM20 11h3v2h-3zM4.2 2.8l2.1 2.1-1.4 1.4-2.1-2.1zM19.1 17.7l2.1 2.1-1.4 1.4-2.1-2.1zM2.8 19.8l2.1-2.1 1.4 1.4-2.1 2.1zM17.7 4.9l2.1-2.1 1.4 1.4-2.1 2.1z');
-const okMark = () => icon('M9.5 16.2 5.3 12l-1.4 1.4 5.6 5.6L20.5 8 19 6.6z');
-const warn = () => icon('M12 3 1.8 20.5h20.4zm-1 6h2v6h-2zm0 7.5h2v2h-2z');
-const cross = () => icon('M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12l5.6 5.6-1.4 1.4-5.6-5.6L6.4 19 5 17.6 10.6 12 5 6.4z');
+const plus = () => ico('plus');
+const minus = () => ico('minus');
+const okMark = () => ico('ok');
+const warn = () => ico('warn');
+const cross = () => ico('cross');
 
 const triangle = up => s('svg', { viewBox: '0 0 10 8', class: 'tri', 'aria-hidden': 'true' },
   s('path', { d: up ? 'M0 8 5 0l5 8z' : 'M0 0l5 8 5-8z' }));
@@ -126,11 +156,11 @@ function morph(old, next) {
   if (old.nodeName === 'SELECT' && old.dataset.value !== undefined) old.value = old.dataset.value;
 }
 
-// A place that changes turns over like a departures board, the one flourish in the dashboard.
+// A place that changes turns over like a departures board, the one flourish in the tables.
 function flip(node) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   node.animate([{ transform: 'rotateX(-88deg)' }, { transform: 'rotateX(0)' }],
-    { duration: 420, easing: 'cubic-bezier(.16,1,.3,1)' });
+    { duration: 280, easing: 'cubic-bezier(.23,1,.32,1)' });
 }
 
 // ---------- sortable tables ----------
@@ -163,11 +193,13 @@ function sortRows(table, list, cols) {
   return col ? orderBy(list, col[0], s.desc) : list;
 }
 const headSort = (on, desc) => on ? (desc ? 'descending' : 'ascending') : null;
+// The arrow has its own room in every heading, so turning a sort on never widens or clips the column.
+const sortMark = (on, desc) => h('span', { class: 'dir' }, on ? triangle(!desc) : null);
 function sortHead(table, cols, col, label, attrs) {
   const s = tableSorts[table], on = !!s && s.col === col;
   return h('th', Object.assign({ scope: 'col', 'aria-sort': headSort(on, on && s.desc) }, attrs),
     h('button', { type: 'button', class: 'sort-head' + (on ? ' on' : ''), 'data-do': 'tableSort', 'data-table': table, 'data-col': col, 'data-text': cols[col][1] ? '1' : null },
-      label, on ? triangle(!s.desc) : null));
+      h('span', {}, label), sortMark(on, on && s.desc)));
 }
 // Offers' columns the host can't order by: the page sorts these on top of the host's default order.
 const OFFER_PAGE_SORTS = {
@@ -177,8 +209,8 @@ const OFFER_PAGE_SORTS = {
 };
 function offerHead(col, label, tip) {
   const on = state.sort === col;
-  return h('th', { scope: 'col', title: tip || null, 'aria-sort': headSort(on, state.descending) },
-    h('button', { type: 'button', class: 'sort-head' + (on ? ' on' : ''), 'data-do': 'offerSort', 'data-col': col }, label, on ? triangle(!state.descending) : null));
+  return h('th', { scope: 'col', class: col === 'name' ? null : col === 'site' ? 'c-place' : 'n', title: tip || null, 'aria-sort': headSort(on, state.descending) },
+    h('button', { type: 'button', class: 'sort-head' + (on ? ' on' : ''), 'data-do': 'offerSort', 'data-col': col }, h('span', {}, label), sortMark(on, state.descending)));
 }
 const setOfferSort = next => { store(OFFER_SORT_STORE, next); send('sortBy', next); };
 
@@ -276,6 +308,18 @@ const rowOf = node => {
 
 // ---------- shared pieces ----------
 
+// Sellers write titles for the site's search: "Bobcat IV x1 | 4 Attachments | ARC Raiders Weapons | Fast Delivery".
+// A list shows the item's name, with the rest on one quiet line under it. Panels and Give keep the whole title.
+const nameOf = title => { const t = String(title || ''); return t.split(' | ')[0].trim() || t; };
+const detailOf = title => String(title || '').split(' | ').slice(1).join(' | ').trim();
+const titled = title => { const rest = detailOf(title); return [h('b', { title: rest ? title : null }, nameOf(title)), rest ? h('small', { class: 'rest' }, rest) : null]; };
+// The same inside a sentence the host wrote around a title.
+function shortIn(text) {
+  let t = String(text || '');
+  if (!t.includes(' | ')) return t;
+  for (const o of state.offers) if (o.title.includes(' | ')) t = t.split(o.title).join(nameOf(o.title));
+  return t.replace(/ \| [^:]*(?=: )/, '');
+}
 function picture(o, cls) {
   const src = o.picture || (o.kind === 'Currency' ? COIN : '');
   return src ? h('img', { class: cls, src, alt: '', draggable: 'false' }) : h('span', { class: cls + ' none' });
@@ -299,9 +343,26 @@ function quick(o, field, label, value, waiting) {
     h('button', { type: 'button', tabindex: -1, 'data-do': 'step', 'data-field': field, 'data-dir': 1, 'aria-label': label + ' up' }, plus()));
 }
 
-// A problem can be a long sentence, so it goes in the strip under the tabs, never in the top bar it would squeeze.
+// ---------- small pieces every page uses ----------
+
+// A "?" beside a heading and the note it opens. Nothing here is needed to work; it says how a thing works.
+const ask = (key, about) => h('button', { type: 'button', class: 'ask', 'data-do': 'open', 'data-value': key, 'aria-expanded': String(opened.has(key)), 'aria-label': 'How it works: ' + about }, '?');
+const askNote = (key, ...text) => opened.has(key) ? h('p', { class: 'ask-note', 'data-key': 'ask' + key }, text) : null;
+// Details that stay folded until asked for.
+const fold = (key, label, ...body) => h('div', { class: 'fold', 'data-key': 'fold' + key },
+  h('button', { type: 'button', class: 'fold-head', 'data-do': 'open', 'data-value': key, 'aria-expanded': String(opened.has(key)) }, ico('right'), label),
+  opened.has(key) ? body : null);
+// An empty page says what will fill it, with the parcel for company.
+const empty = (mood, title, text, action) => h('div', { class: 'empty' }, pal(mood), h('b', {}, title), text ? h('p', {}, text) : null, action || null);
+const sheetHead = (title, ...rest) => h('header', {}, h('h2', {}, title), rest);
+const searchBox = (attrs) => h('label', { class: 'find' }, ico('search'), h('input', Object.assign({ autocomplete: 'off', spellcheck: 'false' }, attrs)));
+const fig = (label, value, note, cls) => h('div', { class: cls ? 'fig ' + cls : 'fig' }, h('span', {}, label), h('b', {}, value), note);
+
+// The page's numbers said the way you'd tell a friend, with the figures in bold.
+const brief = (...parts) => h('p', { class: 'brief' }, parts);
+
 function checked() {
-  if (lastRunAt()) return null;   // the strip below says how old this tab is
+  if (lastRunAt()) return null;   // the note beside it says how old this page is
   if (!state.checked) return h('span', { class: 'status' }, 'First check is running');
   return h('span', { class: 'status', 'data-ago': '1' }, agoText());
 }
@@ -364,96 +425,155 @@ function choice(attrs, items, value) {
     items.map(([key, label]) => h('option', { value: key, selected: value === key }, label)));
 }
 
+// Goes to the server's page: what a page that needs one says when there is none.
+const needsServer = (what, text) => empty('look', `${what} needs your shared server`, text,
+  h('div', {}, h('p', {}, 'Add its address under Settings, Eldorado key, Shared server.'), h('button', { type: 'button', class: 'solid', 'data-do': 'settings' }, 'Open Settings')));
+
 // ---------- the frame ----------
 
-function topBar() {
+// Counts beside a page's name. Orders waiting for you are the only ones that ring red.
+function tabCount(key) {
+  if (key === 'orders') return openOrders().length;
+  if (key === 'offers') return state.offers.filter(isLive).length;
+  if (key === 'requests') return reqCount();
+  if (key === 'rivals') return oppCount();
+  if (key === 'stock') return stockOverCount();
+  if (key === 'finance') return state.finance && state.finance.ready ? finOpenOrders().length : null;
+  return null;
+}
+const groupOf = key => GROUPS.find(g => g[2].includes(key)) || GROUPS[0];
+
+function rail() {
   const open = openOrders().length;
-  const unassigned = state.finance && state.finance.ready ? finOpenOrders().length : null;
-  const tabs = [['home', 'Home', null], ['offers', 'Offers', state.offers.filter(isLive).length], ['orders', 'Orders', open], ['requests', 'Requests', reqCount()], ['rivals', ['Opportunities', 'Ideas'], oppCount()], ['sales', 'Sales', null], ['customers', 'Customers', null], ['finance', 'Finance', unassigned], ['insights', 'Insights', null]].concat(stockOn() ? [['stock', 'Stock', stockOverCount()]] : []);
-  // A long label carries a short one for narrow windows, so the last tabs stay in sight.
-  const named = label => Array.isArray(label) ? [h('span', { class: 'long' }, label[0]), h('span', { class: 'short' }, label[1])] : label;
-  return h('header', { class: 'top' },
-    h('b', { class: 'name', title: state.version ? 'SellerDesk ' + state.version : 'SellerDesk' }, h('span', { class: 'mark' }, logo()), h('span', { class: 'label' }, 'SellerDesk')),
-    h('nav', { role: 'tablist', 'aria-label': 'Sections' },
-      tabs.map(([key, label, count]) => h('button', {
-        type: 'button', role: 'tab', 'aria-selected': String(tab === key), 'data-do': 'tab', 'data-value': key,
-        'aria-label': Array.isArray(label) ? label[0] : null,
-      }, named(label), count ? h('span', { class: key === 'orders' ? 'count hot' : 'count' }, count) : null))),
-    h('div', { class: 'end' }, checked(),
-      state.alarms ? h('button', {
-        type: 'button', class: state.ring ? 'tool' : 'tool off', 'data-do': 'ring', 'aria-pressed': String(!!state.ring),
-        title: state.ring ? 'New orders ring on this PC. Click to stay silent, for example when another app already rings for them.' : 'This PC stays silent for new orders. Click to ring again.',
-      }, state.ring ? 'Alarm on' : 'Alarm off') : null,
-      h('button', { type: 'button', class: 'tool', 'data-do': 'refresh' }, 'Check now'),
-      h('button', { type: 'button', class: 'tool round', 'data-do': 'flipTheme', title: state.theme === 'light' ? 'Dark mode' : 'Light mode', 'aria-label': state.theme === 'light' ? 'Dark mode' : 'Light mode' }, state.theme === 'light' ? moon() : sun()),
-      h('button', { type: 'button', class: 'tool', 'data-do': 'settings' }, 'Settings')));
+  const here = groupOf(tab)[0];
+  const light = state.theme === 'light';
+  const tool = (name, label, attrs) => h('button', Object.assign({ type: 'button', class: 'rail-tool' }, attrs), ico(name), h('span', {}, label));
+  return [
+    h('nav', { class: 'rail', 'aria-label': 'Sections' },
+      h('b', { class: 'name' }, h('span', { class: 'mark' }, logo()), h('span', { class: 'label' }, 'SellerDesk')),
+      GROUPS.map(([key, label, tabs]) => {
+        const count = key === 'orders' ? open : 0, wrong = key === 'offers' ? state.unsaved : 0;
+        return h('button', {
+          type: 'button', class: 'group', 'data-key': 'g' + key, 'data-do': 'tab', 'aria-current': key === here ? 'page' : null,
+          'data-value': key === here ? tabs[0] : lastIn[key] || tabs[0],
+        }, ico(key), h('span', { class: 'label' }, label),
+          count ? h('span', { class: 'ping' }, count, h('span', { class: 'sr' }, ' waiting')) : null,
+          wrong ? h('span', { class: 'bad-mark' }, warn(), h('span', { class: 'sr' }, `${plural(wrong, 'change')} not on Eldorado`)) : null);
+      })),
+    h('div', { class: 'foot' },
+      state.alarms ? tool(state.ring ? 'bell' : 'mute', state.ring ? 'Alarm on' : 'Alarm off', { class: state.ring ? 'rail-tool' : 'rail-tool off', 'data-do': 'ring', 'aria-pressed': String(!!state.ring),
+        title: state.ring ? 'New orders ring on this PC. Click to stay silent, for example when another app already rings for them.' : 'This PC stays silent for new orders. Click to ring again.' }) : null,
+      tool('refresh', 'Check now', { 'data-do': 'refresh' }),
+      tool(light ? 'moon' : 'sun', light ? 'Dark' : 'Light', { 'data-do': 'flipTheme', 'aria-label': light ? 'Dark mode' : 'Light mode' }),
+      tool('settings', 'Settings', { 'data-do': 'settings' }),
+      state.version ? h('small', { class: 'version' }, state.version) : null),
+  ];
 }
 
-// Only what needs a decision reaches this strip, and it disappears when nothing does.
-function attention() {
+// The line over every page: where you are, and at its end the one place for alerts.
+function pageHead() {
+  const [, label, tabs] = groupOf(tab);
+  const pages = tabs.filter(key => key !== 'stock' || stockOn() || tab === 'stock');
+  return h('header', { class: 'head' },
+    pages.length > 1
+      ? h('div', { class: 'pages', role: 'tablist', 'aria-label': label }, pages.map(key => {
+        const count = tabCount(key);
+        return h('button', { type: 'button', role: 'tab', class: 'page-tab', 'aria-selected': String(tab === key), 'data-do': 'tab', 'data-value': key, 'data-key': 't' + key },
+          TAB_NAMES[key], count ? h('span', { class: key === 'orders' ? 'ping' : 'count' }, count) : null);
+      }))
+      : h('h1', {}, label),
+    h('div', { class: 'head-end' }, headNote(), checked(), alertBox()));
+}
+
+// Everything that wants the seller, once. It lives behind the bell; Today shows the same things as a list of jobs.
+function alerts() {
   const items = [];
-  const push = (key, text, attrs, hot) => items.push(h('button', Object.assign({ type: 'button', 'data-key': key, class: hot ? 'flag hot' : 'flag' }, attrs), text));
-  const out = state.outbox;
-  if (out) items.push(h('span', { class: 'flag' + (out.until ? ' hot' : ''), 'data-key': 'outbox' }, out.until
-    ? `Eldorado asked for fewer requests. ${plural(out.count, 'change')} wait${out.count === 1 ? 's' : ''} and go at ${out.until}`
-    : `Sending ${plural(out.count, 'change')}, one at a time`));
-  if (state.unsaved) push('unsaved', state.unsaved === 1 ? '1 change is not on Eldorado. Send again' : `${state.unsaved} changes are not on Eldorado. Send all again`, { 'data-do': 'retryAll' }, true);
-  if (state.offline) items.push(h('span', { class: 'flag hot', 'data-key': 'offline' }, "You're offline on Eldorado, so buyers can't see your offers"));
+  const push = (key, tone, text, label, attrs) => items.push({ key, tone, text, label, attrs });
+  if (state.unsaved) push('unsaved', 'wrong', state.unsaved === 1 ? '1 change is not on Eldorado' : `${state.unsaved} changes are not on Eldorado`, state.unsaved === 1 ? 'Send again' : 'Send all again', { 'data-do': 'retryAll' });
+  if (state.offline) push('offline', 'wrong', "You're offline on Eldorado, so buyers can't see your offers");
   const open = openOrders();
   const disputed = open.filter(o => o.state === 'Disputed').length;
   const paid = open.length - disputed;
-  if (paid) push('paid', paid === 1 ? '1 order to deliver' : `${paid} orders to deliver`, { 'data-do': 'tab', 'data-value': 'orders' }, true);
-  if (disputed) push('disputed', disputed === 1 ? '1 dispute' : `${disputed} disputes`, { 'data-do': 'tab', 'data-value': 'orders' }, true);
+  if (paid) push('paid', 'wait', paid === 1 ? '1 order to deliver' : `${paid} orders to deliver`, 'Open', { 'data-do': 'tab', 'data-value': 'orders' });
+  if (disputed) push('disputed', 'wait', disputed === 1 ? '1 dispute' : `${disputed} disputes`, 'Open', { 'data-do': 'tab', 'data-value': 'orders' });
   const waiting = handoverOrders().filter(o => handoverLate(o.handover)).length;
-  if (waiting) push('handover', waiting === 1 ? '1 order to hand over' : `${waiting} orders to hand over`, { 'data-do': 'handoverView' }, true);
+  if (waiting) push('handover', 'wait', waiting === 1 ? '1 order to hand over' : `${waiting} orders to hand over`, 'Open', { 'data-do': 'handoverView' });
   const slipped = state.offers.filter(o => o.move < 0).length;
-  if (slipped) push('slipped', slipped === 1 ? '1 offer slipped' : `${slipped} offers slipped`, { 'data-do': 'view', 'data-value': 'slipped' });
-  const empty = state.offers.filter(o => isLive(o) && Number(o.stockDraft) === 0).length;
-  if (empty) push('empty', empty === 1 ? '1 out of stock' : `${empty} out of stock`, { 'data-do': 'view', 'data-value': 'empty' });
-  for (const notice of state.notices.slice(0, 3)) {
-    items.push(h('span', { class: 'flag notice', 'data-key': 'n' + notice.id },
-      h('button', { type: 'button', 'data-do': 'notice', 'data-url': notice.link || '' }, h('b', {}, notice.title), notice.text ? ' ' + notice.text : ''),
-      h('button', { type: 'button', class: 'x', 'data-do': 'dismiss', 'data-value': notice.id, 'aria-label': 'Dismiss' }, cross())));
-  }
+  if (slipped) push('slipped', 'note', slipped === 1 ? '1 offer slipped' : `${slipped} offers slipped`, 'Show', { 'data-do': 'view', 'data-value': 'slipped' });
+  const none = state.offers.filter(o => isLive(o) && Number(o.stockDraft) === 0).length;
+  if (none) push('empty', 'note', none === 1 ? '1 out of stock' : `${none} out of stock`, 'Show', { 'data-do': 'view', 'data-value': 'empty' });
+  return items;
+}
+
+const TONE_ICON = { wrong: 'warn', wait: 'bell', note: 'offers' };
+
+function alertBox() {
+  const items = alerts(), notices = state.notices.slice(0, 3), count = items.length + notices.length;
+  const open = menu === 'alerts';
+  const waits = items.filter(i => i.tone === 'wait').length;
+  return h('div', { class: 'menu-wrap', 'data-menu': 'alerts', 'data-key': 'alerts' },
+    h('button', { type: 'button', class: 'line alert-button', 'data-do': 'menu', 'data-value': 'alerts', 'aria-expanded': String(open), 'aria-haspopup': 'true' },
+      ico('bell'), count ? [waits ? h('b', { class: 'ping' }, waits, h('span', { class: 'sr' }, ' waiting on you, of ')) : null, `${count} ${count === 1 ? 'alert' : 'alerts'}`] : 'All clear'),
+    open ? h('div', { class: 'pop alerts', role: 'region', 'aria-label': 'Alerts' },
+      items.map(i => h(i.attrs ? 'button' : 'div', Object.assign({ type: i.attrs ? 'button' : null, class: 'nag ' + i.tone, 'data-key': i.key }, i.attrs),
+        ico(TONE_ICON[i.tone]), h('span', {}, i.text), i.label ? h('span', { class: 'go-text' }, i.label) : null)),
+      notices.map(n => h('div', { class: 'nag note', 'data-key': 'n' + n.id },
+        ico('message'),
+        h('button', { type: 'button', class: 'plain', 'data-do': 'notice', 'data-url': n.link || '' }, h('b', {}, n.title), n.text ? ' ' + n.text : ''),
+        h('button', { type: 'button', class: 'x', 'data-do': 'dismiss', 'data-value': n.id, 'aria-label': 'Dismiss' }, cross()))),
+      count ? null : h('div', { class: 'nag note', 'data-key': 'calm' }, ico('ok'), h('span', {}, "You're all caught up. Nothing needs you right now.")),
+      h('p', { class: 'pop-foot', 'data-key': 'foot' }, lastRunAt() ? 'Buttons that change something switch on when the fresh numbers are in.' : state.checked ? h('span', { 'data-ago': '1' }, agoText()) : 'First check is running')) : null);
+}
+
+// What can't wait behind the bell: old numbers, a held line to Eldorado, a refused change, being offline. One at a time.
+function headNote() {
   const old = lastRunAt();
-  if (old) items.unshift(h('span', { class: 'flag old', 'data-key': 'old', title: 'Buttons that change something switch on when the fresh numbers are in.' }, h('b', {}, `As of ${whenText(old)}.`), ' Reading fresh numbers.'));
-  if (state.problem) items.unshift(h('span', { class: 'flag problem', 'data-key': 'problem' }, state.problem));
-  if (state.closeNote) items.unshift(h('span', { class: 'flag problem', 'data-key': 'close' }, state.closeNote));
-  const update = updateFlag();
-  if (update) items.unshift(update);
-  if (!items.length && state.checked && !state.stale) items.push(h('span', { class: 'flag calm', 'data-key': 'calm' }, "You're all caught up. Nothing needs you right now."));
-  if (!items.length) return null;
+  if (old) return h('span', { class: 'flag old', 'data-key': 'old', role: 'status' }, h('b', {}, `As of ${whenText(old)}.`), ' Reading fresh numbers.');
+  const out = state.outbox;
+  if (out && out.until) return h('span', { class: 'flag wrong', 'data-key': 'outbox', role: 'status' }, `Eldorado asked for fewer requests. ${plural(out.count, 'change')} wait${out.count === 1 ? 's' : ''} and go at ${out.until}`);
+  if (state.offline) return h('span', { class: 'flag wrong', 'data-key': 'offline', role: 'status' }, warn(), 'Offline on Eldorado');
+  // Today lists a refused change as a job and Offers marks its row, so only the other pages need telling here.
+  if (state.unsaved && tab !== 'offers' && tab !== 'home') return h('button', { type: 'button', class: 'flag wrong', 'data-key': 'unsaved', 'data-do': 'retryAll' }, warn(), state.unsaved === 1 ? '1 change not on Eldorado' : `${state.unsaved} changes not on Eldorado`, h('b', {}, 'Send again'));
+  if (out) return h('span', { class: 'flag', 'data-key': 'outbox', role: 'status' }, `Sending ${plural(out.count, 'change')}, one at a time`);
+  return null;
+}
+
+// Long sentences get a line of their own under the head: a problem, a close that waits, a new version.
+function strips() {
   const u = state.update;
   const notes = u && updateNotes && u.notes && u.notes.length && u.percent == null && !u.starting
     ? h('ul', { class: 'update-notes', 'data-key': 'update-notes', 'aria-label': `What's new in ${u.version}` }, u.notes.map((n, i) => h('li', { 'data-key': 'un' + i }, n))) : null;
-  return [h('div', { class: 'attention', role: 'status' }, items), notes];
+  const wrong = (key, text) => h('div', { class: 'strip wrong', 'data-key': key, role: 'alert' }, warn(), h('span', {}, text));
+  return [state.closeNote ? wrong('close', state.closeNote) : null, state.problem ? wrong('problem', state.problem) : null, updateFlag(), notes];
 }
 
 // A newer SellerDesk on GitHub. One click downloads it, checks it against GitHub's checksum and installs it.
 function updateFlag() {
   const u = state.update;
   if (!u) return null;
-  if (u.starting) return h('span', { class: 'flag update', 'data-key': 'update' }, h('b', {}, `Installing ${u.version}.`), ' SellerDesk opens again in a moment.');
-  if (u.percent != null) return h('span', { class: 'flag update', 'data-key': 'update' }, h('b', {}, `Downloading ${u.version}`), ` ${u.percent}%`);
-  return h('span', { class: 'flag update', 'data-key': 'update' },
-    h('b', {}, `SellerDesk ${u.version} is out.`),
-    u.problem ? h('span', { class: 'why' }, ' ' + u.problem) : null,
+  if (u.starting) return h('div', { class: 'strip update', 'data-key': 'update', role: 'status' }, h('span', {}, h('b', {}, `Installing ${u.version}.`), ' SellerDesk opens again in a moment.'));
+  if (u.percent != null) return h('div', { class: 'strip update', 'data-key': 'update', role: 'status' }, h('span', {}, h('b', {}, `Downloading ${u.version}`), ` ${u.percent}%`), h('div', { class: 'track' }, h('i', { 'data-width': u.percent })));
+  return h('div', { class: 'strip update', 'data-key': 'update' },
+    h('span', {}, h('b', {}, `SellerDesk ${u.version} is out.`), u.problem ? h('span', { class: 'why' }, ' ' + u.problem) : null),
     u.notes && u.notes.length ? h('button', { type: 'button', class: 'link', 'data-do': 'updateNotes', 'aria-expanded': String(updateNotes) }, updateNotes ? 'Hide changes' : "What's new") : null,
-    h('button', { type: 'button', class: 'solid small', 'data-do': 'update' }, u.problem ? 'Try again' : 'Update now'),
-    h('button', { type: 'button', class: 'x', 'data-do': 'updateLater', 'aria-label': 'Later', title: 'Later. It asks again next time SellerDesk starts.' }, cross()));
+    h('button', { type: 'button', class: 'line small', 'data-do': 'update' }, u.problem ? 'Try again' : 'Update now'),
+    h('button', { type: 'button', class: 'x', 'data-do': 'updateLater', 'aria-label': 'Later. It asks again next time SellerDesk starts' }, cross()));
 }
 
-function band(order) {
+// The newest unanswered order, as a ticket on the rail (over the page when the window is small). It never pushes
+// the rows of a wide window down, so a click aimed at a price can't land one row off.
+const orderMood = order => palMood(fuseShare(order), !!order.deadline && order.deadline < Date.now() / 1000);
+function ticket(order) {
   if (!order) return null;
-  return [
-    h('section', { class: 'band', 'aria-label': 'Open order' },
-      h('span', { class: 'pic' }, bell()),
-      h('div', { class: 'what' }, h('small', {}, ['New order', order.price, order.more].filter(Boolean).join(', ')), h('b', {}, order.title)),
-      h('span', { class: 'time', 'data-clock': '1' }, clock(order)),
-      order.link ? h('button', { type: 'button', class: 'line', 'data-do': 'openOrder' }, 'Open order') : null,
-      h('button', { type: 'button', class: 'solid', 'data-do': 'ack' }, 'Got it')),
-    fuse(order),
-  ];
+  const mood = orderMood(order), late = mood === 'late';
+  return h('section', { class: 'ticket ' + mood, 'data-mood': mood, 'aria-label': 'New order' },
+    h('div', { class: 'ticket-top' }, pal(mood),
+      order.deadline ? h('div', { class: 'left' }, h('b', { class: 'time', 'data-clock': '1' }, clock(order)), h('small', {}, late ? 'past the deadline' : 'left to deliver')) : h('div', { class: 'left' }, h('b', { class: 'time word' }, 'New order'))),
+    h('div', { class: 'what' }, h('b', {}, order.title), h('small', {}, [order.price, order.more].filter(Boolean).join(', '))),
+    order.deadline ? fuse(order) : null,
+    h('div', { class: 'acts' },
+      h('button', { type: 'button', class: 'go', 'data-do': 'ack' }, 'Got it'),
+      order.link ? h('button', { type: 'button', class: 'line', 'data-do': 'openOrder' }, 'Open order') : null));
 }
 
 function fuse(order) {
@@ -464,47 +584,76 @@ function fuse(order) {
 
 // ---------- offers ----------
 
+// The four market columns stay out of the way until asked for. Their numbers are always in the offer's panel.
+const COLUMN_STORE = 'sellerdesk.offerColumns';
+let moreColumns = stored(COLUMN_STORE) === true;
+const MARKET_SORTS = ['price', 'lowest', 'soldat', 'mine'];
+const SORT_WAY = { name: ['A to Z', 'Z to A'] };
+
 function offersBar() {
   const counts = { live: state.offers.filter(isLive).length, paused: state.offers.filter(o => o.stateText === 'Paused').length, closed: state.offers.filter(isClosed).length };
   const views = VIEWS.filter(([key]) => key === 'live' || counts[key]).map(([key, label]) => [key, `${label} ${counts[key]}`]);
   if (view === 'slipped') views.push(['slipped', 'Slipped']);
   if (view === 'empty') views.push(['empty', 'Out of stock']);
+  const [up, down] = SORT_WAY[state.sort] || ['Low to high', 'High to low'];
   return h('div', { class: 'bar' },
     segment('Show offers', views, view, 'view'),
-    h('input', { class: 'filter', id: 'filter', 'data-filter': '1', value: filter, placeholder: 'Find an offer', title: 'Ctrl+F', 'aria-label': 'Find an offer', autocomplete: 'off', spellcheck: 'false' }),
+    searchBox({ id: 'filter', 'data-filter': '1', value: filter, placeholder: 'Find an offer', title: 'Ctrl+F', 'aria-label': 'Find an offer' }),
     h('div', { class: 'end' },
-      h('label', { class: 'sortby' }, 'Order by ', choice({ 'data-sort-pick': '1' }, SORTS, state.sort)),
-      state.sort === 'attention' ? null : h('button', { type: 'button', class: 'tool', 'data-do': 'sortFlip' }, state.descending ? 'High to low' : 'Low to high'),
-      h('button', { type: 'button', class: 'tool', 'data-do': 'bulk', 'aria-pressed': String(!!bulk) }, 'Change many')));
+      h('div', { class: 'joined' },
+        h('label', { class: 'sortby' }, h('span', {}, 'Order by'), choice({ 'data-sort-pick': '1' }, SORTS, state.sort)),
+        state.sort === 'attention' ? null : h('button', { type: 'button', class: 'line', 'data-do': 'sortFlip' }, state.descending ? down : up)),
+      moreColumns ? ask('cols', 'the extra columns') : null,
+      h('button', { type: 'button', class: 'line', 'data-do': 'moreColumns', 'aria-pressed': String(moreColumns) }, ico('columns'), moreColumns ? 'Fewer columns' : 'More columns'),
+      h('button', { type: 'button', class: 'line', 'data-do': 'bulk', 'aria-pressed': String(!!bulk) }, 'Change many')),
+    moreColumns ? askNote('cols', 'Price rank is your place when the list goes cheapest first. Others sold at is the typical price other sellers got this week: green means your price is in the usual range, amber means outside it. You sold at is your own last sale in 30 days and the highest price that still sold: amber means you ask more than you ever got.') : null);
+}
+
+const rankText = o => o.listed ? o.rank : '';
+const lowestCell = o => o.lowest === null ? '' : o.lowest === o.livePrice ? h('span', { class: 'you' }, 'You') : o.lowestText;
+// Ordered by a column that isn't on screen: each row says its value under the name, so the order explains itself.
+function sortedBy(o) {
+  if (moreColumns || !MARKET_SORTS.includes(state.sort)) return null;
+  const m = mineOf(o), p = priceOf(o);
+  const text = { price: () => o.listed && o.rank ? `Price rank ${o.rank}` : 'No price rank', lowest: () => o.lowest === null ? 'No lowest price' : o.lowest === o.livePrice ? 'You are the lowest' : `Lowest ${o.lowestText}`,
+    soldat: () => p && p.soldAt ? `Others sold at ${fit(p.soldAt)}` : 'No sales by others', mine: () => m && m.orders ? `You sold at ${fit(m.last)}` : 'No sale of yours' }[state.sort]();
+  return h('small', {}, text);
 }
 
 function offerTable(list, pick) {
   if (!list.length) {
-    const text = state.offers.length ? 'Nothing here.' : state.checked ? 'This account has no offers yet.' : 'Reading your offers. This takes a minute.';
-    return h('p', { class: 'empty' }, text);
+    if (filter) return empty('look', 'No offer matches that', `Nothing here has “${filter}” in its name.`);
+    return state.offers.length ? empty('sleep', 'Nothing here right now') : state.checked ? empty('look', 'This account has no offers yet', 'Offers you make on Eldorado show up here by themselves.') : empty('look', 'Reading your offers', 'The first read takes about a minute.');
   }
-  return h('div', { class: 'scroll' }, h('table', { class: 'offers' },
-    h('colgroup', {}, ['offer', 'place', 'rank', 'low', 'soldat', 'mine', 'price', 'stock', 'sold'].map(c => h('col', { class: 'c-' + c }))),
-    h('thead', {}, h('tr', {}, [['name', 'Offer'], ['site', 'Place'], ['price', 'Price rank'], ['lowest', 'Lowest'], ['soldat', 'Others sold at', 'The typical price other sellers sold this item for this week. Green: your price is in the usual range. Red: it is outside it.'],
-      ['mine', 'You sold at', 'Your own last sale in 30 days, and the highest price that still sold. Red: your price is above every price you have sold at.'], ['cost', 'Your price'], ['stock', 'Stock'], ['sold', 'Sold 30 d', 'Units sold in 30 days. Point at a number to see how many orders.']]
-      .map(([col, t, tip]) => offerHead(col, t, tip)))),
-    h('tbody', {}, list.flatMap(o => [h('tr', {
-      'data-key': o.id, 'data-do': 'pick', 'data-id': o.id, tabindex: 0,
-      class: [pick && o.id === pick.id ? 'on' : '', o.unsaved ? 'unsaved' : ''].join(' ').trim() || null,
-      'aria-selected': String(!!pick && o.id === pick.id),
-    },
-      h('td', {}, h('div', { class: 'it' }, picture(o, 'thumb'), h('b', {}, o.title))),
-      h('td', { class: 'place' }, gate(o), ' ', move(o), o.site !== null ? h('small', {}, siteNote(o)) : null),
-      h('td', {}, o.listed ? o.rank : ''),
-      h('td', {}, o.lowest === null ? '' : o.lowest === o.livePrice ? h('span', { class: 'you' }, 'You') : o.lowestText),
-      h('td', {}, soldAtCell(o)),
-      h('td', {}, mineCell(o)),
-      h('td', {}, quick(o, 'price', 'Price', o.priceDraft, o.pendingPrice),
-        o.checking ? h('small', { class: 'checking' }, 'Checking it stuck')
-          : overBest(o, Number(o.priceDraft)) ? h('small', { class: 'over', title: `You have no sale above ${fit(mineOf(o).top)} in 30 days` }, `Above your ${fit(mineOf(o).top)}`) : null),
-      h('td', {}, quick(o, 'stock', 'Stock', o.stockDraft, o.pendingStock)),
-      h('td', { class: o.soldUnits ? null : 'quiet', title: o.sold ? plural(o.sold, 'order') : null }, (o.soldUnits || 0).toLocaleString('en-US'))),
-      o.unsaved ? unsavedLine(o) : null].filter(Boolean)))));
+  // The market columns come after the usual five, so turning them on moves nothing you were about to click.
+  const cols = moreColumns ? ['offer', 'place', 'price', 'stock', 'sold', 'rank', 'low', 'soldat', 'mine'] : ['offer', 'place', 'price', 'stock', 'sold'];
+  const has = c => cols.includes(c);
+  return h('div', { class: 'scroll' }, h('table', { class: moreColumns ? 'offers full' : 'offers' },
+    h('colgroup', {}, cols.map(c => h('col', { class: 'c-' + c }))),
+    h('thead', {}, h('tr', {}, offerHead('name', 'Offer'), offerHead('site', 'Place', 'Where buyers find it in the site’s own order'),
+      offerHead('cost', 'Price'), offerHead('stock', 'Stock'), offerHead('sold', 'Sold 30\u00a0d'),
+      has('rank') ? [offerHead('price', 'Price rank'), offerHead('lowest', 'Lowest'),
+        offerHead('soldat', 'Others sold at', 'The typical price other sellers sold this item for this week. Green: your price is in the usual range. Amber: it is outside it.'),
+        offerHead('mine', 'You sold at', 'Your own last sale in 30 days, and the highest price that still sold. Amber: your price is above every price you have sold at.')] : null)),
+    h('tbody', {}, list.flatMap(o => {
+      const on = !!pick && o.id === pick.id, rule = ((autoData() || {}).rules || {})[o.id];
+      return [h('tr', {
+        'data-key': o.id, 'data-do': 'pick', 'data-id': o.id, tabindex: 0,
+        class: [on ? 'on' : '', o.unsaved ? 'unsaved' : ''].join(' ').trim() || null, 'aria-selected': String(on),
+      },
+        h('td', {}, h('div', { class: 'it' }, picture(o, 'thumb'), h('div', { class: 'named' }, titled(o.title), sortedBy(o)))),
+        h('td', { class: 'place' }, h('div', {}, gate(o), move(o)), o.site !== null ? h('small', {}, siteNote(o)) : null),
+        h('td', { class: 'n' }, quick(o, 'price', 'Price', o.priceDraft, o.pendingPrice),
+          o.pendingPrice && !o.checking && !o.unsaved ? h('small', { class: 'sending' }, 'Enter sends, Esc cancels')
+            : o.checking ? h('small', { class: 'checking' }, 'Checking it stuck')
+              : overBest(o, Number(o.priceDraft)) ? h('small', { class: 'over' }, `Above your ${fit(mineOf(o).top)}`)
+                : rule && rule.on ? h('small', {}, 'Auto price') : null),
+        h('td', { class: 'n' }, quick(o, 'stock', 'Stock', o.stockDraft, o.pendingStock),
+          o.pendingStock && !o.unsaved ? h('small', { class: 'sending' }, 'Enter sends, Esc cancels') : isLive(o) && Number(o.stockDraft) === 0 ? h('small', { class: 'over' }, 'Out of stock') : null),
+        h('td', { class: o.soldUnits ? 'n' : 'n quiet' }, (o.soldUnits || 0).toLocaleString('en-US'), o.sold ? h('small', {}, plural(o.sold, 'order')) : null),
+        has('rank') ? [h('td', { class: 'n' }, rankText(o)), h('td', { class: 'n' }, lowestCell(o)), h('td', { class: 'n' }, soldAtCell(o)), h('td', { class: 'n' }, mineCell(o))] : null),
+      o.unsaved ? unsavedLine(o, cols.length) : null].filter(Boolean);
+    }))));
 }
 
 const priceOf = o => (state.pricing || {})[o.id] || null;
@@ -526,7 +675,6 @@ const payOf = l => !l ? 0 : l.pay !== undefined ? l.pay : l.net;
 const baseOf = l => !l ? 0 : l.base !== undefined && feesOn() ? l.base : l.total;
 const soldBy = id => Object.values((ledger() || { orders: {} }).orders).reduce((a, o) => a + baseOf(o) * o.shares.filter(s => s.person === id).reduce((x, s) => x + s.units, 0) / Math.max(1, o.quantity), 0);
 const isEstimate = l => !!l && !feesOn() && !l.frozen && !l.netExact;
-const feePct = rate => fmtPercent(rate * 100) + '%';
 // The price per unit an offer has now. Orders count at the one it had when they were placed (offerEachAt), and an
 // order's own price (orderEach) comes first.
 const offerEach = offerId => { const all = ledger() && ledger().offerEach; return all && offerId && all[offerId] != null ? all[offerId] : null; };
@@ -559,8 +707,8 @@ const belowCost = (o, price) => { const k = keepAt(o, price); return k !== null 
 function soldAtCell(o) {
   const p = priceOf(o);
   if (!p) return h('span', { class: 'quiet' }, o.kind === 'Currency' ? '' : 'No data');
-  if (!p.soldAt) return h('span', { class: 'quiet', title: 'No sales seen for this item this week' }, 'No sales');
-  return h('span', { class: 'sold-at ' + (p.verdict || ''), title: p.advice || '' }, fit(p.soldAt), h('small', {}, `${plural(p.sales, 'sale')} this week`));
+  if (!p.soldAt) return h('span', { class: 'quiet' }, 'No sales');
+  return h('span', { class: 'sold-at ' + (p.verdict || '') }, fit(p.soldAt), h('small', {}, `${plural(p.sales, 'sale')} this week`));
 }
 
 // Your own sales by price, from your orders. The highest price that sold is the line to price under.
@@ -570,10 +718,9 @@ const overBest = (o, price) => { const b = bestOf(o); return b !== null && Numbe
 
 function mineCell(o) {
   const m = mineOf(o);
-  if (!m || !m.orders) return h('span', { class: 'quiet', title: 'No sales of this offer in 30 days' }, state.yourSales ? 'No sales' : '');
+  if (!m || !m.orders) return h('span', { class: 'quiet' }, state.yourSales ? 'No sales' : '');
   const more = m.top !== m.last ? `up to ${fit(m.top)}, ` : '';
-  return h('span', { class: 'mine' + (overBest(o, o.livePrice) ? ' over' : ''), title: `Last sale ${fit(m.last)} on ${m.lastDay}. Highest price that sold: ${fit(m.top)}.` },
-    fit(m.last), h('small', {}, `${more}${plural(m.orders, 'sale')}`));
+  return h('span', { class: 'mine' + (overBest(o, o.livePrice) ? ' over' : '') }, fit(m.last), h('small', {}, `${more}${plural(m.orders, 'sale')}`));
 }
 
 // Each price this offer sold at or sat at, so a raise that sold nothing shows as plainly as one that did.
@@ -583,16 +730,17 @@ function ladder(o) {
   const now = fit(o.livePrice);
   const quiet = m.top === null ? 0 : m.rungs.filter(r => r.price > m.top).reduce((sum, r) => sum + r.days, 0);
   return h('section', { class: 'ladder' },
-    h('h3', {}, 'Your sales by price, 30 days'),
-    h('table', {},
-      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Price'), h('th', { scope: 'col' }, 'Sales'), h('th', { scope: 'col', title: 'Days that ended with your offer at this price. Counted only while SellerDesk is open.' }, 'Days listed'))),
+    h('h3', {}, 'Your sales by price, 30 days', ask('ladder', 'your sales by price')),
+    askNote('ladder', 'Days listed counts the days that ended with your offer at that price, and only while SellerDesk was open. A price with days and no sales is a raise that sold nothing.'),
+    h('table', { class: 'tiny' },
+      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Price'), h('th', { scope: 'col', class: 'n' }, 'Sales'), h('th', { scope: 'col', class: 'n' }, 'Days listed'))),
       h('tbody', {}, m.rungs.map(r => h('tr', { 'data-key': 'r' + r.price, class: [r.price === m.top ? 'best' : '', !r.orders ? 'unsold' : ''].join(' ').trim() || null },
         h('td', {}, fit(r.price), r.price === now ? h('small', {}, 'now') : null, r.price === m.top ? h('small', { class: 'tag' }, 'highest sold') : null),
-        h('td', {}, r.orders ? (r.units !== r.orders ? `${r.orders} (${r.units} units)` : String(r.orders)) : 'none'),
-        h('td', {}, r.days ? plural(r.days, 'day') : ''))))),
+        h('td', { class: 'n' }, r.orders ? (r.units !== r.orders ? `${r.orders} (${r.units} units)` : String(r.orders)) : 'none'),
+        h('td', { class: 'n' }, r.days ? plural(r.days, 'day') : ''))))),
     h('p', { class: 'hint' }, m.top === null
       ? 'No sales in 30 days at any of these prices.'
-      : `Nothing sold above ${fit(m.top)}${quiet ? `, in ${plural(quiet, 'day')} listed higher` : ''}. Pricing above it hasn't worked yet.`));
+      : `Nothing sold above ${fit(m.top)}${quiet ? `, in ${plural(quiet, 'day')} listed higher` : ''}.`));
 }
 
 // The sales line's ends, padded so a price can be dragged a little past the cheapest and dearest sale.
@@ -613,10 +761,10 @@ function rankAt(o, p, price) {
 
 const canDrag = o => o.listed && o.kind !== 'Currency';
 
-// Under the place: the range sales happen in, with your price marked on it. Dragging the line picks a new price.
+// The range sales happen in, with your price marked on it. Dragging the line picks a new price.
 function priceBand(o) {
   const p = priceOf(o);
-  if (!p || !p.soldAt) return null;
+  if (!p || !p.soldAt) return h('section', { class: 'band-card' }, h('h3', {}, 'What others sold it for'), h('p', { class: 'hint' }, p ? 'No sales of this item were seen this week, so there is no line to price against yet.' : 'There is no market data for this offer yet.'));
   const { lo, hi } = bandScale(o, p);
   const at = v => Math.max(0, Math.min(100, (v - lo) / ((hi - lo) || 1) * 100));
   const mark = v => Math.max(1, Math.min(99, at(v)));   // a mark at either end stays inside the line
@@ -627,11 +775,8 @@ function priceBand(o) {
   const versus = picked ? Math.round((you / p.soldAt - 1) * 100) : 0;
   const best = bestOf(o);
   return h('section', { class: 'band-card' },
-    h('h3', {}, `What other sellers sold it for this week, ${plural(p.sales, 'sale')}`),
-    h('p', { class: 'band-size' }, 'Prices for ',
-      h('input', { class: 'size', 'data-bundle': o.id, 'data-key': 'size:' + o.id, value: String(p.size || 1), inputmode: 'numeric', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Items in one unit of your offer', title: 'How many items one unit of your offer holds. Other sellers\' prices are worked out per item and shown for this many.' }),
-      (p.size || 1) === 1 ? ' item' : ' items',
-      h('small', {}, p.sizeYours ? 'set by you' : 'from your title')),
+    h('h3', {}, `What others sold it for this week`, h('small', {}, plural(p.sales, 'sale'))),
+    h('p', { class: 'insight ' + (p.verdict || '') }, p.advice),
     h('div', {
       class: 'band-line' + (canDrag(o) ? ' can-drag' : '') + (picked && picked.held ? ' held' : ''),
       'data-drag': canDrag(o) ? o.id : null, 'data-lo': lo, 'data-hi': hi,
@@ -640,15 +785,15 @@ function priceBand(o) {
       'aria-valuemin': canDrag(o) ? fit(lo) : null, 'aria-valuemax': canDrag(o) ? fit(hi) : null, 'aria-valuenow': canDrag(o) ? fit(you) : null,
     },
       h('i', { class: 'range', 'data-left': at(p.from), 'data-width': Math.max(2, at(p.to) - at(p.from)) }),
-      low === null ? null : h('i', { class: 'mark low', 'data-left': mark(low), title: 'Cheapest listed ' + fit(low) }),
-      h('i', { class: 'mark mid', 'data-left': mark(p.soldAt), title: 'Typical sale ' + fit(p.soldAt) }),
-      best === null ? null : h('i', { class: 'mark best', 'data-left': mark(best), title: 'Your highest sale ' + fit(best) }),
-      picked ? h('i', { class: 'mark was', 'data-left': mark(o.livePrice), title: 'Your live price ' + fit(o.livePrice) }) : null,
-      h('i', { class: 'mark you', 'data-left': mark(you), title: 'You ' + fit(you) })),
+      low === null ? null : h('i', { class: 'mark low', 'data-left': mark(low) }),
+      h('i', { class: 'mark mid', 'data-left': mark(p.soldAt) }),
+      best === null ? null : h('i', { class: 'mark best', 'data-left': mark(best) }),
+      picked ? h('i', { class: 'mark was', 'data-left': mark(o.livePrice) }) : null,
+      h('i', { class: 'mark you', 'data-left': mark(you) })),
     h('div', { class: 'band-key' },
-      low === null ? null : h('span', {}, h('i', { class: 'low' }), 'Cheapest'), h('span', {}, h('i', { class: 'range' }), 'Most sales'),
-      h('span', {}, h('i', { class: 'mid' }), 'Typical'), best === null ? null : h('span', {}, h('i', { class: 'best' }), 'Your highest sale'),
-      h('span', {}, h('i', { class: 'you' }), canDrag(o) && !picked ? 'You, drag to change' : 'You')),
+      h('span', {}, h('i', { class: 'you' }), canDrag(o) && !picked ? `You ${fit(o.livePrice)}, drag to change` : 'You'),
+      h('span', {}, h('i', { class: 'mid' }), `Typical ${fit(p.soldAt)}`), h('span', {}, h('i', { class: 'range' }), `Most sales ${fit(p.from)} to ${fit(p.to)}`),
+      low === null ? null : h('span', {}, h('i', { class: 'low' }), `Cheapest listed ${fit(low)}`), best === null ? null : h('span', {}, h('i', { class: 'best' }), `Your highest sale ${fit(best)}`)),
     picked ? h('div', { class: 'band-pick', role: 'status' },
       h('span', { class: 'quiet' }, 'New price'), h('b', {}, fit(you)),
       h('span', {}, `#${rank.place} of ${rank.of} listed`),
@@ -656,37 +801,33 @@ function priceBand(o) {
       keepAt(o, you) === null ? null : h('span', { class: belowCost(o, you) ? 'loss' : 'gain' }, belowCost(o, you) ? `lose ${fit(-keepAt(o, you))}` : `keep ${fit(keepAt(o, you))}`),
       overBest(o, you) ? h('span', { class: 'loss' }, `above your highest sale, ${fit(best)}`) : null,
       h('div', { class: 'acts' },
-        h('button', { type: 'button', class: 'solid', 'data-do': 'dragSave', disabled: Math.abs(you - o.livePrice) < 0.00001 }, 'Save price'),
+        h('button', { type: 'button', class: 'go', 'data-do': 'dragSave', disabled: Math.abs(you - o.livePrice) < 0.00001 }, 'Save price'),
         h('button', { type: 'button', class: 'line', 'data-do': 'dragCancel' }, 'Cancel'))) : null,
-    h('dl', { class: 'band-facts' },
-      h('dt', {}, 'Cheapest listed now'), h('dd', {}, low === null ? 'Next check' : fit(low)),
-      h('dt', {}, 'Most sales between'), h('dd', {}, `${fit(p.from)} to ${fit(p.to)}`),
-      h('dt', {}, 'Typical sale price'), h('dd', {}, fit(p.soldAt)),
-      h('dt', {}, 'Average sale price'), h('dd', {}, fit(p.average)),
-      best === null ? null : [h('dt', {}, 'Your highest sale, 30 days'), h('dd', {}, fit(best))],
-      h('dt', {}, 'Sold the most'), h('dd', {}, p.topLink ? h('button', { type: 'button', class: 'seller', 'data-do': 'openTop', 'data-url': p.topLink }, `${p.topSeller} at ${fit(p.topPrice)}, ${plural(p.topSales, 'sale')}`) : p.topSeller)),
-    h('p', { class: 'insight ' + (p.verdict || '') }, p.advice),
-    p.suggest && Math.abs(p.suggest - o.livePrice) > 0.00001 && o.listed
+    !picked && p.suggest && Math.abs(p.suggest - o.livePrice) > 0.00001 && o.listed
       ? belowCost(o, p.suggest)
         ? h('p', { class: 'keep loss' }, `${fit(p.suggest)} would be below your cost, so it isn't suggested.`)
         : [overBest(o, p.suggest) ? h('p', { class: 'keep loss' }, `${fit(p.suggest)} is above your highest sale, ${fit(best)}. Nothing of yours has sold that high yet.`) : null,
-           h('div', { class: 'acts' }, h('button', { type: 'button', class: 'line', 'data-do': 'useSuggested', 'data-value': String(p.suggest) }, `Set price to ${fit(p.suggest)}`))]
+           null]
       : null,
-    null);
+    fold('band', 'Average, best seller and bundle size',
+      h('dl', { class: 'facts' },
+        h('dt', {}, 'Average sale'), h('dd', {}, fit(p.average)),
+        h('dt', {}, 'Sold the most'), h('dd', {}, p.topLink ? h('button', { type: 'button', class: 'seller', 'data-do': 'openTop', 'data-url': p.topLink }, `${p.topSeller} at ${fit(p.topPrice)}, ${plural(p.topSales, 'sale')}`) : p.topSeller)),
+      h('p', { class: 'band-size' }, 'Prices here are for ',
+        h('input', { class: 'size', 'data-bundle': o.id, 'data-key': 'size:' + o.id, value: String(p.size || 1), inputmode: 'numeric', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Items in one unit of your offer' }),
+        (p.size || 1) === 1 ? ' item' : ' items', h('small', {}, p.sizeYours ? 'set by you' : 'read from your title')),
+      h('p', { class: 'hint' }, 'How many items one unit of your offer holds. Other sellers’ prices are worked out per item, then shown for this many.')));
 }
 
-// A span wider than the visible columns makes the table invent empty ones, which squeeze the offer names.
-// These breakpoints mirror the ones in style.css that hide Price rank, Lowest, You sold at and Sold.
-const shownColumns = () => 9 - (innerWidth <= 1440 ? 1 : 0) - (innerWidth <= 1240 ? 1 : 0) - (innerWidth <= 1100 ? 2 : 0);
-
 // A refused edit gets its own line under the offer, so it can't be missed the way a side note was.
-function unsavedLine(o) {
+const stillShows = o => !isClosed(o) && Number(o.priceDraft) !== o.livePrice && !/still shows/.test(o.unsaved) ? `Buyers still see ${fit(o.livePrice)}. ` : '';
+function unsavedLine(o, columns) {
   return h('tr', { class: 'unsaved-why', 'data-key': o.id + '-why', 'data-id': o.id },
-    h('td', { colspan: shownColumns() },
-      h('div', { class: 'why', role: 'alert' },
-        h('b', {}, 'Not on Eldorado'), h('span', {}, o.unsaved),
-        h('button', { type: 'button', class: 'solid', 'data-do': 'retry' }, isClosed(o) ? 'Reopen again' : 'Send again'),
-        h('button', { type: 'button', class: 'line', 'data-do': 'discard' }, 'Discard my change'))));
+    h('td', { colspan: columns },
+      h('div', { class: 'why', role: 'alert' }, warn(),
+        h('span', {}, h('b', {}, 'Not on Eldorado. '), stillShows(o), o.unsaved),
+        h('button', { type: 'button', class: 'go', 'data-do': 'retry' }, isClosed(o) ? 'Reopen again' : 'Send again'),
+        h('button', { type: 'button', class: 'line', 'data-do': 'discard' }, 'Discard'))));
 }
 
 function actions(o) {
@@ -699,10 +840,15 @@ function actions(o) {
     return h('div', { class: 'acts' },
       h('button', { type: 'button', class: 'solid', 'data-do': 'reopen', disabled: !(Number(o.stockDraft) > 0) }, 'Reopen offer'));
   }
-  return h('div', { class: 'acts' },
-    h('button', { type: 'button', class: 'solid', 'data-do': 'match', disabled: o.lowest === null || o.lowest === o.livePrice }, 'Match lowest price'),
+  // The highlighted price is the one this week's sales support. Matching the cheapest listing stays one click away,
+  // with its number on it, and says so when it would sell below your cost.
+  const p = priceOf(o), suggest = p && p.suggest && o.listed && Math.abs(p.suggest - o.livePrice) > 0.00001 && !belowCost(o, p.suggest) ? p.suggest : null;
+  const canMatch = o.lowest !== null && o.lowest !== o.livePrice;
+  return [canMatch && belowCost(o, o.lowest) ? h('p', { class: 'note fall' }, `${fit(o.lowest)}, the lowest, is below your cost.`) : null, h('div', { class: 'acts' },
+    suggest ? h('button', { type: 'button', class: 'solid', 'data-do': 'useSuggested', 'data-value': String(suggest) }, `Set price to ${fit(suggest)}`) : null,
+    h('button', { type: 'button', class: suggest || belowCost(o, o.lowest) ? 'line' : 'solid', 'data-do': 'match', disabled: !canMatch }, canMatch ? `Match lowest, ${fit(o.lowest)}` : 'Match lowest'),
     o.showUndo ? h('button', { type: 'button', class: 'line', 'data-do': 'undo' }, 'Undo price') : null,
-    o.canToggle ? h('button', { type: 'button', class: 'line', 'data-do': 'toggle' }, o.toggleText) : null);
+    o.canToggle ? h('button', { type: 'button', class: 'line', 'data-do': 'toggle' }, o.toggleText) : null)];
 }
 
 // The seller list a buyer sees on the item's page, in the site's own two orders. It is read when you open an offer,
@@ -729,12 +875,12 @@ function sellerRow(o, r, auto) {
   const few = auto.bar && !r.you && r.stock < auto.bar;
   return h('tr', { class: r.you ? 'me' : null, 'data-key': 's' + r.place },
     h('td', { class: 'place' }, r.place),
-    h('td', { class: 'who' }, h('span', { title: r.seller }, r.you ? 'You' : r.seller),
-      h('small', {}, [r.score, r.ratings.toLocaleString('en-US') + (r.ratings === 1 ? ' review' : ' reviews')].filter(Boolean).join(' · ')),
+    h('td', { class: 'who' }, h('b', {}, r.you ? 'You' : r.seller),
+      h('small', {}, [r.score, shortCount(r.ratings) + (r.ratings === 1 ? ' review' : ' reviews')].filter(Boolean).join(', ')),
       followed ? h('small', { class: 'follows' }, 'Auto price follows') : null),
-    h('td', { class: few ? 'num few' : 'num', title: few ? `Under your real stock bar of ${auto.bar}, so Auto price skips this seller` : r.stock.toLocaleString('en-US') + ' in stock' }, shortCount(r.stock)),
-    h('td', { class: 'num' }, r.delivers || '-'),
-    h('td', { class: 'num price' }, o.currency === 'USD' || !r.you ? '$' + (r.price >= 0.01 ? r.price.toFixed(2) : fit(r.price)) : o.priceDraft));
+    h('td', { class: 'n price' }, o.currency === 'USD' || !r.you ? '$' + (r.price >= 0.01 ? r.price.toFixed(2) : fit(r.price)) : o.priceDraft,
+      h('small', { class: few ? 'few' : null }, `${shortCount(r.stock)} in stock`)),
+    h('td', { class: 'n quiet' }, r.delivers || '-'));
 }
 
 function rivals(o) {   // closed and paused offers too: that is when you pick the price to come back at
@@ -747,76 +893,79 @@ function rivals(o) {   // closed and paused offers too: that is when you pick th
   const top = rows.slice(0, sellersShown), mine = rows.find(r => r.you);
   if (mine && !top.includes(mine)) top.push(mine);   // your own line stays in sight, with its place
   const more = list && (rows.length > sellersShown || list.more);
+  const skips = auto.bar && top.some(r => !r.you && r.stock < auto.bar);
   return h('section', { class: 'rivals' },
-    h('h3', {}, list && list.total ? `All offers (${list.total.toLocaleString('en-US')})` : 'All offers'),
-    h('div', { class: 'seg small', role: 'radiogroup', 'aria-label': 'Order of the sellers' },
-      [['site', 'Recommended'], ['price', 'Cheapest first']].map(([key, label]) => h('button', {
-        type: 'button', role: 'radio', 'data-do': 'sellersOrder', 'data-value': key, 'aria-checked': String(sellersOrder === key),
-      }, label))),
-    rows.length ? h('table', { 'aria-busy': list.busy ? 'true' : null },
-      h('thead', {}, h('tr', {}, [['#'], ['Seller'], ['Stock', 'num'], ['Delivers', 'num'], ['Price', 'num']].map(([t, c]) => h('th', { scope: 'col', class: c }, t)))),
+    h('div', { class: 'row-head' }, h('h3', {}, list && list.total ? `All offers (${list.total.toLocaleString('en-US')})` : 'All offers'),
+      h('div', { class: 'seg small', role: 'radiogroup', 'aria-label': 'Order of the sellers' },
+        [['site', 'Recommended'], ['price', 'Cheapest first']].map(([key, label]) => h('button', {
+          type: 'button', role: 'radio', 'data-do': 'sellersOrder', 'data-value': key, 'aria-checked': String(sellersOrder === key),
+        }, label)))),
+    rows.length ? h('table', { class: 'tiny', 'aria-busy': list.busy ? 'true' : null },
+      h('colgroup', {}, ['no', 'who', 'cost', 'time'].map(c => h('col', { class: 'r-' + c }))),
+      h('thead', {}, h('tr', {}, [['#'], ['Seller'], ['Price', 'n'], ['Delivers', 'n']].map(([t, c]) => h('th', { scope: 'col', class: c }, t)))),
       h('tbody', {}, top.map(r => sellerRow(o, r, auto)))) : null,
     !rows.length && !(list && list.note) ? h('p', { class: 'hint', role: 'status' }, list && !list.busy && list.at ? 'No other sellers right now.' : 'Reading the sellers from Eldorado.') : null,
     list && list.note ? h('p', { class: 'note', role: 'status' }, list.note) : null,
+    skips ? h('p', { class: 'hint' }, `Greyed stock is under your real stock bar of ${auto.bar}, so Auto price skips those sellers.`) : null,
     rows.length ? h('div', { class: 'sellers-foot' },
-      more ? h('button', { type: 'button', class: 'line', 'data-do': 'sellersMore', 'data-id': o.id, disabled: list.busy }, list.busy ? 'Reading' : `Show ${SELLERS_STEP} more`) : null,
+      more ? h('button', { type: 'button', class: 'line small', 'data-do': 'sellersMore', 'data-id': o.id, disabled: list.busy }, list.busy ? 'Reading' : `Show ${SELLERS_STEP} more`) : null,
       h('small', {}, `Read ${ago(list.at)} ago`)) : null);
 }
 
 function where(o) {
-  if (isClosed(o)) return h('p', { class: 'insight' }, 'Eldorado closed this offer, usually because its stock ran out. Set the price and stock on its row, then Reopen offer.');
+  if (isClosed(o)) return h('p', { class: 'insight' }, 'Eldorado closed this offer, usually because its stock ran out. Set the price and stock on its row, then press Reopen offer.');
   if (o.site === null) return h('p', { class: 'insight' }, o.insight || `This offer is ${o.stateText.toLowerCase()}, so buyers can't see it.`);
   const away = o.site - pageOf(o);
   return h('div', { class: 'where' },
-    h('b', { 'data-flip': placeText(o) }, '#' + o.site),
-    h('span', {}, siteNote(o), h('small', {}, away > 0 ? `${away} places from page 1` : 'Buyers see this first')),
-    move(o));
+    h('b', { 'data-flip': placeText(o) }, '#' + o.site), move(o),
+    h('span', {}, siteNote(o), h('small', {}, away > 0 ? `${away} places from page 1` : 'Buyers see this first')));
+}
+
+// The four market numbers the table leaves out, always here.
+function marketFacts(o) {
+  const p = priceOf(o), m = mineOf(o);
+  const cell = (label, value, note, tone) => h('div', { class: tone || null }, h('dt', {}, label), h('dd', {}, value || h('span', { class: 'quiet' }, 'None yet'), note ? h('small', {}, note) : null));
+  return h('dl', { class: 'glance' },
+    cell('Price rank', o.listed ? o.rank : '', o.listed && o.lowest !== null ? (o.cheaperCount ? `${o.cheaperCount} cheaper than you` : 'Nobody is cheaper') : ''),
+    cell('Lowest', o.lowest === null ? '' : o.lowest === o.livePrice ? 'You' : o.lowestText, o.lowest !== null && o.lowest === o.livePrice ? `at ${o.lowestText}` : ''),
+    cell('Others sold at', p && p.soldAt ? fit(p.soldAt) : '', p && p.soldAt ? `${plural(p.sales, 'sale')} this week` : '', p && p.soldAt ? p.verdict : ''),
+    cell('You sold at', m && m.orders ? fit(m.last) : '', m && m.orders ? (m.top !== m.last ? `up to ${fit(m.top)}` : `${plural(m.orders, 'sale')}, 30 days`) : '', m && m.orders && overBest(o, o.livePrice) ? 'high' : ''));
 }
 
 function gapRow(label, you, top, behind) {
   if (!you || !top) return null;
   return h('tr', { class: behind ? 'behind' : 'ahead' },
-    h('td', {}, behind ? warn() : okMark(), label), h('td', {}, you), h('td', {}, top));
+    h('td', {}, behind ? warn() : okMark(), label), h('td', { class: 'n' }, you), h('td', { class: 'n' }, top));
 }
 
 function gaps(o) {
   const g = o.gaps;
   if (!g) return null;
   const biggest = g.deliveryBehind ? 'delivery time' : g.ratingsBehind ? 'ratings' : g.priceBehind ? 'price' : '';
-  return [
-    h('table', { class: 'gaps' },
-      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, ''), h('th', { scope: 'col' }, 'You'), h('th', { scope: 'col' }, 'Top 5'))),
+  return h('section', { class: 'gap-box' },
+    h('h3', {}, biggest ? `Your biggest gap is ${biggest}` : 'You keep up with the top sellers'),
+    h('table', { class: 'tiny gaps' },
+      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, h('span', { class: 'sr' }, 'What')), h('th', { scope: 'col', class: 'n' }, 'You'), h('th', { scope: 'col', class: 'n' }, 'Top 5'))),
       h('tbody', {},
         gapRow('Price', o.priceDraft, g.priceTop, g.priceBehind),
         gapRow('Delivery', g.deliveryYou, g.deliveryTop, g.deliveryBehind),
-        gapRow('Ratings', g.ratingsYou, g.ratingsTop, g.ratingsBehind))),
-    h('p', { class: biggest ? 'take' : 'take good' }, biggest ? `Your biggest gap is ${biggest}` : 'You keep up with the top sellers'),
-  ];
+        gapRow('Ratings', g.ratingsYou, g.ratingsTop, g.ratingsBehind))));
 }
 
-function cheaperLine(o) {
-  if (o.lowest === null || !o.listed) return null;
-  if (!o.cheaperCount) return h('p', { class: 'hint' }, 'Nobody is cheaper than you.');
-  return h('p', { class: 'hint' }, `${o.cheaperCount === 1 ? '1 seller is' : o.cheaperCount + ' sellers are'} cheaper, lowest ${o.lowestText}.`);
-}
+// One offer. What you compare, what it sells for, and what runs by itself each have their own view, so none of
+// them is ever eight sections down. The buttons that change the offer stay in sight at the foot.
+const OFFER_TABS = [['sellers', 'Sellers'], ['sales', 'Sales'], ['rules', 'Cost and auto']];
 
 function panel(o) {
   const about = [o.game, promise(o.delivery) && 'promises ' + promise(o.delivery)].filter(Boolean).join(', ');
   return h('aside', { 'aria-label': 'Selected offer' },
-    h('div', { class: 'head' },
-      picture(o, 'thumb'),
-      h('div', {}, h('h2', {}, o.title), about ? h('small', {}, about) : null)),
-    where(o),
-    rivals(o),
-    gaps(o),
-    cheaperLine(o),
-    profitBox(o),
-    autoBox(o),
-    teamBox(o),
-    priceBand(o),
-    ladder(o),
-    h('p', { class: 'note', role: 'status' }, o.note),
-    actions(o));
+    h('div', { class: 'aside-body', 'data-key': 'body' + o.id + offerTab },
+      h('div', { class: 'aside-head' }, picture(o, 'thumb big'), h('div', {}, h('h2', {}, o.title), about ? h('small', {}, about) : null)),
+      where(o),
+      marketFacts(o),
+      segment('About this offer', OFFER_TABS, offerTab, 'offerTab'),
+      offerTab === 'sellers' ? [rivals(o), gaps(o)] : offerTab === 'sales' ? [priceBand(o), ladder(o)] : [profitBox(o), autoBox(o), teamBox(o)]),
+    h('div', { class: 'aside-foot' }, o.note ? h('p', { class: 'note', role: 'status' }, o.note) : h('p', { class: 'note', role: 'status', hidden: true }), actions(o)));
 }
 
 // What one sale leaves you after Eldorado's fee and your own cost.
@@ -824,11 +973,12 @@ function profitBox(o) {
   if (!ledger()) return null;
   const cost = costOf(o), keep = keepAt(o, o.livePrice), fee = Math.round(feeOf(o) * 100);
   return h('section', { class: 'profit' },
-    h('label', {}, h('span', {}, 'What one unit costs you'),
+    h('h3', {}, 'Your cost'),
+    h('label', { class: 'pair' }, h('span', {}, 'One unit costs you'),
       h('input', { class: 'cost', 'data-cost': o.id, 'data-key': 'cost:' + o.id, 'data-title': o.title, value: cost === null ? '' : String(cost), placeholder: 'Not set',
-        inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false', title: 'What you pay for one unit of this offer. Press Enter to save, clear it to remove.' })),
+        inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false' })),
     cost === null
-      ? h('p', { class: 'hint' }, `Add it to see what you keep after the ${fee}% fee.`)
+      ? h('p', { class: 'hint' }, `Type it and press Enter to see what you keep after the ${fee}% fee.`)
       : h('p', { class: 'keep' + (keep < 0 ? ' loss' : '') }, keep < 0 ? `You lose ${fit(-keep)} a sale` : `You keep ${fit(keep)} a sale`,
           h('small', {}, `at ${fit(o.livePrice)}, after the ${fee}% fee`)),
     offerEachBox(o));
@@ -840,14 +990,17 @@ const autoAgo = stamp => ago(Date.parse(stamp));
 const autoUsd = p => p >= 0.01 ? p.toFixed(2) : String(fit(p));
 const AUTO_LIMITS = { floor: 'held at your lowest price', cost: 'held at your cost', minimum: "held at Eldorado's $0.05 smallest order" };
 
+// On and Off as one switch, with the word beside the knob.
+const toggle = (on, attrs) => h('button', Object.assign({ type: 'button', class: on ? 'switch on' : 'switch', 'aria-pressed': on ? 'true' : 'false' }, attrs), h('i', { 'aria-hidden': 'true' }), on ? 'On' : 'Off');
+
 function autoBox(o) {
   const data = autoData();
   if (!data || o.currency !== 'USD' || o.category === 'Currency') return null;
   const rule = (data.rules || {})[o.id] || {}, result = (data.results || {})[o.id], on = !!rule.on;
   const busy = state.autoprice.busy;
-  const field = (name, label, value, placeholder, title) => h('label', {}, h('span', {}, label),
+  const field = (name, label, value, placeholder) => h('label', { class: 'pair' }, h('span', {}, label),
     h('input', { class: 'cost', 'data-auto': name, 'data-auto-offer': o.id, 'data-title': o.title, 'data-key': 'auto' + name + ':' + o.id,
-      value: value == null ? '' : String(value), placeholder, inputmode: name === 'name' ? 'text' : 'decimal', autocomplete: 'off', spellcheck: 'false', title }));
+      value: value == null ? '' : String(value), placeholder, inputmode: name === 'name' ? 'text' : 'decimal', autocomplete: 'off', spellcheck: 'false' }));
   let status = null;
   if (on && result) {
     const ref = result.reference;
@@ -860,15 +1013,15 @@ function autoBox(o) {
   const last = on ? (data.log || []).find(e => e.offer === o.id) : null;
   const note = state.autoprice.noteFor === o.id && state.autoprice.note ? h('p', { class: 'note', role: 'status' }, state.autoprice.note) : null;
   return h('section', { class: 'profit auto' },
-    h('label', {}, h('span', {}, 'Auto price'),
-      h('button', { type: 'button', class: on ? 'solid' : 'line', 'data-do': 'autoToggle', 'data-id': o.id, 'data-title': o.title, 'data-on': on ? '0' : '1',
-        'aria-pressed': on ? 'true' : 'false', disabled: busy }, on ? 'On' : 'Off')),
-    on ? null : h('p', { class: 'hint' }, `Every ${data.minutes || 30} minutes your server prices this one cent under the cheapest seller with real stock, up or down, never under your lowest price.`),
-    on ? field('floor', 'Lowest price', rule.floor, 'Not set', 'Auto price never goes under this. Press Enter to save, clear it to remove.') : null,
-    on ? field('big', 'Real stock from', rule.big, result && result.bar ? String(result.bar) : 'Auto',
-      'Sellers with less stock than this are ignored: they sell out fast. Blank = 100.') : null,
-    on && !String(o.kind || '').includes(', ') ? field('name', 'Item name in titles', rule.name, (result && result.name) || 'From your title',
-      'This kind holds many items, so rival offers are matched by this name in their title.') : null,
+    h('div', { class: 'row-head' }, h('h3', {}, 'Auto price', ask('auto', 'Auto price')),
+      toggle(on, { 'data-do': 'autoToggle', 'data-id': o.id, 'data-title': o.title, 'data-on': on ? '0' : '1', disabled: busy, 'aria-label': `Auto price ${on ? 'on' : 'off'}` })),
+    h('p', { class: 'hint' }, 'Stays one cent under the cheapest seller with real stock, up or down.'),
+    askNote('auto', 'Your server keeps checking, even with this PC off. It never goes under your lowest price, your cost or Eldorado’s $0.05 smallest order, and with no real seller around the price stays. ',
+      'Real stock from says who counts: sellers with less are ignored, because small piles sell out fast. Blank means 100. Press Enter in a box to save it, clear it to remove it.'),
+    on ? field('floor', 'Lowest price', rule.floor, 'Not set') : null,
+    on ? field('big', 'Real stock from', rule.big, result && result.bar ? String(result.bar) : 'Auto') : null,
+    on && !String(o.kind || '').includes(', ') ? [field('name', 'Item name in titles', rule.name, (result && result.name) || 'From your title'),
+      h('p', { class: 'hint' }, 'This kind holds many items, so other offers are matched by this name in their title.')] : null,
     status,
     last ? h('p', { class: 'hint' }, `Last move ${autoUsd(last.from)} to ${autoUsd(last.to)}, ${autoAgo(last.at)} ago.`) : null,
     note);
@@ -884,17 +1037,16 @@ function teamBox(o) {
   if (!data || (!data.members.length && !data.offers.includes(o.id))) return null;
   const on = data.offers.includes(o.id);
   return h('section', { class: 'profit team' },
-    h('label', {}, h('span', {}, 'Ring the team'),
-      h('button', { type: 'button', class: on ? 'solid' : 'line', 'data-do': 'teamToggle', 'data-id': o.id, 'data-on': on ? '0' : '1',
-        'aria-pressed': on ? 'true' : 'false', disabled: state.team.busy }, on ? 'On' : 'Off')),
-    teamNote(o.id) || h('p', { class: 'hint' }, 'Members see this title and the quantity. Whoever takes an order first gets it in Finance.'));
+    h('div', { class: 'row-head' }, h('h3', {}, 'Ring the team'),
+      toggle(on, { 'data-do': 'teamToggle', 'data-id': o.id, 'data-on': on ? '0' : '1', disabled: state.team.busy, 'aria-label': `Ring the team ${on ? 'on' : 'off'}` })),
+    teamNote(o.id) || h('p', { class: 'hint' }, 'Members see the title and the quantity. Whoever takes an order first gets it in Finance.'));
 }
 
 function teamView() {
   const data = teamData();
   const options = [['', 'Nobody, leave to assign'], ...people(false).map(p => [p.id, p.name])];
   return h('div', { class: 'fees-view' },
-    h('section', { class: 'card' },
+    h('section', { class: 'sheet' },
       h('header', {}, h('h3', {}, 'Team'), h('span', {}, 'Who gets the orders each member takes')),
       data.members.length ? h('table', { class: 'mini team-list' },
         h('thead', {}, h('tr', {}, ['Member', 'Person in Finance'].map(t => h('th', { scope: 'col' }, t)))),
@@ -908,15 +1060,13 @@ function teamView() {
       teamNote('')));
 }
 
-// A price per unit for this offer's orders from now on, like 1.10 for guns that sell at 1.20. An order's own price
-// (Finance, order panel) still wins. Saved on Enter; blank counts each order at what the buyer paid.
 function offerEachBox(o) {
   if (!feesOn()) return null;
   const own = offerEach(o.id);
-  return h('label', {}, h('span', {}, 'Price per unit for the fees'),
+  return [h('label', { class: 'pair' }, h('span', {}, 'Price per unit for the fees', ask('each', 'price per unit for the fees')),
     h('input', { class: 'cost', 'data-offer-each': o.id, 'data-key': 'offerEach:' + o.id, value: own == null ? '' : String(own),
-      placeholder: 'Sale price', inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false',
-      title: 'Orders placed from now on are counted at this price per unit when you settle. Earlier orders keep the price they had; change one of those on Finance. Press Enter to save, clear it to go back to the sale price.' }));
+      placeholder: 'Sale price', inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false' })),
+    askNote('each', 'Orders placed from now on count at this price per unit when you settle. Earlier orders keep the price they had; change one of those on Finance. Press Enter to save, clear it to go back to the sale price.')];
 }
 
 function bulkPanel() {
@@ -928,24 +1078,27 @@ function bulkPanel() {
   const example = targets[0];
   const offers = targets.length === 1 ? '1 offer' : `${targets.length} offers`;
   return h('aside', { 'aria-label': 'Change many offers' },
-    h('div', { class: 'head' }, h('div', {}, h('h2', {}, 'Change many'), h('small', {}, `${offers} live in this game`))),
-    games.length > 1 ? h('label', { class: 'field' }, 'Game', choice({ 'data-bulk': 'game' }, games, bulk.game)) : null,
-    h('label', { class: 'field' }, 'Change every price by, in %',
-      h('input', { 'data-bulk': 'percent', value: bulk.percent, inputmode: 'decimal', placeholder: '-5', autocomplete: 'off', spellcheck: 'false' })),
-    valid && example ? h('p', { class: 'insight' }, `${example.title}: ${example.livePrice} to ${fit(example.livePrice * (1 + percent / 100))}`) : null,
-    bulk.ask === 'price'
-      ? h('div', { class: 'acts' },
-        h('button', { type: 'button', class: 'solid', 'data-do': 'bulkPriceYes' }, `Yes, change ${offers}`),
-        h('button', { type: 'button', class: 'line', 'data-do': 'bulkNo' }, 'Cancel'))
-      : h('div', { class: 'acts' }, h('button', { type: 'button', class: 'solid', 'data-do': 'bulkPriceAsk', disabled: !valid || state.bulkBusy }, 'Review price change')),
-    h('label', { class: 'field' }, 'Delivery time on every offer', choice({ 'data-bulk': 'promise' }, PROMISES, bulk.promise)),
-    bulk.ask === 'delivery'
-      ? h('div', { class: 'acts' },
-        h('button', { type: 'button', class: 'solid', 'data-do': 'bulkDeliveryYes' }, `Yes, change ${offers}`),
-        h('button', { type: 'button', class: 'line', 'data-do': 'bulkNo' }, 'Cancel'))
-      : h('div', { class: 'acts' }, h('button', { type: 'button', class: 'line', 'data-do': 'bulkDeliveryAsk', disabled: state.bulkBusy }, 'Review delivery change')),
-    h('p', { class: 'note', role: 'status' }, state.bulkNote),
-    h('button', { type: 'button', class: 'tool', 'data-do': 'bulk' }, 'Close'));
+    h('div', { class: 'aside-body' },
+      h('div', { class: 'aside-head' }, h('div', {}, h('h2', {}, 'Change many'), h('small', {}, `${offers} live in this game`)),
+        h('button', { type: 'button', class: 'x', 'data-do': 'bulk', 'aria-label': 'Close' }, cross())),
+      games.length > 1 ? h('label', { class: 'field' }, 'Game', choice({ 'data-bulk': 'game' }, games, bulk.game)) : null,
+      h('section', {},
+        h('label', { class: 'field' }, 'Change every price by, in %',
+          h('input', { 'data-bulk': 'percent', value: bulk.percent, inputmode: 'decimal', placeholder: '-5', autocomplete: 'off', spellcheck: 'false' })),
+        h('p', { class: 'hint' }, valid && example ? `${example.title}: ${example.livePrice} to ${fit(example.livePrice * (1 + percent / 100))}` : `A minus lowers, a plus raises, up to ${MAX_BULK}%.`),
+        bulk.ask === 'price'
+          ? h('div', { class: 'acts' },
+            h('button', { type: 'button', class: 'solid', 'data-do': 'bulkPriceYes' }, `Yes, change ${offers}`),
+            h('button', { type: 'button', class: 'line', 'data-do': 'bulkNo' }, 'Cancel'))
+          : h('div', { class: 'acts' }, h('button', { type: 'button', class: 'solid', 'data-do': 'bulkPriceAsk', disabled: !valid || state.bulkBusy }, 'Review price change'))),
+      h('section', {},
+        h('label', { class: 'field' }, 'Delivery time on every offer', choice({ 'data-bulk': 'promise' }, PROMISES, bulk.promise)),
+        bulk.ask === 'delivery'
+          ? h('div', { class: 'acts' },
+            h('button', { type: 'button', class: 'solid', 'data-do': 'bulkDeliveryYes' }, `Yes, change ${offers}`),
+            h('button', { type: 'button', class: 'line', 'data-do': 'bulkNo' }, 'Cancel'))
+          : h('div', { class: 'acts' }, h('button', { type: 'button', class: 'line', 'data-do': 'bulkDeliveryAsk', disabled: state.bulkBusy }, 'Review delivery change'))),
+      h('p', { class: 'note', role: 'status' }, state.bulkNote)));
 }
 
 function offersPage() {
@@ -954,21 +1107,41 @@ function offersPage() {
   const list = shown();
   const pick = current(list);
   selected = pick ? pick.id : selected;
-  return [offersBar(), h('div', { class: 'work' },
+  return [offersBar(), h('div', { class: bulk || pick ? 'work' : 'work solo' },
     h('div', { class: 'list' }, offerTable(list, pick)),
     bulk ? bulkPanel() : pick ? panel(pick) : null)];
 }
 
 // ---------- orders ----------
 
+// Berry from ten minutes before the deadline on, the same on every page.
+const DUE_SOON = 600;
+const dueClass = o => o.deadline && o.deadline - Date.now() / 1000 < DUE_SOON ? 'due late' : 'due';
 function dueCell(o) {
   if (o.handover) {
     const minutes = Math.max(0, Math.floor((Date.now() / 1000 - o.handover.delivered) / 60));
-    return h('span', { class: handoverLate(o.handover) ? 'due late' : 'due', title: 'Since you marked it Delivered' }, minutes + ' min ago');
+    return h('span', { class: handoverLate(o.handover) ? 'due late' : 'due' }, minutes + ' min ago');
   }
   if (!o.open) return h('span', { class: 'quiet' }, o.took ? 'took ' + o.took : '');
-  const late = o.deadline && o.deadline < Date.now() / 1000;
-  return h('span', { class: late ? 'due late' : 'due', 'data-due': o.id }, clock(o));
+  return h('span', { class: dueClass(o), 'data-due': o.id }, clock(o));
+}
+
+// To do and Hand over leave out Review, which no open order has; the sort of a column that isn't there is left out too.
+const orderColumns = () => ordersShown === 'all' ? ['due', 'order', 'buyer', 'qty', 'each', 'total', 'state', 'review'] : ['due', 'order', 'buyer', 'qty', 'each', 'total', 'state'];
+const ORDER_HEADS = { due: 'Time left', order: 'Order', buyer: 'Buyer', qty: 'Qty', each: 'Each', total: 'Total', state: 'State', review: 'Review' };
+
+function orderRow(o, pick, cols) {
+  const from = stockFrom(o.id), note = buyerNote(o.buyer), on = !!pick && o.id === pick.id;
+  const cells = {
+    due: () => h('td', {}, dueCell(o)),
+    order: () => h('td', {}, h('div', { class: 'it' }, orderPicture(o), h('div', { class: 'named' }, titled(o.title), from ? h('small', { class: /^Short/.test(from) ? 'fall' : null }, from) : null))),
+    buyer: () => h('td', {}, h('div', { class: 'clip' }, o.buyer), note ? h('small', { class: 'clip' }, note) : null),
+    qty: () => h('td', { class: 'n' }, o.quantity), each: () => h('td', { class: 'n quiet' }, o.each), total: () => h('td', { class: 'n' }, h('b', {}, o.total)),
+    state: () => h('td', {}, o.handover ? h('button', { type: 'button', class: 'go small', 'data-do': 'handoverDone', 'data-id': o.id }, 'Done')
+      : o.state === 'Disputed' ? h('span', { class: 'pill wait' }, 'Disputed') : o.state),
+    review: () => h('td', { class: o.review === 'Negative' ? 'fall' : null }, o.review),
+  };
+  return h('tr', { 'data-key': o.id, 'data-do': 'pickOrder', 'data-order': o.id, tabindex: 0, class: on ? 'on' : null, 'aria-selected': String(on) }, cols.map(c => cells[c]()));
 }
 
 function ordersPage() {
@@ -977,73 +1150,79 @@ function ordersPage() {
   // A confirm armed for one order must never carry over to the next one the panel moves to.
   if ((pick ? pick.id : null) !== pickedOrder) asking = null;
   pickedOrder = pick ? pick.id : null;
+  const cols = orderColumns(), handing = ordersShown === 'handover', word = orderFilter.trim();
+  const blank = word ? empty('look', `No order for “${word}” here`, 'Try Last 30 days, or a shorter word.')
+    : ordersShown === 'open' ? empty('happy', 'Nothing to deliver', 'New orders ring, and land here with their time left.')
+      : handing ? empty('happy', 'Nothing to hand over', 'An order you mark delivered waits here until you press Done.') : empty('look', 'Reading your orders');
   return [
     h('div', { class: 'bar' }, segment('Show orders', [['open', `To do ${openOrders().length}`]]
       .concat(handoverOn() ? [['handover', `Hand over ${handoverOrders().length}`]] : [], [['all', 'Last 30 days']]), ordersShown, 'ordersShown'),
-      h('input', { class: 'filter', id: 'orderFilter', 'data-order-filter': '1', value: orderFilter, placeholder: 'Find an item', title: 'Ctrl+F', 'aria-label': 'Find orders by item', autocomplete: 'off', spellcheck: 'false' })),
-    h('div', { class: 'work' },
-      h('div', { class: 'list' }, list.length ? h('div', { class: 'scroll' }, h('table', { class: 'orders' },
-        h('colgroup', {}, ['due', 'item', 'buyer', 'qty', 'each', 'total', 'state', 'review'].map(c => h('col', { class: 'c-' + c }))),
-        h('thead', {}, h('tr', {}, [ordersShown === 'handover' ? ['due', 'Delivered', 'How long ago you marked it Delivered'] : ['due', 'Time left'], ['order', 'Order'], ['buyer', 'Buyer'], ['qty', 'Qty'], ['each', 'Each', 'What the buyer paid for one unit: the total divided by the quantity'], ['total', 'Total'], ordersShown === 'handover' ? ['state', 'Handed over?'] : ['state', 'State'], ['review', 'Review']]
-          .map(([col, t, tip]) => ordersShown === 'handover' && col === 'state' ? h('th', { scope: 'col' }, t)   // only Done buttons there
-            : sortHead('orders', ORDER_COLS, col, t, { title: tip || null })))),
-        h('tbody', {}, list.map(o => h('tr', {
-          'data-key': o.id, 'data-do': 'pickOrder', 'data-order': o.id, tabindex: 0,
-          class: pick && o.id === pick.id ? 'on' : null, 'aria-selected': String(!!pick && o.id === pick.id),
-        },
-          h('td', {}, dueCell(o)), h('td', {}, h('div', { class: 'it' }, orderPicture(o), h('div', { class: 'ot' }, h('b', { title: o.title }, o.title), stockFrom(o.id) ? h('small', { class: /^Short/.test(stockFrom(o.id)) ? 'from bad' : 'from' }, stockFrom(o.id)) : null))), h('td', {}, o.buyer, buyerNote(o.buyer) ? h('small', { class: 'buyer-tag', title: buyerNote(o.buyer) }, buyerNote(o.buyer)) : null), h('td', {}, o.quantity), h('td', { class: 'each' }, o.each), h('td', {}, o.total),
-          h('td', {}, o.handover ? h('button', { type: 'button', class: 'solid small', 'data-do': 'handoverDone', 'data-id': o.id, title: 'You gave it to the buyer in the game' }, 'Done')
-            : o.state === 'Disputed' ? h('span', { class: 'pill warn' }, 'Disputed') : o.state), h('td', { class: o.review === 'Negative' ? 'bad' : null }, o.review))))))
-        : h('p', { class: 'empty' }, orderFilter.trim() ? `No orders for “${orderFilter.trim()}” here.` : ordersShown === 'open' ? 'Nothing to deliver right now.'
-          : ordersShown === 'handover' ? 'Nothing to hand over. An order you mark Delivered waits here until you press Done.' : 'Reading your orders.')),
+      searchBox({ id: 'orderFilter', 'data-order-filter': '1', value: orderFilter, placeholder: 'Find an item', title: 'Ctrl+F', 'aria-label': 'Find orders by item' })),
+    h('div', { class: pick ? 'work' : 'work solo' },
+      h('div', { class: 'list' }, list.length ? h('div', { class: 'scroll' }, h('table', { class: 'orders' + (cols.includes('review') ? ' full' : '') },
+        h('colgroup', {}, cols.map(c => h('col', { class: 'd-' + c }))),
+        h('thead', {}, h('tr', {}, cols.map(col => handing && col === 'state' ? h('th', { scope: 'col' }, 'Handed over?')   // only Done buttons there
+          : sortHead('orders', ORDER_COLS, col, handing && col === 'due' ? 'Delivered' : ORDER_HEADS[col], ['qty', 'each', 'total'].includes(col) ? { class: 'n' } : null)))),
+        h('tbody', {}, list.map(o => orderRow(o, pick, cols))))) : blank),
       pick ? orderPanel(pick) : null)];
 }
 
+const factList = rows => h('dl', { class: 'facts' }, rows.filter(([, value]) => value).map(([label, value]) => [h('dt', {}, label), h('dd', {}, value)]));
+
+// Top to bottom in the order you work: how long you have, what to hand over, to whom.
 function orderPanel(o) {
   if (o.handover) return handoverPanel(o);
-  const facts = [['Buyer', o.buyer], ['Quantity', o.quantity], ['Give', stockFrom(o.id)], ['Each', o.each], ['Total', o.total], ['Placed', o.placed ? dayOf(o.placed) : ''], ['State', o.state], ['Review', o.review], ['Dispute', o.dispute]];
+  const late = o.deadline && o.deadline < Date.now() / 1000, short = /^Short/.test(stockFrom(o.id));
   return h('aside', { 'aria-label': 'Selected order' },
-    h('div', { class: 'head' }, orderPicture(o), h('div', {}, h('h2', {}, o.title))),
-    h('dl', { class: 'facts' }, facts.concat(askedFacts(o)).filter(([, value]) => value).map(([label, value]) => [h('dt', {}, label), h('dd', {}, value)])),
-    ledger() && o.buyer ? h('label', { class: 'buyer-note' }, h('span', {}, `Your note on ${o.buyer}`),
-      // Keyed by buyer: a note being typed must not move to the next buyer when the panel changes order.
-      h('textarea', { 'data-buyer-note': o.buyer, 'data-key': 'note:' + o.buyer.toLowerCase(), rows: 2, maxlength: 300, placeholder: 'Like: big orders, or slow to reply. Every PC sees it.', spellcheck: 'false' }, buyerNote(o.buyer))) : null,
-    o.state === 'Paid' ? orderActions() : null,
-    h('p', { class: 'note', role: 'status' }, o.note),
-    h('div', { class: 'acts' }, h('button', { type: 'button', class: 'line', 'data-do': 'openOnSite' }, 'Open on Eldorado')));
+    h('div', { class: 'aside-body', 'data-key': 'o' + o.id },
+      h('div', { class: 'aside-head' }, orderPicture(o), h('div', {}, h('h2', {}, o.title), h('small', {}, o.placed ? 'Placed ' + dayOf(o.placed) : ''))),
+      o.open && o.deadline ? h('div', { class: dueClass(o) === 'due late' ? 'left-box late' : 'left-box' }, h('b', { 'data-due': o.id }, clock(o)), h('span', {}, late ? 'past the deadline' : 'left to deliver')) : null,
+      h('div', { class: 'give-box' }, h('span', {}, 'Give'), h('b', {}, `${o.quantity} × ${o.title}`), stockFrom(o.id) ? h('small', { class: short ? 'fall' : null }, stockFrom(o.id)) : null),
+      factList([['Buyer', o.buyer]].concat(askedFacts(o), [['Total', o.total ? h('span', {}, h('b', {}, o.total), o.each ? h('small', {}, ` ${o.each} each`) : null) : ''], ['State', o.state], ['Review', o.review], ['Dispute', o.dispute]])),
+      ledger() && o.buyer ? h('label', { class: 'field' }, `Your note on ${o.buyer}`,
+        // Keyed by buyer: a note being typed must not move to the next buyer when the panel changes order.
+        h('textarea', { 'data-buyer-note': o.buyer, 'data-key': 'note:' + o.buyer.toLowerCase(), rows: 2, maxlength: 300, placeholder: 'Like: big orders, or slow to reply. Every PC sees it.', spellcheck: 'false' }, buyerNote(o.buyer))) : null,
+      o.state === 'Paid' ? h('div', { class: 'fold', 'data-key': 'extend' },
+        h('button', { type: 'button', class: 'fold-head', 'data-do': 'open', 'data-value': 'extend', 'aria-expanded': String(opened.has('extend')) }, ico('right'), 'Need more time?'),
+        opened.has('extend') ? extendForm() : null) : null),
+    h('div', { class: 'aside-foot' }, h('p', { class: 'note', role: 'status', hidden: !o.note }, o.note), orderActions(o)));
 }
 
 function handoverPanel(o) {
   const w = o.handover;
   const minutes = Math.max(0, Math.floor((Date.now() / 1000 - w.delivered) / 60));
   const left = Math.ceil((w.due * 1000 - Date.now()) / 60000);
-  const facts = [['Buyer', o.buyer], ['Quantity', o.quantity], ['Give', stockFrom(o.id)], ['Total', o.total], ['Delivered', minutes + ' min ago'],
-    ['Alarm', handoverLate(w) ? 'Ringing until you press Done' : `In ${left} min if not done`]];
   return h('aside', { 'aria-label': 'Selected order' },
-    h('div', { class: 'head' }, orderPicture(o), h('div', {}, h('h2', {}, o.title))),
-    h('dl', { class: 'facts' }, facts.concat(askedFacts(o)).filter(([, value]) => value).map(([label, value]) => [h('dt', {}, label), h('dd', {}, value)])),
-    h('div', { class: 'acts' }, h('button', { type: 'button', class: 'solid', 'data-do': 'handoverDone', 'data-id': o.id }, 'Done, handed over')),
-    h('p', { class: 'note', role: 'status' }, state.handover.note || ''),
-    h('div', { class: 'acts' }, h('button', { type: 'button', class: 'line', 'data-do': 'openOnSite' }, 'Open on Eldorado')));
+    h('div', { class: 'aside-body', 'data-key': 'h' + o.id },
+      h('div', { class: 'aside-head' }, orderPicture(o), h('div', {}, h('h2', {}, o.title), h('small', {}, `Marked delivered ${minutes} min ago`))),
+      h('p', { class: handoverLate(w) ? 'insight wait' : 'insight' }, handoverLate(w) ? 'The alarm rings until you press Done.' : `If it isn't done in ${left} min, the alarm rings.`),
+      h('div', { class: 'give-box' }, h('span', {}, 'Give'), h('b', {}, `${o.quantity} × ${o.title}`), stockFrom(o.id) ? h('small', {}, stockFrom(o.id)) : null),
+      factList([['Buyer', o.buyer]].concat(askedFacts(o), [['Total', o.total]]))),
+    h('div', { class: 'aside-foot' }, h('p', { class: 'note', role: 'status', hidden: !state.handover.note }, state.handover.note || ''),
+      h('div', { class: 'acts' }, h('button', { type: 'button', class: 'solid', 'data-do': 'handoverDone', 'data-id': o.id }, 'Done, handed over'),
+        h('button', { type: 'button', class: 'line', 'data-do': 'openOnSite' }, 'Open on Eldorado'))));
 }
 
-function orderActions() {
+function orderActions(o) {
+  const site = h('button', { type: 'button', class: 'line', 'data-do': 'openOnSite' }, 'Open on Eldorado');
+  if (o.state !== 'Paid') return h('div', { class: 'acts' }, site);
   if (asking === 'deliver') {
     return h('div', { class: 'acts' },
       h('button', { type: 'button', class: 'solid', 'data-do': 'deliverYes' }, 'Yes, mark delivered'),
       h('button', { type: 'button', class: 'line', 'data-do': 'orderNo' }, 'Cancel'));
   }
-  return [
-    h('div', { class: 'acts' }, h('button', { type: 'button', class: 'solid', 'data-do': 'deliverAsk' }, 'Mark delivered')),
-    h('div', { class: 'extend' },
-      h('label', { class: 'field' }, 'Need more time', choice({ 'data-extend': 'time' }, EXTEND_TIMES, extendTime)),
-      h('label', { class: 'field' }, 'Reason', choice({ 'data-extend': 'reason' }, EXTEND_REASONS, extendReason))),
-    asking === 'extend'
-      ? h('div', { class: 'acts' },
-        h('button', { type: 'button', class: 'solid', 'data-do': 'extendYes' }, 'Yes, extend it'),
-        h('button', { type: 'button', class: 'line', 'data-do': 'orderNo' }, 'Cancel'))
-      : h('div', { class: 'acts' }, h('button', { type: 'button', class: 'line', 'data-do': 'extendAsk' }, 'Extend delivery time')),
-  ];
+  return h('div', { class: 'acts' }, h('button', { type: 'button', class: 'solid', 'data-do': 'deliverAsk' }, 'Mark delivered'), site);
+}
+
+function extendForm() {
+  return [h('div', { class: 'two' },
+    h('label', { class: 'field' }, 'Add', choice({ 'data-extend': 'time' }, EXTEND_TIMES, extendTime)),
+    h('label', { class: 'field' }, 'Reason', choice({ 'data-extend': 'reason' }, EXTEND_REASONS, extendReason))),
+  asking === 'extend'
+    ? h('div', { class: 'acts' },
+      h('button', { type: 'button', class: 'go', 'data-do': 'extendYes' }, 'Yes, extend it'),
+      h('button', { type: 'button', class: 'line', 'data-do': 'orderNo' }, 'Cancel'))
+    : h('div', { class: 'acts' }, h('button', { type: 'button', class: 'line', 'data-do': 'extendAsk' }, 'Extend delivery time'))];
 }
 
 // ---------- sales ----------
@@ -1058,10 +1237,6 @@ function trend(now, before, days) {
   return h('small', { class: change > 0 ? 'rise' : 'fall' }, triangle(change > 0), `${Math.abs(change)}% vs the ${days} days before`);
 }
 
-function stat(label, value, note, main) {
-  return h('div', { class: main ? 'stat main' : 'stat' }, h('span', {}, label), h('b', {}, value), note);
-}
-
 // A round top for the scale, so its labels read as plain numbers.
 function roundUp(top) {
   if (top <= 0) return 1;
@@ -1069,35 +1244,42 @@ function roundUp(top) {
   return Math.ceil(top / step * 2) / 2 * step;
 }
 
-function bars(daily) {
+// Bars for money per day, drawn to a round top. The best day is the resting line of the chart.
+const bestDay = daily => { const best = daily.reduce((a, b) => b.amount > a.amount ? b : a); return `Best day: ${best.day}, ${dollars(best.amount)}`; };
+const tipLine = rest => h('span', { id: 'tip', class: 'tip', role: 'status', 'data-rest': rest }, rest);
+
+function dayPlot(daily) {
   const peak = roundUp(Math.max(...daily.map(d => d.amount)));
-  const best = daily.reduce((a, b) => b.amount > a.amount ? b : a);
-  const bestLine = `Best day: ${best.day}, ${dollars(best.amount)}`;
   const middle = daily[Math.floor(daily.length / 2)];
-  return h('section', { class: 'card chart' },
-    h('header', {}, h('h3', {}, 'Sold per day'), h('span', { id: 'tip', role: 'status', 'data-rest': bestLine }, bestLine)),
-    h('div', { class: 'plot' },
-      h('div', { class: 'scale', 'aria-hidden': 'true' }, [peak, peak / 2, 0].map(v => h('span', {}, '$' + +v.toFixed(2)))),
-      h('div', { class: 'bars', role: 'img', 'aria-label': `Sold per day. ${bestLine}.` },
-        daily.map(d => h('div', { class: 'col', 'data-tip': `${d.day}: ${dollars(d.amount)} from ${d.count === 1 ? '1 sale' : d.count + ' sales'}` },
-          h('i', { 'data-height': Math.min(d.amount / peak * 100, 100) }))))),
-    h('div', { class: 'axis' }, h('span', {}, daily[0].day), h('span', {}, middle.day), h('span', {}, daily[daily.length - 1].day)));
+  return [h('div', { class: 'plot' },
+    h('div', { class: 'scale', 'aria-hidden': 'true' }, [peak, peak / 2, 0].map(v => h('span', {}, '$' + +v.toFixed(2)))),
+    h('div', { class: 'bars', role: 'img', 'aria-label': `Sold per day. ${bestDay(daily)}.` },
+      daily.map(d => h('div', { class: 'col', 'data-tip': `${d.day}: ${dollars(d.amount)} from ${d.count === 1 ? '1 sale' : d.count + ' sales'}` },
+        h('i', { 'data-height': Math.min(d.amount / peak * 100, 100) }))))),
+  h('div', { class: 'axis' }, h('span', {}, daily[0].day), h('span', {}, middle.day), h('span', {}, daily[daily.length - 1].day))];
+}
+
+// The total sits on the chart it sums up, and what you keep of it is said under it.
+function salesChart(sales) {
+  return h('section', { class: 'sheet chart sold' },
+    h('header', {}, fig('Sold', dollars(sales.amount), trend(sales.amount, sales.earlierAmount, sales.days), 'main'), fig('Sales', sales.count, trend(sales.count, sales.earlierCount, sales.days)), tipLine(bestDay(sales.daily))),
+    dayPlot(sales.daily),
+    h('p', { class: 'chart-foot' }, h('b', {}, dollars(sales.net)), ' cleared after ', h('b', {}, dollars(sales.fees)), ' in fees. ',
+      sales.clearingCount ? `${dollars(sales.clearing)} from ${plural(sales.clearingCount, 'order')} is still clearing.` : 'Nothing left to clear.'));
 }
 
 function kinds(sales) {
   const total = sales.amount || 1;
-  return h('section', { class: 'card kinds' },
-    h('header', {}, h('h3', {}, 'Where it came from')),
+  return h('section', { class: 'sheet kinds' }, sheetHead('Where it came from'),
     sales.kinds.map(k => h('div', { class: 'kind', 'data-key': k.name },
-      h('div', {}, h('b', {}, k.name), h('span', {}, dollars(k.amount))),
+      h('div', {}, h('b', {}, k.name), h('b', {}, dollars(k.amount))),
       h('div', { class: 'share' }, h('i', { 'data-width': k.amount / total * 100 })),
       h('small', {}, `${k.count === 1 ? '1 sale' : k.count + ' sales'}, ${Math.round(k.amount / total * 100)}% of sold`))));
 }
 
-// Sales minus Eldorado's fee minus your cost for every unit sold. Blank until the offer has a cost.
 function profitCell(offer, item) {
   const cost = offer ? costOf(offer) : null;
-  if (cost === null) return h('td', { class: 'n quiet i-profit', title: offer ? 'Add a cost in the offer’s panel' : 'Not in your shop now' }, '–');
+  if (cost === null) return h('td', { class: 'n quiet i-profit' }, offer ? 'No cost set' : '-');
   const profit = Number(item.amount) * (1 - feeOf(offer)) - cost * item.units;
   return h('td', { class: 'n i-profit ' + (profit < 0 ? 'loss' : 'gain') }, (profit < 0 ? '−' : '') + inCurrency(Math.abs(profit).toFixed(2), item.currency));
 }
@@ -1115,22 +1297,21 @@ const ITEM_COLS = {
 function itemCard(title, note, items, blank) {
   const table = 'items:' + title;
   const head = (col, label, attrs) => sortHead(table, ITEM_COLS, col, label, attrs);
-  return h('section', { class: 'card items' },
-    h('header', {}, h('h3', {}, title), note ? h('span', {}, note) : null),
+  return h('section', { class: 'sheet items' }, sheetHead(title, note ? h('span', {}, note) : null),
     items.length ? h('table', {},
       h('colgroup', {}, ['item', 'orders', 'amount', 'profit', 'last', 'now'].map(c => h('col', { class: 'i-' + c }))),
       h('thead', {}, h('tr', {}, head('item', 'Item'), head('orders', 'Orders', { class: 'n' }), head('amount', 'Amount', { class: 'n' }),
-        head('profit', 'Profit', { class: 'n i-profit', title: 'After Eldorado’s fee and your cost. Add a cost in the offer’s panel.' }),
+        head('profit', 'Profit', { class: 'n i-profit', title: 'After Eldorado’s fee and your cost' }),
         head('last', 'Last sold', { class: 'n' }), head('now', 'Now', { class: 'n' }))),
       h('tbody', {}, sortRows(table, items, ITEM_COLS).map(item => {
         const offer = state.offers.find(o => o.id === item.offer);
-        return h('tr', { 'data-key': title + item.title, 'data-do': offer ? 'openOffer' : null, 'data-offer': offer ? offer.id : null, class: offer ? 'link' : null },
-          h('td', {}, h('div', { class: 'it' }, offer ? picture(offer, 'thumb') : h('span', { class: 'thumb none' }), h('b', {}, item.title))),
+        return h('tr', { 'data-key': title + item.title, 'data-do': offer ? 'openOffer' : null, 'data-offer': offer ? offer.id : null, tabindex: offer ? 0 : null, class: offer ? 'link' : null },
+          h('td', {}, h('div', { class: 'it' }, offer ? picture(offer, 'thumb') : h('span', { class: 'thumb none' }), h('div', { class: 'named' }, titled(item.title)))),
           h('td', { class: 'n' }, item.orders),
           h('td', { class: 'n' }, inCurrency(item.amount, item.currency)),
           profitCell(offer, item),
           h('td', { class: 'n quiet' }, new Date(item.last).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })),
-          h('td', { class: 'n' }, h('span', { class: item.why ? 'pill warn' : 'pill' }, item.why || 'Live')));
+          h('td', { class: 'n' }, h('span', { class: item.why ? 'pill note' : 'pill up' }, item.why || 'Live')));
       }))) : h('p', { class: 'hint' }, blank));
 }
 
@@ -1138,17 +1319,11 @@ function salesPage() {
   const sales = state.sales;
   const periods = PERIODS.map(days => [String(days), `${days} days`]);
   const bar = h('div', { class: 'bar' }, segment('Period', periods, String(sales.days), 'period'));
-  if (!sales.ready) return [bar, h('p', { class: 'empty' }, 'Reading your sales.')];
-  return [bar, h('div', { class: 'scroll sales' },
-    h('div', { class: 'stats' },
-      stat('Sold', dollars(sales.amount), trend(sales.amount, sales.earlierAmount, sales.days), true),
-      stat('Sales', sales.count, trend(sales.count, sales.earlierCount, sales.days)),
-      stat('Net income cleared', dollars(sales.net), h('small', {}, sales.clearingCount ? `${dollars(sales.clearing)} still clearing, ${sales.clearingCount === 1 ? '1 order' : sales.clearingCount + ' orders'}` : 'Nothing left to clear')),
-      stat('Fees', dollars(sales.fees), h('small', {}, `On ${dollars(sales.cleared)} cleared`))),
-    sales.count ? h('div', { class: 'duo wide' }, bars(sales.daily), kinds(sales)) : h('p', { class: 'empty' }, 'No sales in this period yet.'),
-    h('div', { class: 'duo' },
-      itemCard('Best sellers', `Last ${sales.days} days`, state.best, 'No orders in this period yet.'),
-      itemCard('Worth bringing back', 'Sold in the last 90 days, but gone or nearly out', state.back, 'Everything that sold lately is still on sale.')))];
+  if (!sales.ready) return [bar, empty('look', 'Reading your sales')];
+  return [bar, h('div', { class: 'scroll page-body' },
+    sales.count ? h('div', { class: 'duo wide' }, salesChart(sales), kinds(sales)) : h('section', { class: 'sheet' }, empty('sleep', 'No sales in this period yet', 'Pick a longer period above.')),
+    itemCard('Best sellers', `Last ${sales.days} days`, state.best, 'No orders in this period yet.'),
+    itemCard('Worth bringing back', 'Sold in the last 90 days, but gone or nearly out', state.back, 'Everything that sold lately is still on sale.'))];
 }
 
 // ---------- insights ----------
@@ -1171,8 +1346,7 @@ function hourChart(data) {
   const top = Math.max(peak + peak % 2, 2);
   const busy = busiest(data.hours);
   const rest = data.sold ? `Busiest: ${busy.text}, ${plural(busy.count, 'sale')}` : 'No sales yet';
-  return h('section', { class: 'card chart hours' },
-    h('header', {}, h('h3', {}, 'When buyers buy'), h('span', { id: 'tip', role: 'status', 'data-rest': rest }, rest)),
+  return h('section', { class: 'sheet chart hours' }, sheetHead('When buyers buy', tipLine(rest)),
     h('div', { class: 'plot' },
       h('div', { class: 'scale', 'aria-hidden': 'true' }, [top, top / 2, 0].map(v => h('span', {}, v))),
       h('div', { class: 'bars', role: 'img', 'aria-label': `Orders by hour, your local time. ${rest}.` },
@@ -1185,15 +1359,14 @@ function hourChart(data) {
 
 function moveList(moves) {
   const labels = { fix: 'Fix', price: 'Price', stock: 'Stock', note: 'Note' };
-  return h('section', { class: 'card moves' },
-    h('header', {}, h('h3', {}, 'Worth doing'), h('span', {}, 'Suggestions only. Nothing changes by itself.')),
+  return h('section', { class: 'sheet jobs' }, sheetHead('Worth doing', h('span', {}, 'Suggestions only')),
     moves.length ? moves.map(m => {
       const offer = m.offer && state.offers.find(o => o.id === m.offer);
-      return h('div', { class: 'move-row', 'data-key': m.key },
-        h('span', { class: m.kind === 'fix' ? 'pill warn' : 'pill' }, labels[m.kind]),
-        h('div', {}, h('b', {}, m.title), h('p', {}, m.text)),
-        offer ? h('button', { type: 'button', class: 'tool', 'data-do': 'openOffer', 'data-offer': offer.id }, 'Open offer') : null);
-    }) : h('p', { class: 'hint' }, 'Nothing stands out right now.'));
+      return h('div', { class: 'job', 'data-key': m.key },
+        h('span', { class: m.kind === 'fix' ? 'pill wrong' : 'pill' }, labels[m.kind]),
+        h('div', { class: 'named' }, h('b', {}, shortIn(m.title)), h('small', {}, shortIn(m.text))),
+        offer ? h('button', { type: 'button', class: 'line small', 'data-do': 'openOffer', 'data-offer': offer.id }, 'Open offer') : null);
+    }) : empty('happy', 'Nothing stands out right now'));
 }
 
 // Most sales sorts by how many sales the top offer had, the number that names the column.
@@ -1210,30 +1383,29 @@ const MARKET_COLS = {
 function marketCard(market) {
   const all = market.rows || [];
   const rows = marketShown === 'missing' ? all.filter(r => !r.offer) : all;
-  const label = market.sweeps ? `Watching since ${market.since}, ${plural(market.sweeps, 'check')}, the top ${market.seen.toLocaleString('en-US')} of ${market.total.toLocaleString('en-US')} offers` : '';
+  const label = market.sweeps ? `Watching since ${market.since}, ${plural(market.sweeps, 'check')}, the top ${market.seen.toLocaleString('en-US')} of ${market.total.toLocaleString('en-US')} offers.` : '';
   const blank = !market.sweeps ? 'The public listing is checked every 30 minutes. The first numbers need two checks.'
     : marketShown === 'missing' && all.length ? 'Everything moving right now is already in your shop.' : 'No stock has moved yet. Give it a few hours.';
-  return h('section', { class: 'card items market' },
-    h('header', {}, h('h3', {}, 'Selling on the market'), h('span', {}, market.early ? h('b', { class: 'pill' }, 'Early') : null, ' ', label)),
-    h('div', { class: 'market-bar' },
-      segment('Show items', [['missing', 'Not in your shop'], ['all', 'Everything']], marketShown, 'marketShown'),
-      h('p', { class: 'hint' }, 'Estimate from rival stock falls, 7 days')),
+  return h('section', { class: 'sheet items market' },
+    sheetHead('Selling on the market', ask('market', 'selling on the market'), market.early ? h('span', { class: 'pill note' }, 'Early numbers') : null,
+      h('div', { class: 'end' }, segment('Show items', [['missing', 'Not in your shop'], ['all', 'Everything']], marketShown, 'marketShown'))),
+    askNote('market', 'An estimate for the last 7 days: when a rival’s stock falls, that counts as a sale. Typical sale is the middle price of the sales seen, one vote per sale. Most sales is the offer that sold the most, and a click opens it on Eldorado. ', label),
     rows.length ? h('table', {},
       h('colgroup', {}, ['item', 'sellers', 'falls', 'low', 'sold', 'top', 'yours'].map(c => h('col', { class: 'm-' + c }))),
       h('thead', {}, h('tr', {}, sortHead('market', MARKET_COLS, 'item', 'Item'),
-        [['sellers', 'Sellers moving'], ['falls', 'Stock falls'], ['low', 'Cheapest now', 'The lowest price listed right now'], ['sold', 'Typical sale', 'The middle price of the sales seen, one vote per sale'], ['top', 'Most sales', 'The offer with the most sales seen. Click to open it on Eldorado']]
-          .map(([col, t, tip]) => sortHead('market', MARKET_COLS, col, t, { class: 'n', title: tip || null })),
+        [['sellers', 'Sellers moving'], ['falls', 'Stock falls'], ['low', 'Cheapest now'], ['sold', 'Typical sale'], ['top', 'Most sales']]
+          .map(([col, t]) => sortHead('market', MARKET_COLS, col, t, { class: 'n' })),
         sortHead('market', MARKET_COLS, 'yours', 'You', { class: 'n' }))),
-      h('tbody', {}, sortRows('market', rows, MARKET_COLS).map(r => h('tr', { 'data-key': r.key, 'data-do': r.offer ? 'openOffer' : null, 'data-offer': r.offer || null, class: r.offer ? 'link' : null },
-        h('td', {}, h('div', { class: 'it' }, r.picture ? h('img', { class: 'thumb', src: r.picture, alt: '', draggable: 'false' }) : h('span', { class: 'thumb none' }), h('div', { class: 'named' }, h('b', {}, r.name), r.kind || r.per > 1 ? h('small', {}, [r.kind, r.per > 1 ? `prices for ${r.per}` : ''].filter(Boolean).join(', ')) : null))),
+      h('tbody', {}, sortRows('market', rows, MARKET_COLS).map(r => h('tr', { 'data-key': r.key, 'data-do': r.offer ? 'openOffer' : null, 'data-offer': r.offer || null, tabindex: r.offer ? 0 : null, class: r.offer ? 'link' : null },
+        h('td', {}, h('div', { class: 'it' }, webPicture(r.picture), h('div', { class: 'named' }, h('b', {}, r.name), r.kind || r.per > 1 ? h('small', {}, [r.kind, r.per > 1 ? `prices for ${r.per}` : ''].filter(Boolean).join(', ')) : null))),
         h('td', { class: 'n' }, r.movers), h('td', { class: 'n' }, r.drops),
         h('td', { class: 'n' }, r.low ? '$' + r.low : h('span', { class: 'quiet' }, 'Next check')),
         h('td', { class: 'n' }, r.soldAt ? '$' + r.soldAt : h('span', { class: 'quiet' }, 'Not yet')),
         h('td', { class: 'n' }, r.topLink
-          ? h('button', { type: 'button', class: 'seller', 'data-do': 'openTop', 'data-url': r.topLink, title: `${r.topSeller}: ${plural(r.topSales, 'sale')} seen at $${r.topPrice}` },
+          ? h('button', { type: 'button', class: 'seller', 'data-do': 'openTop', 'data-url': r.topLink, 'aria-label': `Open the best seller's offer: ${r.topSeller}, ${plural(r.topSales, 'sale')} seen at $${r.topPrice}` },
             h('span', {}, '$' + r.topPrice), h('small', {}, `${r.topSeller}, ${r.topSales}`))
           : h('span', { class: 'quiet' }, 'Not yet')),
-        h('td', { class: 'n' }, r.offer ? h('span', { class: r.above ? 'above' : null, title: r.above ? 'Above the price these sales happened at' : null }, '$' + r.yours) : h('span', { class: 'pill' }, 'Not listed')))))) : h('p', { class: 'hint' }, blank));
+        h('td', { class: 'n' }, r.offer ? h('span', {}, '$' + r.yours, r.above ? h('small', { class: 'fall' }, 'above the sales') : null) : h('span', { class: 'quiet' }, 'Not listed')))))) : h('p', { class: 'hint' }, blank));
 }
 
 // Price change sorts by the percent moved, Orders by the orders after it, Result by after minus before.
@@ -1247,21 +1419,21 @@ const CHANGE_COLS = {
 
 // Each price change against the orders before and after it, said as a plain result.
 function changeCard(changes) {
-  const verdict = c => c.early ? ['quiet', 'Too soon'] : c.soldAfter > c.soldBefore ? ['up', 'Helped'] : c.soldAfter < c.soldBefore ? ['warn', 'Fewer orders'] : ['', 'No change'];
+  const verdict = c => c.early ? ['', 'Too soon'] : c.soldAfter > c.soldBefore ? ['up', 'Helped'] : c.soldAfter < c.soldBefore ? ['wrong', 'Fewer orders'] : ['', 'No change'];
   const days = c => Math.max(1, c.daysAfter);
-  return h('section', { class: 'card items changes' },
-    h('header', {}, h('h3', {}, 'Did your price changes help?'), h('span', {}, 'Orders before and after each change')),
-    h('p', { class: 'hint' }, 'Each row counts an offer’s orders in the days before a price change and the same number of days after it, up to a week. Other things move sales too, so take it as a hint.'),
+  return h('section', { class: 'sheet items changes' },
+    sheetHead('Did your price changes help?', ask('changes', 'price changes')),
+    askNote('changes', 'Each row counts an offer’s orders in the days before a price change and the same number of days after it, up to a week. Other things move sales too, so take it as a hint.'),
     changes.length ? h('table', {},
       h('colgroup', {}, ['item', 'price', 'orders', 'place', 'verdict'].map(c => h('col', { class: 'p-' + c }))),
       h('thead', {}, h('tr', {}, [['item', 'Item'], ['price', 'Price change'], ['orders', 'Orders'], ['place', 'Site place'], ['result', 'Result']].map(([col, t]) => sortHead('changes', CHANGE_COLS, col, t)))),
       h('tbody', {}, sortRows('changes', changes, CHANGE_COLS).map(c => {
         const [tone, word] = verdict(c);
-        return h('tr', { 'data-key': c.key, 'data-do': 'openOffer', 'data-offer': c.offer, class: 'link' },
-          h('td', {}, h('b', {}, c.title)),
-          h('td', {}, h('span', { class: 'change' }, triangle(c.up), `${c.from} → ${c.to}`), h('small', { class: 'quiet' }, `on ${c.day}`)),
+        return h('tr', { 'data-key': c.key, 'data-do': 'openOffer', 'data-offer': c.offer, tabindex: 0, class: 'link' },
+          h('td', {}, h('div', { class: 'named' }, titled(c.title))),
+          h('td', {}, h('span', { class: 'change' }, triangle(c.up), `${c.from} → ${c.to}`), h('small', {}, `on ${c.day}`)),
           h('td', {}, c.early ? h('span', { class: 'quiet' }, `Only ${plural(c.daysAfter, 'day')} since`)
-            : h('span', {}, `${plural(c.soldBefore, 'order')} in the ${plural(days(c), 'day')} before, ${c.soldAfter} after`)),
+            : h('span', {}, `${c.soldBefore} before, ${c.soldAfter} after`, h('small', {}, `${plural(days(c), 'day')} each side`))),
           h('td', { class: 'quiet' }, c.placeBefore && c.placeNow ? `#${c.placeBefore} → #${c.placeNow}` : 'Not read yet'),
           h('td', {}, h('span', { class: ('pill ' + tone).trim() }, word)));
       }))) : h('p', { class: 'hint' }, 'A daily record of each offer is kept from now on. Change a price and its result shows up here after a few days.'));
@@ -1269,14 +1441,13 @@ function changeCard(changes) {
 
 function insightsPage() {
   const data = state.insights;
-  if (!data) return h('p', { class: 'empty' }, 'Reading your orders.');
-  const small = text => h('small', {}, text);
-  return h('div', { class: 'scroll sales insights' },
-    h('div', { class: 'stats' },
-      stat('Lost to late delivery', dollars(data.lostAmount), small(data.lostCount ? `${plural(data.lostCount, 'order')} in ${data.days} days` : `None in ${data.days} days`), data.lostCount > 0),
-      stat('Typical delivery', data.typical || 'None yet', small(data.promise ? `You promise ${data.promise}, ${plural(data.over, 'order')} ran over` : 'No deliveries yet')),
-      stat('Repeat buyers', `${data.again} of ${data.buyers}`, small('Bought from you more than once')),
-      stat('Reviews', `${data.good} good`, small(`${data.bad} bad, ${data.unreviewed} sales without one`))),
+  if (!data) return empty('look', 'Reading your orders');
+  return h('div', { class: 'scroll page-body' },
+    brief(
+      data.lostCount ? ['Late delivery cost you ', h('b', { class: 'fall' }, dollars(data.lostAmount)), ` on ${plural(data.lostCount, 'order')} in ${data.days} days. `] : [`No order was lost to late delivery in ${data.days} days. `],
+      data.typical ? ['You usually deliver in ', h('b', {}, data.typical), data.promise ? ` and promise ${data.promise}; ${plural(data.over, 'order')} ran over. ` : '. '] : null,
+      [h('b', {}, `${data.again} of ${data.buyers}`), ' buyers came back. '],
+      [h('b', {}, `${data.good} good`), ` and ${data.bad} bad reviews, ${plural(data.unreviewed, 'sale')} without one.`]),
     h('div', { class: 'duo' }, moveList(data.moves), hourChart(data)),
     marketCard(data.market),
     changeCard(data.changes));
@@ -1286,53 +1457,88 @@ function insightsPage() {
 
 const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
 
-// One screen that answers "what needs me, how am I doing, where is money left on the table".
+const webPicture = src => src ? h('img', { class: 'thumb', src, alt: '', draggable: 'false' }) : h('span', { class: 'thumb none' });
+
+// Two questions: what do I do now, and what changed. The first is a list of jobs, the second the shelf; money and
+// the market come under them.
 function homePage() {
-  const now = Date.now();
-  const sold = state.orders.filter(o => o.sale);
-  const today = sold.filter(o => sameDay(o.placed, now));
-  const yesterday = sold.filter(o => sameDay(o.placed, now - 864e5));
-  const sum = list => list.reduce((a, o) => a + (o.amount || 0), 0);
-  const live = state.offers.filter(isLive);
-  const front = live.filter(onPageOne).length;
-  const owed = ledger() ? (ledger().summary || []).reduce((a, s) => a + Math.max(0, s.balance), 0) : null;
-  const open = openOrders();
-  const change = yesterday.length ? Math.round((sum(today) - sum(yesterday)) / Math.max(sum(yesterday), 0.01) * 100) : null;
-  const small = text => h('small', {}, text);
-  return h('div', { class: 'scroll sales home' },
-    h('div', { class: 'stats' },
-      stat('Sold today', dollars(sum(today)), change === null ? small(`${plural(today.length, 'order')}, none yesterday`)
-        : h('small', { class: change >= 0 ? 'rise' : 'fall' }, triangle(change >= 0), `${Math.abs(change)}% vs yesterday, ${plural(today.length, 'order')}`), true),
-      stat('To deliver', open.length, small(open.length ? 'Waiting for you' : 'Nothing waiting')),
-      stat('On page 1', `${front} of ${live.length}`, small('Live offers')),
-      owed === null ? stat('Live offers', live.length, small(`${state.offers.filter(isClosed).length} closed, ${state.offers.filter(o => o.stateText === 'Paused').length} paused`))
-        : stat('You owe', dollars(owed), small('Finance balance'))),
-    h('div', { class: 'duo home-top' }, doNow(open), opportunities()),
-    h('div', { class: 'duo' },
-      state.sales.ready && state.sales.daily ? bars(state.sales.daily.slice(-14)) : h('section', { class: 'card' }, h('p', { class: 'hint' }, 'Reading your sales.')),
-      moversCard()));
+  return h('div', { class: 'scroll page-body today' }, doNow(openOrders()), shelf(), till(), opportunities(), moversCard());
 }
 
-// Everything that costs money if it waits, most urgent first.
+// The offers as they stand on the site: each picture in the bay of the page buyers find it on, in its real order.
+const BAYS = [[1, 'Page 1'], [2, 'Page 2'], [5, 'Pages 3 to 5'], [Infinity, 'Page 6 and on']];
+const BAY_ROOM = 9;
+const sitePageOf = o => Math.floor((o.site - 1) / pageOf(o)) + 1;
+
+function shelf() {
+  const placed = state.offers.filter(o => isLive(o) && o.site !== null).sort((a, b) => a.site - b.site);
+  const moved = placed.filter(o => o.move).sort((a, b) => (a.move < 0 ? 0 : 1) - (b.move < 0 ? 0 : 1) || Math.abs(b.move) - Math.abs(a.move));
+  const down = moved.filter(o => o.move < 0).length, up = moved.length - down;
+  const said = !placed.length ? '' : !moved.length ? 'Nothing moved since the last check.'
+    : [down ? `${down} slipped` : '', up ? `${up} climbed` : ''].filter(Boolean).join(', ') + ' since the last check.';
+  const words = o => `${o.title}, place ${o.site}${o.move ? `, ${o.move < 0 ? 'slipped' : 'climbed'} ${Math.abs(o.move)}` : ''}`;
+  let from = 0;
+  return h('section', { class: 'sheet shelf' }, sheetHead('Your shelf', said ? h('span', {}, said) : null),
+    placed.length ? h('div', { class: 'bays' }, BAYS.map(([last, name]) => {
+      const here = placed.filter(o => sitePageOf(o) > from && sitePageOf(o) <= last);
+      from = last;
+      const seen = here.length > BAY_ROOM ? here.slice(0, BAY_ROOM - 1) : here;
+      return h('div', { class: 'bay', 'data-key': name },
+        h('h3', {}, name, h('small', {}, here.length || 'empty')),
+        h('div', { class: 'stand' }, seen.map(o => h('button', {
+          type: 'button', class: 'standing' + (o.move < 0 ? ' down' : o.move > 0 ? ' up' : ''), 'data-key': o.id, 'data-do': 'openOffer', 'data-offer': o.id, 'aria-label': words(o), title: words(o),
+        }, picture(o, 'thumb'), h('span', { 'data-flip': String(o.site) }, o.move ? triangle(o.move > 0) : null, o.site))),
+        here.length > seen.length ? h('button', { type: 'button', class: 'standing more', 'data-key': 'more', 'data-do': 'tab', 'data-value': 'offers' }, `+${here.length - seen.length}`) : null));
+    })) : state.checked ? empty('sleep', 'No live offers on the shelf', 'Put an offer on sale and it stands here at its real place.') : empty('look', 'Finding your offers on the site'),
+    moved.length ? h('div', { class: 'moved' }, moved.slice(0, 4).map(o => h('button', { type: 'button', class: 'plain', 'data-key': 'mv' + o.id, 'data-do': 'openOffer', 'data-offer': o.id },
+      h('b', { title: o.title }, nameOf(o.title)), h('span', { class: o.move < 0 ? 'over' : 'rise' }, triangle(o.move > 0), `${o.move < 0 ? 'down' : 'up'} ${Math.abs(o.move)}, now #${o.site}`)))) : null);
+}
+
+// Money in one strip: today against yesterday, what you owe, and two weeks of days.
+function till() {
+  const now = Date.now();
+  const sold = state.orders.filter(o => o.sale);
+  const today = sold.filter(o => sameDay(o.placed, now)), yesterday = sold.filter(o => sameDay(o.placed, now - 864e5));
+  const sum = list => list.reduce((a, o) => a + (o.amount || 0), 0);
+  const live = state.offers.filter(isLive);
+  const owed = ledger() ? (ledger().summary || []).reduce((a, s) => a + Math.max(0, s.balance), 0) : null;
+  const change = yesterday.length ? Math.round((sum(today) - sum(yesterday)) / Math.max(sum(yesterday), 0.01) * 100) : null;
+  const small = text => h('small', {}, text);
+  const daily = state.sales.ready && state.sales.daily && state.sales.daily.length ? state.sales.daily.slice(-14) : null;
+  return h('section', { class: 'sheet till' },
+    h('div', { class: 'figs' },
+      fig('Sold today', dollars(sum(today)), change === null ? small(`${plural(today.length, 'order')}, none yesterday`)
+        : h('small', { class: change >= 0 ? 'rise' : 'fall' }, triangle(change >= 0), `${Math.abs(change)}% vs yesterday, ${plural(today.length, 'order')}`), 'main'),
+      fig('On page 1', `${live.filter(onPageOne).length} of ${live.length}`, small('live offers')),
+      owed === null ? fig('Live offers', live.length, small(`${state.offers.filter(isClosed).length} closed, ${state.offers.filter(o => o.stateText === 'Paused').length} paused`))
+        : fig('You owe', dollars(owed), h('button', { type: 'button', class: 'link', 'data-do': 'tab', 'data-value': 'finance' }, 'Open Finance'))),
+    h('div', { class: 'chart' }, daily ? [sheetHead('Last 14 days', tipLine(bestDay(daily))), dayPlot(daily)] : h('p', { class: 'hint' }, 'Reading your sales.')));
+}
+
+// Everything that costs money if it waits, most urgent first. The first job has the one yellow button.
+const JOBS_SHOWN = 6;
 function doNow(open) {
-  const rows = [];
-  const add = (key, kind, title, text, attrs, button) => rows.push(h('div', { class: 'move-row', 'data-key': key },
-    h('span', { class: kind === 'fix' ? 'pill warn' : 'pill' }, { fix: 'Now', stock: 'Stock', price: 'Price' }[kind]),
-    h('div', {}, h('b', {}, title), h('p', {}, text)),
-    button ? h('button', Object.assign({ type: 'button', class: 'tool' }, attrs), button) : null));
-  for (const o of open.slice(0, 4)) {
-    add('o' + o.id, 'fix', o.title, `${o.buyer}, ${o.quantity} for ${o.total}${o.deadline ? ', ' + clock(o) + ' left' : ''}`, { 'data-do': 'tab', 'data-value': 'orders' }, 'Deliver');
+  const jobs = [];
+  const add = (key, tone, pic, title, text, attrs, button) => jobs.push({ key, tone, pic, title, text, attrs, button });
+  for (const o of open) {
+    // A dispute is settled on the site first, so nothing here says to hand the goods over.
+    const dispute = o.state === 'Disputed';
+    add('o' + o.id, 'wait', orderPicture(o), dispute ? `Dispute on ${nameOf(o.title)}` : nameOf(o.title), [`${o.quantity} for ${o.total}, ${o.buyer}`, o.deadline && !dispute ? h('b', { class: dueClass(o), 'data-due': o.id }, clock(o)) : null], { 'data-do': 'openOrderHere', 'data-order': o.id }, dispute ? 'Open' : 'Deliver');
   }
-  for (const o of state.offers.filter(x => x.unsaved).slice(0, 3)) add('u' + o.id, 'fix', `${o.title}: not on Eldorado`, o.unsaved, { 'data-do': 'openOffer', 'data-offer': o.id }, 'Open');
-  const empty = state.offers.filter(o => isLive(o) && Number(o.stockDraft) === 0).sort((a, b) => b.sold - a.sold);
-  for (const o of empty.slice(0, 3)) add('e' + o.id, 'stock', `${o.title} is out of stock`, o.sold ? `${plural(o.sold, 'sale')} in 30 days` : 'No stock', { 'data-do': 'openOffer', 'data-offer': o.id }, 'Restock');
+  for (const o of handoverOrders().filter(x => handoverLate(x.handover))) add('h' + o.id, 'wait', orderPicture(o), `Hand over ${nameOf(o.title)}`, `To ${o.buyer}, then press Done`, { 'data-do': 'handoverView' }, 'Open');
+  for (const o of state.offers.filter(x => x.unsaved)) add('u' + o.id, 'wrong', picture(o, 'thumb'), `${nameOf(o.title)}: not on Eldorado`, o.unsaved, { 'data-do': 'openOffer', 'data-offer': o.id }, 'Open');
+  const none = state.offers.filter(o => isLive(o) && Number(o.stockDraft) === 0).sort((a, b) => b.sold - a.sold);
+  for (const o of none) add('e' + o.id, '', picture(o, 'thumb'), `${nameOf(o.title)} is out of stock`, o.sold ? `${plural(o.sold, 'sale')} in 30 days` : 'No sales in 30 days', { 'data-do': 'openOffer', 'data-offer': o.id }, 'Restock');
   // Days left at the 30-day pace. Currency stock counts another unit than its orders, so it stays out.
   const low = state.offers.filter(o => isLive(o) && o.kind !== 'Currency' && o.sold >= 2 && Number(o.stockDraft) > 0)
     .map(o => ({ o, days: Number(o.stockDraft) / (o.sold / 30) })).filter(x => x.days < 5).sort((a, b) => a.days - b.days);
-  for (const { o, days } of low.slice(0, 3)) add('l' + o.id, 'stock', `${o.title}: ${o.stockDraft} left`, `About ${Math.max(1, Math.round(days))} ${Math.round(days) <= 1 ? 'day' : 'days'} at this pace`, { 'data-do': 'openOffer', 'data-offer': o.id }, 'Restock');
-  return h('section', { class: 'card moves' },
-    h('header', {}, h('h3', {}, 'Do now'), h('span', {}, rows.length ? plural(rows.length, 'thing') : '')),
-    rows.length ? rows : h('p', { class: 'hint' }, 'Nothing waiting.'));
+  for (const { o, days } of low) add('l' + o.id, '', picture(o, 'thumb'), `${nameOf(o.title)}: ${o.stockDraft} left`, `Lasts about ${Math.max(1, Math.round(days))} ${Math.round(days) <= 1 ? 'day' : 'days'} at this pace`, { 'data-do': 'openOffer', 'data-offer': o.id }, 'Restock');
+  const first = !!(jobs[0] && jobs[0].tone);
+  return h('section', { class: 'sheet jobs now' }, sheetHead('Do now', jobs.length ? h('span', { class: 'count' }, jobs.length) : null),
+    jobs.length ? jobs.slice(0, JOBS_SHOWN).map((j, i) => h('div', { class: ('job ' + j.tone).trim(), 'data-key': j.key }, j.pic,
+      h('div', { class: 'named' }, h('b', {}, j.title), h('small', {}, j.text)),
+      h('button', Object.assign({ type: 'button', class: i === 0 && first ? 'solid' : 'line small', 'aria-label': `${j.button}: ${j.title}` }, j.attrs), j.button))) : empty('happy', 'All done', 'Orders to deliver, empty offers and changes that failed show up here.'),
+    jobs.length > JOBS_SHOWN ? h('p', { class: 'hint' }, `And ${jobs.length - JOBS_SHOWN} more, on Orders and Offers.`) : null);
 }
 
 // Offers priced away from where sales happen. Below the range leaves money behind, above it loses buyers.
@@ -1341,35 +1547,27 @@ function opportunities() {
     .filter(x => x.p && (x.p.verdict === 'low' || x.p.verdict === 'high') && x.p.suggest)
     .map(x => Object.assign(x, { gain: (x.p.suggest - x.o.livePrice) * Math.max(x.o.sold, 1) }))
     .sort((a, b) => Math.abs(b.gain) - Math.abs(a.gain)).slice(0, 6);
-  return h('section', { class: 'card moves' },
-    h('header', {}, h('h3', {}, 'Price checks'), h('span', {}, 'vs this week’s sales')),
-    list.length ? list.map(({ o, p }) => h('div', { class: 'move-row', 'data-key': 'p' + o.id, 'data-id': o.id },
-      h('span', { class: p.verdict === 'low' ? 'pill up' : 'pill warn' }, p.verdict === 'low' ? 'Raise' : 'High'),
-      h('div', {}, h('b', {}, o.title), h('p', {}, `You ${fit(o.livePrice)} · sales ${fit(p.from)}–${fit(p.to)}`,
-        overBest(o, p.suggest) ? h('span', { class: 'over', title: `${fit(p.suggest)} is above every price you have sold this at in 30 days` }, ` · your highest sale ${fit(bestOf(o))}`) : null)),
+  const open = o => h('button', { type: 'button', class: 'line small', 'data-do': 'openOffer', 'data-offer': o.id }, 'Open');
+  return h('section', { class: 'sheet jobs' }, sheetHead('Price checks', h('span', {}, 'against this week’s sales')),
+    list.length ? list.map(({ o, p }) => h('div', { class: 'job', 'data-key': 'p' + o.id, 'data-id': o.id }, picture(o, 'thumb'),
+      h('div', { class: 'named' }, h('b', { title: o.title }, nameOf(o.title)), h('small', {}, `${p.verdict === 'low' ? 'Too low' : 'Too high'}: you ${fit(o.livePrice)}, sales ${fit(p.from)} to ${fit(p.to)}`),
+        belowCost(o, p.suggest) ? h('small', { class: 'fall' }, `${fit(p.suggest)} is below your cost`) : overBest(o, p.suggest) ? h('small', { class: 'over' }, `Your highest sale was ${fit(bestOf(o))}`) : null),
       h('div', { class: 'acts' },
-        // One click from Home would reprice a live offer, so Set asks once more before it sends.
-        belowCost(o, p.suggest)
-          ? [h('span', { class: 'quiet', title: `${fit(p.suggest)} is below what one unit costs you` }, 'Below your cost'),
-             h('button', { type: 'button', class: 'tool', 'data-do': 'openOffer', 'data-offer': o.id }, 'Open')]
+        // One click from here would reprice a live offer, so Set asks once more before it sends.
+        belowCost(o, p.suggest) ? open(o)
           : settingPrice === String(o.id)
-          ? [h('button', { type: 'button', class: 'solid', 'data-do': 'useSuggested', 'data-value': String(p.suggest) }, 'Send ' + fit(p.suggest)),
-             h('button', { type: 'button', class: 'tool', 'data-do': 'setNo' }, 'Cancel')]
-          : [h('button', { type: 'button', class: 'tool', 'data-do': 'setAsk', 'data-value': o.id }, 'Set ' + fit(p.suggest)),
-             h('button', { type: 'button', class: 'tool', 'data-do': 'openOffer', 'data-offer': o.id }, 'Open')])))
-      : h('p', { class: 'hint' }, Object.keys(state.pricing || {}).length
-        ? 'All prices are in range.'
-        : 'Waiting for market data.'));
+          ? [h('button', { type: 'button', class: 'go small', 'data-do': 'useSuggested', 'data-value': String(p.suggest) }, 'Send ' + fit(p.suggest)),
+             h('button', { type: 'button', class: 'line small', 'data-do': 'setNo' }, 'Cancel')]
+          : [h('button', { type: 'button', class: 'line small', 'data-do': 'setAsk', 'data-value': o.id }, 'Set ' + fit(p.suggest)), open(o)])))
+      : Object.keys(state.pricing || {}).length ? empty('happy', 'All prices are in range') : h('p', { class: 'hint' }, 'Waiting for market data.'));
 }
 
 function moversCard() {
   const rows = ((state.insights && state.insights.market && state.insights.market.rows) || []).filter(r => !r.offer).slice(0, 6);
-  return h('section', { class: 'card moves' },
-    h('header', {}, h('h3', {}, 'Selling, not in your shop'), h('span', {}, '7 days')),
-    rows.length ? rows.map(r => h('div', { class: 'move-row mover', 'data-key': 'm' + r.key },
-      r.picture ? h('img', { class: 'thumb', src: r.picture, alt: '', draggable: 'false' }) : h('span', { class: 'thumb none' }),
-      h('div', {}, h('b', {}, r.name), h('p', {}, `${plural(r.drops, 'sale')}${r.soldAt ? ' · ' + r.soldAt : ''}`)),
-      r.topLink ? h('button', { type: 'button', class: 'tool', 'data-do': 'openTop', 'data-url': r.topLink }, 'See offer') : null))
+  return h('section', { class: 'sheet jobs' }, sheetHead('Selling, not in your shop', h('span', {}, 'last 7 days')),
+    rows.length ? rows.map(r => h('div', { class: 'job', 'data-key': 'm' + r.key }, webPicture(r.picture),
+      h('div', { class: 'named' }, h('b', {}, r.name), h('small', {}, `${plural(r.drops, 'sale')}${r.soldAt ? ', typically $' + r.soldAt : ''}`)),
+      r.topLink ? h('button', { type: 'button', class: 'line small', 'data-do': 'openTop', 'data-url': r.topLink }, 'See offer') : null))
       : h('p', { class: 'hint' }, 'Waiting for market data.'));
 }
 
@@ -1378,11 +1576,10 @@ function moversCard() {
 const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 const shortDay = stamp => new Date(stamp).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 
-// Seven rows of 24 cells. Darker means more orders in that hour, so quiet nights and busy evenings show at a glance.
+// Seven rows of 24 cells. Stronger means more orders in that hour, so quiet nights and busy evenings show at a glance.
 function heatmap(grid) {
   const peak = Math.max(1, ...grid.flat());
-  return h('section', { class: 'card heat' },
-    h('header', {}, h('h3', {}, 'When orders come in'), h('span', { id: 'tip', role: 'status', 'data-rest': 'Local time' }, 'Local time')),
+  return h('section', { class: 'sheet heat' }, sheetHead('When orders come in', tipLine('Your local time')),
     h('div', { class: 'heat-grid', role: 'img', 'aria-label': 'Orders by weekday and hour' },
       h('span', {}), [0, 3, 6, 9, 12, 15, 18, 21].map(hour => h('span', { class: 'heat-hour' }, String(hour).padStart(2, '0'))),
       grid.map((row, d) => [
@@ -1407,39 +1604,34 @@ const BUYER_COLS = {
 
 function buyerTable(title, note, list, blank) {
   const table = 'buyers:' + title;
-  return h('section', { class: 'card items buyers' },
-    h('header', {}, h('h3', {}, title), note ? h('span', {}, note) : null),
+  return h('section', { class: 'sheet items buyers' }, sheetHead(title, note ? h('span', {}, note) : null),
     list.length ? h('table', {},
+      h('colgroup', {}, ['buyer', 'orders', 'spent', 'every', 'last', 'buys'].map(c => h('col', { class: 'b-' + c }))),
       h('thead', {}, h('tr', {}, sortHead(table, BUYER_COLS, 'buyer', 'Buyer'),
         [['orders', 'Orders'], ['spent', 'Spent'], ['every', 'Buys every'], ['last', 'Last']].map(([col, t]) => sortHead(table, BUYER_COLS, col, t, { class: 'n' })),
         sortHead(table, BUYER_COLS, 'buys', 'Buys'))),
       h('tbody', {}, sortRows(table, list, BUYER_COLS).map(b => h('tr', { 'data-key': title + b.name },
-        h('td', {}, h('b', {}, b.name), buyerNote(b.name) ? h('small', { class: 'buyer-tag', title: buyerNote(b.name) }, buyerNote(b.name)) : null, b.problems.length ? h('div', { class: 'tags' }, b.problems.map(p => h('span', { class: 'pill warn' }, p))) : null),
+        h('td', {}, h('b', {}, b.name), buyerNote(b.name) ? h('small', {}, buyerNote(b.name)) : null, b.problems.length ? h('div', { class: 'tags' }, b.problems.map(p => h('span', { class: 'pill note' }, p))) : null),
         h('td', { class: 'n' }, b.orders), h('td', { class: 'n' }, dollars(b.spent)),
         h('td', { class: 'n quiet' }, b.every || 'Once'), h('td', { class: 'n quiet' }, shortDay(b.last)),
-        h('td', { class: 'buys' }, b.items.join(', ')))))) : h('p', { class: 'hint' }, blank));
+        h('td', { class: 'buys quiet', title: b.items.join(', ') }, [...new Set(b.items.map(nameOf))].join(', ')))))) : h('p', { class: 'hint' }, blank));
 }
 
 function customersPage() {
   const c = state.customers;
-  if (!c) return h('p', { class: 'empty' }, 'Reading your orders.');
-  const small = text => h('small', {}, text);
-  return h('div', { class: 'scroll sales customers' },
-    h('div', { class: 'stats' },
-      stat('Buyers', c.buyers, small(`${c.newThisWeek} new this week, last ${c.days} days`), true),
-      stat('Came back', `${c.repeat} of ${c.buyers}`, small(c.repeat ? `${c.repeatShare}% of what you sold came from them` : 'Nobody bought twice yet')),
-      stat('Average order', dollars(c.average), small('What one order brings in')),
-      stat('Time between orders', c.gap || 'None yet', small('Typical gap for buyers who come back'))),
-    heatmap(c.grid),
-    h('div', { class: 'duo' },
-      buyerTable('Best buyers', 'By what they spent', c.top, 'No buyers yet.'),
-      h('div', { class: 'stack' },
-        buyerTable('Worth watching', 'Disputes, bad reviews or repeated cancels', c.trouble, 'None.'),
-        h('section', { class: 'card pairs' },
-          h('header', {}, h('h3', {}, 'Bought together'), h('span', {}, 'By the same buyer')),
-          c.pairs.length ? c.pairs.map(p => h('div', { class: 'pair', 'data-key': p.a + p.b },
-            h('b', {}, p.a), h('span', { class: 'plus' }, '+'), h('b', {}, p.b), h('small', {}, plural(p.buyers, 'buyer'))))
-            : h('p', { class: 'hint' }, 'None yet.')))));
+  if (!c) return empty('look', 'Reading your orders');
+  return h('div', { class: 'scroll page-body customers' },
+    brief(
+      [h('b', {}, plural(c.buyers, 'buyer')), ` in ${c.days} days, ${c.newThisWeek} new this week. `],
+      c.repeat ? [h('b', {}, `${c.repeat} came back`), `${c.gap ? `, about every ${c.gap}` : ''}, and brought ${c.repeatShare}% of what you sold. `] : ['Nobody bought twice yet. '],
+      ['An average order is ', h('b', {}, dollars(c.average)), '.']),
+    buyerTable('Best buyers', 'by what they spent', c.top, 'No buyers yet.'),
+    h('div', { class: 'duo' }, heatmap(c.grid),
+      h('section', { class: 'sheet together' }, sheetHead('Bought together', h('span', {}, 'by the same buyer')),
+        c.pairs.length ? c.pairs.map(p => h('div', { class: 'both', 'data-key': p.a + p.b },
+          h('b', { title: p.a }, nameOf(p.a)), plus(), h('b', { title: p.b }, nameOf(p.b)), h('small', {}, plural(p.buyers, 'buyer'))))
+          : h('p', { class: 'hint' }, 'None yet.'))),
+    buyerTable('Worth watching', 'disputes, bad reviews or repeated cancels', c.trouble, 'Nobody. Every buyer has been fine.'));
 }
 
 // ---------- finance ----------
@@ -1572,21 +1764,22 @@ function draftFor(o) {
   return assignDraft[o.id];
 }
 
+const avatar = (name, cls) => h('span', { class: cls ? 'avatar ' + cls : 'avatar', 'aria-hidden': 'true' }, (name || '?').slice(0, 1).toUpperCase());
 function personCard(p) {
   const b = balanceOf(p.id);
   const on = financePick && financePick.kind === 'person' && financePick.id === p.id;
-  return h('button', { type: 'button', class: on ? 'person on' : 'person', 'data-do': 'pickPerson', 'data-value': p.id, 'data-key': 'p' + p.id },
-    h('span', { class: 'avatar', 'aria-hidden': 'true' }, p.name.slice(0, 1).toUpperCase()),
-    h('span', { class: 'who' }, h('b', {}, p.name), h('small', {}, `${fmtCount(b.units)} ${Number(fmtUnits(b.units)) === 1 ? 'unit' : 'units'}, sold ${dollars(feesOn() ? soldBy(p.id) : b.earned)}`)),
-    h('span', { class: b.balance > 0.004 ? 'owed' : b.balance < -0.004 ? 'owed ahead' : 'owed clear' }, h('small', {}, b.balance > 0.004 ? 'You owe' : b.balance < -0.004 ? 'Paid ahead' : 'Settled'), dollars(Math.abs(b.balance))));
+  return h('button', { type: 'button', class: on ? 'person on' : 'person', 'data-do': 'pickPerson', 'data-value': p.id, 'data-key': 'p' + p.id, 'aria-pressed': String(!!on) },
+    avatar(p.name),
+    h('span', { class: 'named' }, h('b', {}, p.name), h('small', { title: `${fmtCount(b.units)} units` }, `Sold ${dollars(feesOn() ? soldBy(p.id) : b.earned)}`)),
+    h('span', { class: b.balance > 0.004 ? 'owed' : b.balance < -0.004 ? 'owed ahead' : 'owed clear' }, h('small', {}, b.balance > 0.004 ? 'You owe' : b.balance < -0.004 ? 'Paid ahead' : 'Settled'), h('b', {}, dollars(Math.abs(b.balance)))));
 }
 
 function sharesCell(o) {
   const l = ledgerOrder(o.id);
-  if (!l || !l.shares.length) return h('span', { class: 'pill warn' }, 'Not assigned');
+  if (!l || !l.shares.length) return h('span', { class: 'pill note' }, 'Not assigned');
   const left = leftOf(o);
   return h('div', { class: 'tags' }, l.shares.map(s => h('span', { class: 'pill' }, `${personName(s.person)} ${fmtUnits(s.units)}`)),
-    left > UNIT_EPS ? h('span', { class: 'pill warn' }, `${fmtUnits(left)} left`) : null);
+    left > UNIT_EPS ? h('span', { class: 'pill note' }, `${fmtUnits(left)} left`) : null);
 }
 
 // One click gives every unit still unassigned to that person and saves; Split opens the panel for anything finer.
@@ -1615,8 +1808,8 @@ function assignCell(o, picked) {
 function personColumn(p, pickOrder) {
   const rows = sales90().map(o => ({ o, units: unitsOf(o, p.id) })).filter(r => r.units > 0).sort((a, b) => b.o.placed - a.o.placed);
   const money = rows.reduce((a, r) => { const l = ledgerOrder(r.o.id); return a + (l ? (feesOn() ? baseOf(l) : payOf(l)) * r.units / Math.max(1, l.quantity) : 0); }, 0);
-  return h('section', { class: 'card person-col', 'data-key': 'c' + p.id },
-    h('div', { class: 'head' },
+  return h('section', { class: 'sheet person-col', 'data-key': 'c' + p.id },
+    h('div', { class: 'aside-head' },
       h('span', { class: 'avatar', 'aria-hidden': 'true' }, p.name.slice(0, 1).toUpperCase()),
       h('span', { class: 'who' }, h('b', {}, p.name), h('small', {}, `${plural(rows.length, 'order')}, ${dollars(money)} in 90 days`))),
     rows.length
@@ -1624,24 +1817,24 @@ function personColumn(p, pickOrder) {
         class: pickOrder && pickOrder.id === o.id ? 'job on' : 'job', 'data-do': 'pickFinOrder', 'data-order': o.id, tabindex: 0, 'data-key': o.id,
       },
         orderPicture(o),
-        h('span', { class: 'named' }, h('b', {}, o.title), h('small', {}, `${shortDay(o.placed)}, ${o.buyer}`)),
+        h('span', { class: 'named' }, h('b', { title: o.title }, nameOf(o.title)), h('small', {}, `${shortDay(o.placed)}, ${o.buyer}`)),
         h('span', { class: 'units', title: `${fmtUnits(units)} of the order's ${o.quantity} units` }, units < o.quantity - UNIT_EPS ? `${fmtUnits(units)} of ${o.quantity}` : fmtUnits(units)),
         h('span', { class: 'fix' }, 'Fix'))))
       : h('p', { class: 'hint' }, 'Nothing assigned in the last 90 days.'));
 }
 
 function assignPanel(o) {
-  const l = ledgerOrder(o.id);
   return h('aside', { 'aria-label': 'Assign order' },
-    h('div', { class: 'head' }, orderPicture(o), h('div', {}, h('h2', {}, o.title), h('small', {}, `${o.buyer}, ${dayOf(o.placed)}`))),
-    h('dl', { class: 'facts' },
-      h('dt', {}, 'Units'), h('dd', {}, o.quantity),
-      h('dt', {}, 'Order total'), h('dd', {}, o.total),
-      priceFacts(o),
-      askedFacts(o).map(([label, value]) => [h('dt', {}, label), h('dd', {}, value)])),
-    eachBox(o),
-    shareEditor(o),
-    h('p', { class: 'note', role: 'status' }, state.finance.note));
+    h('div', { class: 'aside-body', 'data-key': 'a' + o.id },
+      h('div', { class: 'aside-head' }, orderPicture(o), h('div', {}, h('h2', {}, o.title), h('small', {}, `${o.buyer}, ${dayOf(o.placed)}`))),
+      h('dl', { class: 'facts' },
+        h('dt', {}, 'Units'), h('dd', {}, o.quantity),
+        h('dt', {}, 'Order total'), h('dd', {}, o.total),
+        priceFacts(o),
+        askedFacts(o).map(([label, value]) => [h('dt', {}, label), h('dd', {}, value)])),
+      shareEditor(o),
+      eachBox(o)),
+    h('div', { class: 'aside-foot' }, h('p', { class: 'note', role: 'status', hidden: !state.finance.note }, state.finance.note), people(false).length ? shareFoot(o) : null));
 }
 
 // The way from the order total to what is shared: the price the fees were worked on, each fee, the rest.
@@ -1659,11 +1852,11 @@ function eachBox(o) {
   const own = (ledger().orderEach || {})[o.id];
   const frozen = !!(ledgerOrder(o.id) || {}).frozen;
   const fromOffer = offerEachAt(o);
-  return h('label', { class: 'field each' }, 'Price per unit for the fees',
+  return h('div', { class: 'each' }, h('label', { class: 'field' }, 'Price per unit for the fees',
     h('input', { 'data-each-order': o.id, 'data-key': 'each:' + o.id, value: own == null ? '' : String(own), disabled: frozen,
       placeholder: fromOffer != null ? `${eachText(fromOffer)}, set on the offer` : `${eachText((Number(o.amount) || 0) / Math.max(1, o.quantity))}, what the buyer paid`,
-      inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false',
-      title: frozen ? 'This order is settled, so its numbers stay as paid.' : 'The fees and the shares use this price for each unit of this order instead of the sale price. Press Enter to save, clear it to remove.' }));
+      inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false' })),
+  h('small', { class: 'hint' }, frozen ? 'This order is settled, so its numbers stay as paid.' : 'For this order only. Enter saves it, an empty box removes it.'));
 }
 
 // Whose units an order's are: a row per person with − + and All, Rest, Half, then Save. The Units / %
@@ -1677,42 +1870,45 @@ const shareShown = (o, units) => {
 
 function shareEditor(o, withAsked) {
   const draft = draftFor(o);
-  const total = roundUnits(Object.values(draft).reduce((a, n) => a + (Number(n) || 0), 0));
-  const over = total > o.quantity + UNIT_EPS;
   const l = ledgerOrder(o.id);
   const list = people(false);
   const percent = modeFor(o) === 'percent';
   const asked = withAsked ? askedFacts(o) : [];
+  const small = (action, p, label, title) => h('button', { type: 'button', class: 'chip', 'data-do': action, 'data-value': p.id, title, 'aria-label': `${label}: ${title}` }, label);
   return list.length ? [
       asked.length ? h('dl', { class: 'facts asked' }, asked.map(([label, value]) => [h('dt', {}, label), h('dd', {}, value)])) : null,
-      h('div', { class: 'share-top' },
-        h('h3', { class: 'sub' }, 'Whose units are these?'),
+      h('div', { class: 'row-head' },
+        h('h3', {}, 'Whose units are these?'),
         h('div', { class: 'seg small', role: 'radiogroup', 'aria-label': 'Split by' },
           [['units', 'Units'], ['percent', '%']].map(([mode, label]) => h('button', {
-            type: 'button', role: 'radio', 'data-do': 'shareMode', 'data-value': mode,
-            'aria-checked': String(modeFor(o) === mode), 'aria-selected': String(modeFor(o) === mode),
-            title: mode === 'percent' ? 'Type each share as a percent of the order' : 'Type each share in units; 0.5 is half a unit',
+            type: 'button', role: 'radio', 'data-do': 'shareMode', 'data-value': mode, 'aria-checked': String(modeFor(o) === mode),
           }, label)))),
       h('div', { class: 'shares' }, list.map(p => h('div', { class: 'share-row', 'data-key': 's' + p.id },
         h('div', { class: 'share-head' }, h('b', {}, p.name),
-          l && l.quantity ? h('small', { class: 'quiet' }, dollars((feesOn() ? baseOf(l) : payOf(l)) * (Number(draft[p.id]) || 0) / l.quantity)) : null),
+          l && l.quantity ? h('small', {}, dollars((feesOn() ? baseOf(l) : payOf(l)) * (Number(draft[p.id]) || 0) / l.quantity)) : null),
         h('div', { class: 'share-ctl' },
           h('div', { class: percent ? 'quick pct' : 'quick' },
             h('button', { type: 'button', tabindex: -1, 'data-do': 'shareStep', 'data-value': p.id, 'data-dir': -1, 'aria-label': p.name + ' fewer' }, minus()),
             h('input', { 'data-fin': 'units', 'data-person': p.id, 'data-key': 'u' + p.id + (percent ? '%' : ''), value: shareShown(o, draft[p.id]), placeholder: '0', inputmode: 'decimal', autocomplete: 'off', 'aria-label': p.name + (percent ? ' percent' : ' units') }),
             h('button', { type: 'button', tabindex: -1, 'data-do': 'shareStep', 'data-value': p.id, 'data-dir': 1, 'aria-label': p.name + ' more' }, plus())),
-          h('button', { type: 'button', class: 'tool', 'data-do': 'giveAll', 'data-value': p.id, title: `All of the order to ${p.name}` }, 'All'),
-          h('button', { type: 'button', class: 'tool', 'data-do': 'giveRest', 'data-value': p.id, title: `What nobody has yet, to ${p.name}` }, 'Rest'),
-          h('button', { type: 'button', class: 'tool', 'data-do': 'giveHalf', 'data-value': p.id, title: `Half of the order, ${plural(o.quantity / 2, 'unit')}, to ${p.name}` }, 'Half'))))),
-      // The total and Save stay in view at the bottom of the panel, however many people there are.
-      h('div', { class: 'share-foot' },
-        h('p', { class: over ? 'note bad' : total >= o.quantity - UNIT_EPS ? 'note good' : 'note' }, over
-          ? (percent ? `That's ${fmtPercent(total / o.quantity * 100)}%, more than the whole order.` : `That's ${fmtUnits(total)} units, the order has ${o.quantity}.`)
-          : (percent ? `${fmtPercent(total / o.quantity * 100)}% of the order assigned` : `${fmtUnits(total)} of ${o.quantity} units assigned`)),
-        h('div', { class: 'acts' },
-          h('button', { type: 'button', class: 'solid', 'data-do': 'saveShares', disabled: over || sameAsLedger(o.id, draft) }, 'Save'),
-          l ? h('button', { type: 'button', class: 'line', 'data-do': 'clearShares' }, 'Unassign') : null)),
+          small('giveAll', p, 'All', `all of the order to ${p.name}`),
+          small('giveRest', p, 'Rest', `what nobody has yet, to ${p.name}`),
+          small('giveHalf', p, 'Half', `half of the order, ${plural(o.quantity / 2, 'unit')}, to ${p.name}`))))),
     ] : h('p', { class: 'insight' }, 'Add a person first.');
+}
+
+// The total and Save stay in view at the foot of the panel, however many people there are.
+function shareFoot(o) {
+  const draft = draftFor(o), l = ledgerOrder(o.id), percent = modeFor(o) === 'percent';
+  const total = roundUnits(Object.values(draft).reduce((a, n) => a + (Number(n) || 0), 0));
+  const over = total > o.quantity + UNIT_EPS;
+  return h('div', { class: 'share-foot' },
+    h('p', { class: over ? 'note bad' : total >= o.quantity - UNIT_EPS ? 'note good' : 'note' }, over
+      ? (percent ? `That's ${fmtPercent(total / o.quantity * 100)}%, more than the whole order.` : `That's ${fmtUnits(total)} units, the order has ${o.quantity}.`)
+      : (percent ? `${fmtPercent(total / o.quantity * 100)}% of the order assigned` : `${fmtUnits(total)} of ${o.quantity} units assigned`)),
+    h('div', { class: 'acts' },
+      h('button', { type: 'button', class: 'solid', 'data-do': 'saveShares', disabled: over || sameAsLedger(o.id, draft) }, 'Save'),
+      l ? h('button', { type: 'button', class: 'line', 'data-do': 'clearShares' }, 'Unassign') : null));
 }
 
 // A person's work, newest first, in the wide part of the page. Clicking a row opens the split under it,
@@ -1733,28 +1929,26 @@ function personList(p) {
     .filter(r => r.units > 0).sort((a, b) => Date.parse(b.o.placed) - Date.parse(a.o.placed)), personOrderCols(p));
   const units = roundUnits(rows.reduce((a, r) => a + r.units, 0));
   const money = rows.reduce((a, r) => a + (feesOn() ? baseOf(r.o) : payOf(r.o)) * r.units / Math.max(1, r.o.quantity), 0);
-  return h('section', { class: 'card person-list', 'data-key': 'pl' + p.id },
-    h('div', { class: 'head' },
-      h('span', { class: 'avatar', 'aria-hidden': 'true' }, p.name.slice(0, 1).toUpperCase()),
-      h('span', { class: 'who' }, h('b', {}, `${p.name}'s orders`), h('small', {}, `${plural(rows.length, 'order')}, ${plural(Number(fmtUnits(units)), 'unit')}, ${dollars(money)}${feesOn() ? ' in orders, before fees' : ' earned'}. Click an order to change whose units it is.`))),
+  return h('section', { class: 'person-list', 'data-key': 'pl' + p.id },
+    h('p', { class: 'list-line' }, h('b', {}, `${p.name}'s orders`), ` ${plural(rows.length, 'order')}, ${plural(Number(fmtUnits(units)), 'unit')}, ${dollars(money)}${feesOn() ? ' before fees' : ' earned'}. Click one to change whose units it is.`),
     rows.length ? h('div', { class: 'scroll' }, h('table', { class: 'orders finance mine' },
       h('colgroup', {}, ['placed', 'item', 'buyer', 'qty', 'total', 'whose'].map(c => h('col', { class: 'f-' + c }))),
       h('thead', {}, h('tr', {}, [['placed', 'Placed'], ['order', 'Order'], ['buyer', 'Buyer'], ['units', 'Units'], ['part', feesOn() ? 'Their part' : 'Their share'], ['with', 'Shared with']]
-        .map(([col, t]) => sortHead('personOrders', personOrderCols(p), col, t)))),
+        .map(([col, t]) => sortHead('personOrders', personOrderCols(p), col, t, col === 'units' || col === 'part' ? { class: 'n' } : null)))),
       h('tbody', {}, rows.flatMap(({ id, o, units: theirs }) => {
         const order = orderById(id);
         const open = financeFix === id;
         const others = o.shares.filter(s => s.person !== p.id);
         return [h('tr', { 'data-key': id, 'data-do': 'fixFinOrder', 'data-order': id, tabindex: 0, class: open ? 'on' : null, 'aria-expanded': String(open) },
           h('td', { class: 'quiet' }, dayOf(Date.parse(o.placed))),
-          h('td', {}, h('div', { class: 'it' }, orderPicture(order), h('b', {}, o.title))),
-          h('td', {}, order.buyer || h('span', { class: 'quiet' }, '')),
-          h('td', {}, theirs < o.quantity - UNIT_EPS ? `${fmtUnits(theirs)} of ${o.quantity}` : fmtUnits(theirs)),
-          h('td', {}, dollars((feesOn() ? baseOf(o) : payOf(o)) * theirs / Math.max(1, o.quantity)), isEstimate(o) ? h('small', { class: 'quiet', title: 'Estimate until Eldorado clears the order' }, ' est') : null),
+          h('td', {}, h('div', { class: 'it' }, orderPicture(order), h('div', { class: 'named' }, titled(o.title)))),
+          h('td', {}, h('div', { class: 'clip' }, order.buyer)),
+          h('td', { class: 'n' }, theirs < o.quantity - UNIT_EPS ? `${fmtUnits(theirs)} of ${o.quantity}` : fmtUnits(theirs)),
+          h('td', { class: 'n' }, dollars((feesOn() ? baseOf(o) : payOf(o)) * theirs / Math.max(1, o.quantity)), isEstimate(o) ? h('small', {}, 'estimate') : null),
           h('td', {}, others.length ? h('div', { class: 'tags' }, others.map(s => h('span', { class: 'pill' }, `${personName(s.person)} ${fmtUnits(s.units)}`))) : h('span', { class: 'quiet' }, 'Nobody'))),
-        open ? h('tr', { class: 'fix-row', 'data-key': id + '-fix' }, h('td', { colspan: innerWidth <= 1240 ? 5 : 6 },   // style.css hides Buyer at 1240
-          h('div', { class: 'fix-box' }, eachBox(order), shareEditor(order, true), h('p', { class: 'note', role: 'status' }, state.finance.note)))) : null].filter(Boolean);
-      })))) : h('p', { class: 'hint' }, 'Nothing assigned to them yet.'));
+        open ? h('tr', { class: 'fix-row', 'data-key': id + '-fix' }, h('td', { colspan: 6 },
+          h('div', { class: 'fix-box' }, shareEditor(order, true), eachBox(order), h('p', { class: 'note', role: 'status', hidden: !state.finance.note }, state.finance.note), shareFoot(order)))) : null].filter(Boolean);
+      })))) : empty('look', 'Nothing assigned to them yet', 'Give them an order under To assign.'));
 }
 
 // Settling goes by this PC's calendar days (yyyy-MM-dd), the same days the Excel export uses.
@@ -1805,26 +1999,25 @@ function settleSection(p) {
   const facts = caughtUp ? 'Nothing new since the last settlement.' : backwards ? 'From is after To.'
     : r.orders ? `${plural(r.orders, 'order')}, ${plural(Number(fmtUnits(r.units)), 'unit')}: ${dollars(r.amount)}${r.estimates ? `. ${plural(r.estimates, 'order')} still estimated until Eldorado clears ${r.estimates === 1 ? 'it' : 'them'}` : ''}.`
       : 'No orders of theirs on these days.';
-  const warn = r.overlap.length
+  const warnText = r.overlap.length
     ? `Already settled: ${r.overlap.map(x => `${x.from} to ${x.until} (${dollars(x.amount)}, paid ${x.date})`).join('; ')}.`
     : r.last ? `Last settled up to ${r.last.until}.` : '';
-  return [
-    h('h3', { class: 'sub' }, 'Settle by dates'),
-    h('div', { class: 'payform' },
-      h('label', {}, 'From', h('input', { 'data-fin': 'from', type: 'date', value: r.from, 'aria-label': 'Orders from' })),
-      h('label', {}, 'To', h('input', { 'data-fin': 'until', type: 'date', value: r.until, 'aria-label': 'Orders to' }))),
+  return h('section', { class: 'settle' },
+    h('h3', {}, 'Settle by dates'),
+    h('div', { class: 'two' },
+      h('label', { class: 'field' }, 'From', h('input', { 'data-fin': 'from', type: 'date', value: r.from, 'aria-label': 'Orders from' })),
+      h('label', { class: 'field' }, 'To', h('input', { 'data-fin': 'until', type: 'date', value: r.until, 'aria-label': 'Orders to' }))),
     h('p', { class: backwards && !caughtUp ? 'note bad' : 'note' }, facts),
     !backwards && r.orders && r.fees.length ? h('table', { class: 'mini sums' }, h('tbody', {},
       h('tr', {}, h('td', {}, 'Sales'), h('td', { class: 'n' }, dollars(r.base))),
       r.fees.map(([name, amount]) => h('tr', {}, h('td', {}, name), h('td', { class: 'n' }, '-' + dollars(amount)))),
       h('tr', { class: 'total' }, h('td', {}, `${p.name}'s share`), h('td', { class: 'n' }, dollars(r.amount))))) : null,
-    h('p', { class: r.overlap.length ? 'note bad' : 'note quiet' }, warn),
+    warnText ? h('p', { class: r.overlap.length ? 'note bad' : 'note quiet' }, warnText) : null,
     h('div', { class: 'acts' },
       h('button', { type: 'button', class: 'solid', 'data-do': 'settle', disabled: backwards || r.amount <= 0 || state.finance.busy }, `Settle ${dollars(r.amount)}`),
-      h('button', { type: 'button', class: 'line', 'data-do': 'exportPerson' }, 'Export to Excel'),
       h('button', { type: 'button', class: 'line', 'data-do': 'personImage', disabled: backwards || !r.orders,
-        title: 'Copies a picture of these orders, with what they earned and their share after fees, and saves it in Downloads' }, 'Copy as image')),
-  ];
+        title: 'Copies a picture of these orders, with what they earned and their share after fees, and saves it in Downloads' }, 'Copy as image'),
+      h('button', { type: 'button', class: 'line', 'data-do': 'exportPerson' }, 'Excel')));
 }
 
 // A picture of a person's orders on the settle days, to send them: each order, then what they earned and
@@ -1891,54 +2084,50 @@ function personPanel(p) {
   const b = balanceOf(p.id);
   const l = ledger();
   const pays = l.payments.filter(x => x.person === p.id).sort((a, b2) => (b2.date > a.date ? 1 : -1));
-  const editing2 = finDraft.editName !== null;
-  return h('aside', { 'aria-label': 'Person' },
-    h('div', { class: 'head' },
-      h('span', { class: 'avatar big', 'aria-hidden': 'true' }, p.name.slice(0, 1).toUpperCase()),
-      h('div', {}, h('h2', {}, p.name), p.note ? h('small', {}, p.note) : null)),
-    h('div', { class: 'balance' },
-      h('div', {}, h('small', {}, feesOn() ? 'Earned after fees' : 'Earned'), h('b', {}, dollars(b.earned))),
-      h('div', {}, h('small', {}, 'Paid'), h('b', {}, dollars(b.paid))),
-      h('div', { class: b.balance > 0.004 ? 'due' : '' }, h('small', {}, b.balance > 0.004 ? 'You owe' : b.balance < -0.004 ? 'Paid ahead' : 'Settled'), h('b', {}, dollars(Math.abs(b.balance))))),
+  const renaming = finDraft.editName !== null;
+  const cell = (label, value, cls) => h('div', { class: cls || null }, h('small', {}, label), h('b', {}, value));
+  return h('aside', { 'aria-label': 'Person' }, h('div', { class: 'aside-body', 'data-key': 'pp' + p.id },
+    h('div', { class: 'aside-head' }, avatar(p.name, 'big'), h('div', {}, h('h2', {}, p.name), p.note ? h('small', {}, p.note) : null)),
+    h('div', { class: 'balance' }, cell(feesOn() ? 'Earned after fees' : 'Earned', dollars(b.earned)), cell('Paid', dollars(b.paid)),
+      cell(b.balance > 0.004 ? 'You owe' : b.balance < -0.004 ? 'Paid ahead' : 'Settled', dollars(Math.abs(b.balance)), b.balance > 0.004 ? 'due' : '')),
     settleSection(p),
-    h('p', { class: 'note', role: 'status' }, state.finance.note),
-    h('h3', { class: 'sub' }, 'Other payment'),
-    h('div', { class: 'payform' },
-      h('input', { 'data-fin': 'amount', value: finDraft.amount, placeholder: b.balance > 0 ? b.balance.toFixed(2) : 'Amount', inputmode: 'decimal', 'aria-label': 'Amount paid' }),
-      h('input', { 'data-fin': 'date', type: 'date', value: finDraft.date || localDay(Date.now()), 'aria-label': 'Date' }),
-      h('input', { 'data-fin': 'payNote', value: finDraft.payNote, placeholder: 'Note, like card or crypto', 'aria-label': 'Note' }),
-      h('button', { type: 'button', class: 'line', 'data-do': 'addPayment', disabled: state.finance.busy }, 'Add')),
-    pays.length ? [h('h3', { class: 'sub' }, 'Payments'), h('table', { class: 'mini pays' }, h('tbody', {}, pays.map(x => h('tr', { 'data-key': x.id },
+    h('p', { class: 'note', role: 'status', hidden: !state.finance.note }, state.finance.note),
+    pays.length ? h('section', {}, h('h3', {}, 'Payments'), h('table', { class: 'mini pays' }, h('tbody', {}, pays.map(x => h('tr', { 'data-key': x.id },
       h('td', {}, x.from ? h('div', {}, 'Orders ', h('span', { class: 'day' }, x.from), ' to ', h('span', { class: 'day' }, x.until)) : null,
         x.note ? h('div', {}, x.note) : null,
-        h('small', { class: 'quiet' }, 'Paid ', h('span', { class: 'day' }, x.date))),
+        h('small', {}, 'Paid ', h('span', { class: 'day' }, x.date))),
       h('td', { class: 'n' }, x.amount < 0 ? '-' + dollars(-x.amount) : dollars(x.amount)),
-      h('td', { class: 'n' }, h('button', { type: 'button', class: 'x', 'data-do': 'deletePayment', 'data-value': x.id, 'aria-label': 'Remove payment' }, cross()))))))] : null,
-    editing2
+      h('td', { class: 'n' }, h('button', { type: 'button', class: 'x', 'data-do': 'deletePayment', 'data-value': x.id, 'aria-label': 'Remove payment' }, cross()))))))) : null,
+    fold('pay', 'Add another payment', h('div', { class: 'payform' },
+      h('div', { class: 'two' },
+        h('label', { class: 'field' }, 'Amount', h('input', { 'data-fin': 'amount', value: finDraft.amount, placeholder: b.balance > 0 ? b.balance.toFixed(2) : '0.00', inputmode: 'decimal' })),
+        h('label', { class: 'field' }, 'Date', h('input', { 'data-fin': 'date', type: 'date', value: finDraft.date || localDay(Date.now()) }))),
+      h('label', { class: 'field' }, 'Note', h('input', { 'data-fin': 'payNote', value: finDraft.payNote, placeholder: 'Like card or crypto' })),
+      h('div', { class: 'acts' }, h('button', { type: 'button', class: 'line', 'data-do': 'addPayment', disabled: state.finance.busy }, 'Add payment')))),
+    renaming
       ? h('div', { class: 'payform' },
-        h('input', { 'data-fin': 'editName', value: finDraft.editName, 'aria-label': 'Name' }),
-        h('input', { 'data-fin': 'editNote', value: finDraft.editNote, placeholder: 'Note', 'aria-label': 'Note' }),
-        h('button', { type: 'button', class: 'solid', 'data-do': 'savePerson' }, 'Save'))
+        h('label', { class: 'field' }, 'Name', h('input', { 'data-fin': 'editName', value: finDraft.editName })),
+        h('label', { class: 'field' }, 'Note', h('input', { 'data-fin': 'editNote', value: finDraft.editNote, placeholder: 'Optional' })),
+        h('div', { class: 'acts' }, h('button', { type: 'button', class: 'go', 'data-do': 'savePerson' }, 'Save name')))
       : h('div', { class: 'acts' },
-        h('button', { type: 'button', class: 'line', 'data-do': 'editPerson' }, 'Rename'),
-        h('button', { type: 'button', class: 'line', 'data-do': 'archivePerson' }, p.archived ? 'Bring back' : 'Hide from lists')));
+        h('button', { type: 'button', class: 'line small', 'data-do': 'editPerson' }, 'Rename'),
+        h('button', { type: 'button', class: 'line small', 'data-do': 'archivePerson' }, p.archived ? 'Bring back' : 'Hide from lists'))));
 }
 
 function newPersonPanel() {
-  return h('aside', { 'aria-label': 'Add person' },
-    h('div', { class: 'head' }, h('div', {}, h('h2', {}, 'Add person'), h('small', {}, 'Someone whose stock you sell'))),
+  return h('aside', { 'aria-label': 'Add person' }, h('div', { class: 'aside-body' },
+    h('div', { class: 'aside-head' }, h('div', {}, h('h2', {}, 'Add person'), h('small', {}, 'Someone whose stock you sell'))),
     h('label', { class: 'field' }, 'Name', h('input', { 'data-fin': 'name', value: finDraft.name, autocomplete: 'off' })),
     h('label', { class: 'field' }, 'Note', h('input', { 'data-fin': 'note', value: finDraft.note, placeholder: 'Optional, like how you pay them', autocomplete: 'off' })),
-    h('div', { class: 'acts' }, h('button', { type: 'button', class: 'solid', 'data-do': 'addPerson', disabled: state.finance.busy }, 'Add')),
-    h('p', { class: 'note', role: 'status' }, state.finance.note));
+    h('div', { class: 'acts' }, h('button', { type: 'button', class: 'solid', 'data-do': 'addPerson', disabled: state.finance.busy }, 'Add person')),
+    h('p', { class: 'note', role: 'status', hidden: !state.finance.note }, state.finance.note)));
 }
 
-// The list shows the order's own amount, or the price per unit you set for it; fees show only when you settle.
 function totalCell(o) {
-  if (!feesOn()) return h('td', {}, o.total);
+  if (!feesOn()) return h('td', { class: 'n' }, o.total);
   const p = priced(o);
-  if (Math.abs(p.base - (Number(o.amount) || 0)) <= 1e-6) return h('td', {}, o.total);
-  return h('td', { title: `Sold for ${o.total}, counted at ${eachText(p.base / Math.max(1, o.quantity))} a unit` }, dollars(p.base));
+  if (Math.abs(p.base - (Number(o.amount) || 0)) <= 1e-6) return h('td', { class: 'n' }, o.total);
+  return h('td', { class: 'n' }, dollars(p.base), h('small', {}, `sold ${o.total}`));
 }
 
 // The fee list (every order pays every fee) and what each fee took in 90 days.
@@ -1956,33 +2145,26 @@ function feesView() {
     for (const c of o.cuts || []) took.set(c.name, (took.get(c.name) || 0) + c.amount);
   }
   return h('div', { class: 'fees-view' },
-    h('section', { class: 'card' },
-      h('header', {}, h('h3', {}, 'Fees'), h('span', {}, 'Taken from every order before it is shared')),
-      h('p', { class: 'hint' }, 'Items and custom requests use the Items rate, coins the Currency rate. Set a fee to 0 to stop it. To count an order at another price per unit, open it in the order list. Orders you already settled keep what you paid.'),
+    h('section', { class: 'sheet' }, sheetHead('Fees', ask('fees', 'fees'), h('span', {}, 'Taken from every order before it is shared')),
+      askNote('fees', 'Items and custom requests use the Items rate, coins the Currency rate. Set a fee to 0 to stop it. To count one order at another price per unit, open it in the order list. Orders you already settled keep what you paid.'),
       h('table', { class: 'mini fee-list' },
         h('thead', {}, h('tr', {}, ['Name', 'Items', 'Currency', ''].map(t => h('th', { scope: 'col' }, t)))),
         h('tbody', {}, rows.map((f, i) => h('tr', { 'data-key': 'fee' + f.id },
           h('td', {}, h('input', { 'data-fee-field': 'name', 'data-index': i, value: f.name, 'aria-label': 'Fee name', autocomplete: 'off' })),
-          h('td', {}, h('input', { 'data-fee-field': 'items', 'data-index': i, value: f.items, inputmode: 'decimal', 'aria-label': f.name + ' percent on items' }), h('small', { class: 'quiet' }, ' %')),
-          h('td', {}, h('input', { 'data-fee-field': 'currency', 'data-index': i, value: f.currency, inputmode: 'decimal', 'aria-label': f.name + ' percent on currency' }), h('small', { class: 'quiet' }, ' %')),
+          h('td', {}, h('span', { class: 'unit' }, h('input', { 'data-fee-field': 'items', 'data-index': i, value: f.items, inputmode: 'decimal', 'aria-label': f.name + ' percent on items' }), '%')),
+          h('td', {}, h('span', { class: 'unit' }, h('input', { 'data-fee-field': 'currency', 'data-index': i, value: f.currency, inputmode: 'decimal', 'aria-label': f.name + ' percent on currency' }), '%')),
           h('td', { class: 'n' }, h('button', { type: 'button', class: 'x', 'data-do': 'removeFee', 'data-value': String(i), 'aria-label': 'Remove ' + f.name }, cross())))))),
       h('div', { class: 'acts' },
-        h('button', { type: 'button', class: 'line', 'data-do': 'addFee', disabled: rows.length >= 12 }, plus(), 'Add fee'),
-        h('button', { type: 'button', class: 'solid', 'data-do': 'saveFees', disabled: state.finance.busy || (l.feesOn && !feeDraftDirty()) }, l.feesOn ? 'Save' : 'Start using fees')),
-      h('p', { class: 'note', role: 'status' }, state.finance.note)),
-    took.size ? h('section', { class: 'card' },
-      h('header', {}, h('h3', {}, 'What the fees took'), h('span', {}, 'Orders of the last 90 days that someone was given')),
+        h('button', { type: 'button', class: 'solid', 'data-do': 'saveFees', disabled: state.finance.busy || (l.feesOn && !feeDraftDirty()) }, l.feesOn ? 'Save fees' : 'Start using fees'),
+        h('button', { type: 'button', class: 'line', 'data-do': 'addFee', disabled: rows.length >= 12 }, plus(), 'Add fee')),
+      h('p', { class: 'note', role: 'status', hidden: !state.finance.note }, state.finance.note)),
+    took.size ? h('section', { class: 'sheet' }, sheetHead('What the fees took', h('span', {}, 'given orders, last 90 days')),
       h('table', { class: 'mini' }, h('tbody', {}, [...took].map(([name, amount]) => h('tr', {}, h('td', {}, name), h('td', { class: 'n' }, dollars(amount))))))) : null);
 }
 
 function financePage() {
-  if (!state.hub) {
-    return h('div', { class: 'empty setup' },
-      h('h2', {}, 'Finance needs your server'),
-      h('p', {}, 'Settings, Eldorado key, Shared server.'),
-      h('button', { type: 'button', class: 'solid', 'data-do': 'settings' }, 'Open Settings'));
-  }
-  if (!state.finance.ready) return h('p', { class: 'empty' }, state.finance.note || 'Reading the ledger from your server.');
+  if (!state.hub) return needsServer('Finance', 'It keeps whose stock was sold and what you owe each person, the same on every PC.');
+  if (!state.finance.ready) return empty('look', 'Reading the ledger', state.finance.note);
   const list = financeOrders();
   const open = sales90().filter(o => leftOf(o) > UNIT_EPS).length;
   // An order that got fully assigned leaves "To assign"; the panel moves to the row that took its place
@@ -1999,34 +2181,35 @@ function financePage() {
   if ((feeView || teamShown) && financePick && financePick.kind === 'order') financePick = null;
   const pickOrder = financePick && financePick.kind === 'order' ? state.orders.find(o => o.id === financePick.id) : null;
   const pickPerson = financePick && financePick.kind === 'person' ? people(true).find(p => p.id === financePick.id) : null;
+  const adding = !!(financePick && financePick.kind === 'new');
   const owed = (ledger().summary || []).reduce((a, s) => a + Math.max(0, s.balance), 0);
   // Per person with nothing picked gives the columns the whole width instead of an empty panel.
-  const side = pickPerson ? personPanel(pickPerson) : financePick && financePick.kind === 'new' ? newPersonPanel() : pickOrder ? assignPanel(pickOrder) : null;
+  const side = pickPerson ? personPanel(pickPerson) : adding ? newPersonPanel() : pickOrder ? assignPanel(pickOrder) : null;
   return [
-    // The cards wrap in even rows however many people there are; the total and the buttons keep their own column.
+    // The people wrap in even rows however many there are; the total and the buttons keep their own column.
     h('div', { class: 'people' },
+      h('div', { class: 'owed-all' }, h('small', {}, 'You owe in total'), h('b', {}, dollars(owed))),
       h('div', { class: 'cards' }, people(false).map(personCard)),
       h('div', { class: 'end' },
-        h('span', { class: 'owed-all' }, h('small', {}, 'You owe in total'), dollars(owed)),
-        h('div', { class: 'acts' },
-          h('button', { type: 'button', class: financePick && financePick.kind === 'new' ? 'tool on' : 'tool', 'data-do': 'newPerson', 'data-key': 'add', 'aria-pressed': String(!!(financePick && financePick.kind === 'new')) }, plus(), 'Add person'),
-          h('button', { type: 'button', class: 'tool', 'data-do': 'exportAll' }, 'Export everyone')))),
+        h('button', { type: 'button', class: 'line small', 'data-do': 'newPerson', 'data-key': 'add', 'aria-pressed': String(adding) }, plus(), 'Add person'),
+        h('button', { type: 'button', class: 'line small', 'data-do': 'exportAll' }, 'Export everyone'))),
     h('div', { class: 'bar' }, segment('Show orders', [['open', `To assign ${open}`], ['people', 'Per person'], ['all', 'All, 90 days'], ['fees', 'Fees']].concat(teamData() ? [['team', 'Team']] : []), pickPerson ? null : financeShown, 'financeShown'),
-      byPerson && !pickPerson && !pickOrder ? h('span', { class: 'quiet' }, 'Click an order to change whose units it is.') : null),
+      byPerson && !pickPerson && !pickOrder ? h('span', { class: 'quiet' }, 'Click an order to change whose units it is.')
+        : financeShown === 'open' && !pickPerson && list.length ? h('span', { class: 'quiet' }, 'Keys 1 to 5 give the picked order to that person.') : null),
     h('div', { class: side ? 'work' : 'work solo' },
       h('div', { class: 'list' }, pickPerson ? personList(pickPerson) : feeView ? feesView() : teamShown ? teamView() : byPerson
-        ? (people(false).length ? h('div', { class: 'person-cols' }, people(false).map(p => personColumn(p, pickOrder))) : h('p', { class: 'empty' }, 'Add a person first.'))
+        ? (people(false).length ? h('div', { class: 'person-cols' }, people(false).map(p => personColumn(p, pickOrder))) : empty('look', 'Nobody here yet', 'Add the people whose stock you sell.'))
         : list.length ? h('div', { class: 'scroll' }, h('table', { class: financeShown === 'open' ? 'orders finance open' : 'orders finance' },
           h('colgroup', {}, ['placed', 'item', 'buyer', 'qty', 'total', 'whose'].map(c => h('col', { class: 'f-' + c }))),
           h('thead', {}, h('tr', {}, [['placed', 'Placed'], ['order', 'Order'], ['buyer', 'Buyer'], ['qty', 'Qty'], ['total', 'Total'], ['whose', financeShown === 'open' ? 'Give to' : 'Whose']]
-            .map(([col, t]) => sortHead('finance', financeCols(), col, t, financeShown === 'open' && col === 'whose' ? { title: 'Sorts by units still to give' } : null)))),
+            .map(([col, t]) => sortHead('finance', financeCols(), col, t, col === 'qty' || col === 'total' ? { class: 'n' } : financeShown === 'open' && col === 'whose' ? { title: 'Sorts by units still to give' } : null)))),
           h('tbody', {}, list.map(o => h('tr', {
             'data-key': o.id, 'data-do': 'pickFinOrder', 'data-order': o.id, tabindex: 0,
             class: pickOrder && o.id === pickOrder.id ? 'on' : null,
           },
-            h('td', { class: 'quiet' }, dayOf(o.placed)), h('td', {}, h('div', { class: 'it' }, orderPicture(o), h('b', {}, o.title))), h('td', {}, o.buyer),
-            h('td', {}, o.quantity), totalCell(o), h('td', {}, financeShown === 'open' ? assignCell(o, pickOrder && o.id === pickOrder.id) : sharesCell(o)))))))
-          : h('p', { class: 'empty' }, financeShown === 'open' ? 'All assigned.' : 'No orders here.')),
+            h('td', { class: 'quiet' }, dayOf(o.placed)), h('td', {}, h('div', { class: 'it' }, orderPicture(o), h('div', { class: 'named' }, titled(o.title)))), h('td', {}, h('div', { class: 'clip' }, o.buyer)),
+            h('td', { class: 'n' }, o.quantity), totalCell(o), h('td', {}, financeShown === 'open' ? assignCell(o, pickOrder && o.id === pickOrder.id) : sharesCell(o)))))))
+          : financeShown === 'open' ? empty('happy', 'All assigned', 'Every order of the last 90 days has its people.') : empty('look', 'No orders here')),
       side)];
 }
 
@@ -2034,7 +2217,7 @@ function financePage() {
 // The shops your server reads every hour, and what their stock falls say: items worth adding, prices worth
 // moving. The server works it out; a price click goes through the same path as a price typed on Offers.
 
-const OPP_ACTIONS = { add: ['Add', 'up'], raise: ['Raise', 'up'], lower: ['Lower', 'warn'], keep: ['Keep', 'quiet'] };
+const OPP_ACTIONS = { add: ['Add', 'up'], raise: ['Raise', 'up'], lower: ['Lower', 'note'], keep: ['Keep', ''] };
 let oppShown = 'todo';      // todo | add | raise | lower | all | shops
 let oppName = '';           // the username or link being typed on the Shops view
 let oppRemoving = null;     // the shop whose Remove waits for its second click
@@ -2063,16 +2246,16 @@ function oppSuggest(item) {
 function oppButton(item) {
   if (item.action === 'add') {
     if (oppForm && oppForm.key === item.key) return h('span', { class: 'quiet' }, 'Filling in');
-    return h('button', { type: 'button', class: 'tool', 'data-do': 'oppDraft', 'data-key': item.key, 'data-name': item.name || '', 'data-kind': item.kind || '', 'data-price': String(item.suggest || '') }, 'Add offer');
+    return h('button', { type: 'button', class: 'line small', 'data-do': 'oppDraft', 'data-key': item.key, 'data-name': item.name || '', 'data-kind': item.kind || '', 'data-price': String(item.suggest || '') }, 'Add offer');
   }
   if (!item.suggest || !item.ours) return null;
   const offer = state.offers.find(o => o.id === item.ours.offer);
   if (!offer) return h('span', { class: 'quiet' }, 'Offer not loaded');
   if (offer.checking || offer.pendingPrice || (oppSending === offer.id && Math.abs(offer.livePrice - item.suggest) > 1e-6 && !offer.note))
     return h('span', { class: 'quiet' }, 'Sending');
-  if (offer.unsaved) return h('button', { type: 'button', class: 'tool', 'data-do': 'openOffer', 'data-offer': offer.id, title: offer.unsaved }, 'Not saved, open');
+  if (offer.unsaved) return h('button', { type: 'button', class: 'line small', 'data-do': 'openOffer', 'data-offer': offer.id, title: offer.unsaved }, 'Not saved, open');
   if (Math.abs(offer.livePrice - item.suggest) < 1e-6) return h('span', { class: 'pill up' }, 'Done');
-  return h('button', { type: 'button', class: 'tool', 'data-do': 'oppPrice', 'data-offer': offer.id, 'data-price': String(item.suggest) }, `Set ${offerPriceText(item.suggest)}`);
+  return h('button', { type: 'button', class: 'line small', 'data-do': 'oppPrice', 'data-offer': offer.id, 'data-price': String(item.suggest) }, `Set ${offerPriceText(item.suggest)}`);
 }
 
 function oppYours(item) {
@@ -2095,35 +2278,30 @@ const OPP_COLS = {
 
 function oppTable(data) {
   const rows = oppRows(data);
-  const blank = !data.passes ? 'The first hourly read is running. Sales show after two reads of the same shop.'
-    : oppShown === 'todo' ? 'Nothing to change right now.' : 'No items here.';
-  return h('section', { class: 'card items opp' },
-    h('header', {}, h('h3', {}, 'What to add and what to reprice'),
-      h('span', {}, `Last ${plural(Math.max(1, data.days), 'day')}, from ${plural(data.sellers.filter(s => !s.removed).length, 'shop')} you watch`)),
-    h('div', { class: 'market-bar' },
-      segment('Show', [['todo', 'To do'], ['add', 'Add'], ['raise', 'Raise'], ['lower', 'Lower'], ['all', 'Everything']], oppShown, 'oppShown'),
-      h('p', { class: 'hint' }, 'Sales are estimated from the shops’ stock falls. Prices are for one item.')),
+  const blank = !data.passes ? empty('look', 'The first hourly read is running', 'Sales show after two reads of the same shop.')
+    : oppShown === 'todo' ? empty('happy', 'Nothing to change right now') : empty('sleep', 'No items here');
+  return h('section', { class: 'sheet items opp' },
+    sheetHead('What to add and what to reprice', ask('opp', 'ideas'), h('span', {}, `Last ${plural(Math.max(1, data.days), 'day')}, prices for one item`)),
+    askNote('opp', `Your server reads ${plural(data.sellers.filter(s => !s.removed).length, 'shop')} you watch. When a shop’s stock falls, that counts as a sale. Add: selling there, not in your shop. Raise: you are far under the cheapest shop. Lower: they sell, you don’t, and you cost more. Cheapest also says how many shops list the item.`),
     rows.length ? h('table', {},
       h('colgroup', {}, ['act', 'item', 'sold', 'at', 'low', 'yours', 'suggest', 'go'].map(c => h('col', { class: 'o-' + c }))),
-      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, ''), sortHead('opp', OPP_COLS, 'item', 'Item'),
-        [['sold', 'Sold', 'Items the watched shops sold, and what they took for them'], ['at', 'Sold at', 'What one item really sold for, on average'],
-          ['low', 'Cheapest', 'The cheapest of the watched shops right now, and how many list it'], ['yours', 'You', 'Your offer, per item'], ['suggest', 'Suggested', 'The new price for your offer']]
-          .map(([col, t, tip]) => sortHead('opp', OPP_COLS, col, t, { class: 'n', title: tip })),
-        h('th', { scope: 'col' }, ''))),
+      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Idea'), sortHead('opp', OPP_COLS, 'item', 'Item'),
+        [['sold', 'Sold'], ['at', 'Sold at'], ['low', 'Cheapest'], ['yours', 'You'], ['suggest', 'Suggested']]
+          .map(([col, t]) => sortHead('opp', OPP_COLS, col, t, { class: 'n' })),
+        h('th', { scope: 'col' }, h('span', { class: 'sr' }, 'Action')))),
       h('tbody', {}, sortRows('opp', rows, OPP_COLS).map(i => {
         const [word, tone] = OPP_ACTIONS[i.action] || ['', ''];
         return h('tr', { 'data-key': i.key },
           h('td', {}, word ? h('span', { class: ('pill ' + tone).trim() }, word) : null),
-          h('td', {}, h('div', { class: 'it' }, i.picture ? h('img', { class: 'thumb', src: i.picture, alt: '', draggable: 'false' }) : h('span', { class: 'thumb none' }),
-            h('div', { class: 'named' }, h('b', {}, i.name || i.key), i.kind ? h('small', {}, i.kind) : null))),
-          h('td', { class: 'n' }, i.units ? h('span', {}, h('span', {}, i.units.toLocaleString('en-US')), h('small', { class: 'quiet' }, ' ' + dollars(i.usd))) : h('span', { class: 'quiet' }, 'None seen'),
-            i.mineUnits ? h('small', { class: 'quiet', title: 'Your own sales in the same days' }, h('br'), `you ${i.mineUnits.toLocaleString('en-US')}`) : null),
-          h('td', { class: 'n' }, i.soldEach ? eachText(i.soldEach) : h('span', { class: 'quiet' }, '')),
-          h('td', { class: 'n' }, i.low !== null ? h('span', {}, eachText(i.low), h('small', { class: 'quiet' }, ` ${i.shops}`)) : h('span', { class: 'quiet' }, 'Nobody')),
+          h('td', {}, h('div', { class: 'it' }, webPicture(i.picture), h('div', { class: 'named' }, h('b', {}, i.name || i.key), i.kind ? h('small', {}, i.kind) : null))),
+          h('td', { class: 'n' }, i.units ? h('span', {}, i.units.toLocaleString('en-US'), h('small', {}, `${dollars(i.usd)}${i.mineUnits ? `, you ${i.mineUnits.toLocaleString('en-US')}` : ''}`))
+            : h('span', { class: 'quiet' }, 'None seen', i.mineUnits ? h('small', {}, `you ${i.mineUnits.toLocaleString('en-US')}`) : null)),
+          h('td', { class: 'n' }, i.soldEach ? eachText(i.soldEach) : h('span', { class: 'quiet' }, '-')),
+          h('td', { class: 'n' }, i.low !== null ? h('span', {}, eachText(i.low), h('small', {}, plural(i.shops, 'shop'))) : h('span', { class: 'quiet' }, 'Nobody')),
           h('td', { class: 'n' }, oppYours(i)),
           h('td', { class: 'n' }, oppSuggest(i)),
-          h('td', { class: 'go' }, oppButton(i)));
-      }))) : h('p', { class: 'hint' }, blank));
+          h('td', { class: 'n' }, oppButton(i)));
+      }))) : blank);
 }
 
 const SHOP_SOLD_COLS = {
@@ -2145,20 +2323,18 @@ const SHOP_COLS = {
 // What one starred shop sold, best earner first. A bundle is its own row, under its title.
 function oppShopSales(s, starMinutes) {
   const items = s.items || [];
-  return h('tr', { class: 'opp-sold-row', 'data-key': 'sold:' + s.id }, h('td', { colspan: 8 },
-    h('div', { class: 'opp-sold' },
+  return h('tr', { class: 'inner-row', 'data-key': 'sold:' + s.id }, h('td', { colspan: 8 },
+    h('div', { class: 'inner' },
       items.length ? h('table', {},
-        h('thead', {}, h('tr', {}, sortHead('shopSold', SHOP_SOLD_COLS, 'item', 'What it sold'),
-          [['sold', 'Sold', 'Offer units sold, last 7 days'], ['earned', 'Earned', 'What those sales took, last 7 days'], ['each', 'Each', 'Average price of one offer unit']]
-            .map(([col, t, tip]) => sortHead('shopSold', SHOP_SOLD_COLS, col, t, { class: 'n', title: tip })))),
+        h('thead', {}, h('tr', {}, sortHead('shopSold', SHOP_SOLD_COLS, 'item', 'What it sold, 7 days'),
+          [['sold', 'Sold'], ['earned', 'Earned'], ['each', 'Each']].map(([col, t]) => sortHead('shopSold', SHOP_SOLD_COLS, col, t, { class: 'n' })))),
         h('tbody', {}, sortRows('shopSold', items, SHOP_SOLD_COLS).map(i => h('tr', {},
-          h('td', {}, h('div', { class: 'it' }, i.picture ? h('img', { class: 'thumb', src: i.picture, alt: '', draggable: 'false' }) : h('span', { class: 'thumb none' }),
-            h('div', { class: 'named' }, h('b', {}, i.name), h('small', {}, i.bundle ? 'Bundle' : (i.kind || ''))))),
+          h('td', {}, h('div', { class: 'it' }, webPicture(i.picture), h('div', { class: 'named' }, h('b', {}, i.name), h('small', {}, i.bundle ? 'Bundle' : (i.kind || ''))))),
           h('td', { class: 'n' }, i.offers.toLocaleString('en-US')),
           h('td', { class: 'n' }, dollars(i.usd)),
           h('td', { class: 'n' }, i.each !== null ? offerPriceText(i.each) : ''))))
       ) : h('p', { class: 'hint' }, s.seen > 1 ? 'No sales seen yet.' : `Sales show after two reads, about ${starMinutes * 2} minutes.`),
-      h('button', { type: 'button', class: 'plain', 'data-do': 'oppOpenShop', 'data-name': s.name }, 'Open the shop on Eldorado'))));
+      h('button', { type: 'button', class: 'link', 'data-do': 'oppOpenShop', 'data-name': s.name }, 'Open the shop on Eldorado'))));
 }
 
 function oppShops(data) {
@@ -2173,35 +2349,35 @@ function oppShops(data) {
   const rows = [];
   for (const s of list) {
     const open = s.starred && oppOpen === s.id;
-    rows.push(h('tr', { 'data-key': s.id, class: 'link' + (open ? ' open' : ''), 'data-do': s.starred ? 'oppShopSales' : 'oppOpenShop', 'data-id': s.id, 'data-name': s.name,
-      title: s.starred ? 'What it sells most' : 'Open the shop on Eldorado' },
-      h('td', {}, h('div', { class: 'opp-shop' }, star(s), h('b', {}, s.name))),
+    rows.push(h('tr', { 'data-key': s.id, class: 'link' + (open ? ' open' : ''), 'data-do': s.starred ? 'oppShopSales' : 'oppOpenShop', 'data-id': s.id, 'data-name': s.name },
+      h('td', {}, h('div', { class: 'it' }, star(s), h('div', { class: 'named' }, h('button', { type: 'button', class: 'plain', 'data-do': s.starred ? 'oppShopSales' : 'oppOpenShop', 'data-id': s.id, 'data-name': s.name, 'aria-expanded': s.starred ? String(open) : null }, h('b', {}, s.name)),
+        h('small', {}, s.starred ? (open ? 'Hide what it sells' : 'See what it sells') : `Opens on Eldorado`)))),
       h('td', { class: 'n quiet' }, by(s)),
-      h('td', { class: 'n' }, s.ratings ? s.ratings.toLocaleString('en-US') : h('span', { class: 'quiet' }, s.seen ? '0' : 'Not read'), s.score !== null && s.score !== undefined ? h('small', { class: 'quiet' }, ` ${s.score}%`) : null),
+      h('td', { class: 'n' }, s.ratings ? s.ratings.toLocaleString('en-US') : h('span', { class: 'quiet' }, s.seen ? '0' : 'Not read'), s.score !== null && s.score !== undefined ? h('small', {}, `${s.score}%`) : null),
       h('td', { class: 'n' }, s.online === null || s.online === undefined ? h('span', { class: 'quiet' }, 'Not read') : s.online + '%'),
       h('td', { class: 'n quiet' }, hours(s)),
       h('td', { class: 'n' }, s.offers || h('span', { class: 'quiet' }, '0')),
       h('td', { class: 'n' }, s.usd ? dollars(s.usd) : h('span', { class: 'quiet' }, s.seen > 1 ? 'None seen' : '')),
-      h('td', { class: 'go' }, oppRemoving === s.id
-        ? h('button', { type: 'button', class: 'tool danger', 'data-do': 'oppRemove', 'data-id': s.id }, 'Remove?')
-        : h('button', { type: 'button', class: 'tool', 'data-do': 'oppRemoveAsk', 'data-id': s.id, 'aria-label': `Remove ${s.name}` }, 'Remove'))));
+      h('td', { class: 'n' }, oppRemoving === s.id
+        ? h('button', { type: 'button', class: 'line small danger', 'data-do': 'oppRemove', 'data-id': s.id }, 'Remove?')
+        : h('button', { type: 'button', class: 'line small', 'data-do': 'oppRemoveAsk', 'data-id': s.id, 'aria-label': `Remove ${s.name}` }, 'Remove'))));
     if (open) rows.push(oppShopSales(s, starMinutes));
   }
-  return h('section', { class: 'card items opp-shops' },
-    h('header', {}, h('h3', {}, 'Shops you watch'),
-      h('span', {}, `Read every hour, starred shops every ${starMinutes} minutes. Click a starred shop to see what it sells most.`)),
-    h('div', { class: 'opp-add' },
-      h('input', { class: 'filter', 'data-opp': 'name', value: oppName, placeholder: 'Username or profile link', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Shop to watch' }),
-      h('button', { type: 'button', class: 'solid', 'data-do': 'oppAdd', disabled: state.rivals.busy || !oppName.trim() }, 'Watch shop')),
+  return h('section', { class: 'sheet items opp-shops' },
+    sheetHead('Shops you watch', ask('shops', 'shops you watch'),
+      h('div', { class: 'end' },
+        h('input', { class: 'shop-name', 'data-opp': 'name', value: oppName, placeholder: 'Username or profile link', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Shop to watch' }),
+        h('button', { type: 'button', class: 'solid', 'data-do': 'oppAdd', disabled: state.rivals.busy || !oppName.trim() }, 'Watch shop'))),
+    askNote('shops', `Every shop is read once an hour, a starred one every ${starMinutes} minutes, and a starred shop also shows what it sells most. Online is the share of hourly reads the shop was listed. Sold is estimated over the last 7 days. Busiest hours are Tehran time.`),
     h('table', {},
       h('colgroup', {}, ['shop', 'by', 'ratings', 'online', 'hours', 'offers', 'sold', 'go'].map(c => h('col', { class: 's-' + c }))),
       h('thead', {}, h('tr', {}, sortHead('shops', SHOP_COLS, 'shop', 'Shop'),
-        [['by', 'Added by'], ['ratings', 'Ratings'], ['online', 'Online', 'Share of hourly reads the shop was listed, last 7 days'], [null, 'Busiest hours', 'Tehran time'], ['offers', 'Offers'], ['sold', 'Sold', 'Estimated, last 7 days']]
-          .map(([col, t, tip]) => col ? sortHead('shops', SHOP_COLS, col, t, { class: 'n', title: tip || null }) : h('th', { scope: 'col', class: 'n', title: tip || null }, t)),
-        h('th', { scope: 'col' }, ''))),
+        [['by', 'Added by'], ['ratings', 'Ratings'], ['online', 'Online'], [null, 'Busiest hours'], ['offers', 'Offers'], ['sold', 'Sold']]
+          .map(([col, t]) => col ? sortHead('shops', SHOP_COLS, col, t, { class: 'n' }) : h('th', { scope: 'col', class: 'n' }, t)),
+        h('th', { scope: 'col' }, h('span', { class: 'sr' }, 'Action')))),
       h('tbody', {}, rows)),
-    gone.length ? h('p', { class: 'hint opp-gone' }, 'Removed: ', gone.map((s, n) => [n ? ', ' : '',
-      h('button', { type: 'button', class: 'plain', 'data-do': 'oppRestore', 'data-name': s.name, title: 'Watch it again' }, s.name)])) : null);
+    gone.length ? h('p', { class: 'hint gone' }, 'Removed, click to watch again: ', gone.map((s, n) => [n ? ', ' : '',
+      h('button', { type: 'button', class: 'link', 'data-do': 'oppRestore', 'data-name': s.name }, s.name)])) : null);
 }
 
 // Why Create can't go yet, or '' when it can. The button stays clickable so a click always gets an answer.
@@ -2211,7 +2387,6 @@ const oppFormWaits = f =>
       : !(/^\d+$/.test(String(f.quantity).trim()) && Number(f.quantity) > 0) ? 'Type how many you have in Stock, a whole number above zero.'
         : !f.picture ? (f.pictureNote || 'The picture isn’t ready yet.')
           : '';
-const oppFormReady = f => !oppFormWaits(f);
 let oppWaitNote = '';
 
 // Takes the window's draft once per form. What the window reads later (picture, price) still lands, unless you typed over it.
@@ -2235,29 +2410,30 @@ const leastOrder = f => Number(f.price) > 0 ? Math.max(1, Math.ceil(SMALLEST_ORD
 // On Stock it opens under the item's row, so it isn't a card of its own there.
 function oppNew(f, inRow) {
   const busy = state.rivals.busy;
-  const field = (label, node) => h('label', { class: 'field' }, h('span', {}, label), node);
+  const field = (label, node, cls) => h('label', { class: cls ? 'field ' + cls : 'field' }, label, node);
   const waits = oppFormWaits(f);
   if (!waits) oppWaitNote = '';
   const least = leastOrder(f);
-  return h('section', { class: inRow ? 'opp-new in-row' : 'card opp-new' },
-    h('header', {}, h('h3', {}, `New offer: ${f.name}`), h('span', {}, f.kind || '')),
-    h('div', { class: 'opp-pic' },
-      f.picture ? h('img', { src: f.picture, alt: `${f.name} picture`, width: 96, height: 96 }) : h('span', { class: 'opp-pic-wait' }),
-      h('p', { class: 'hint' }, f.picture ? 'The item’s icon from the ARC Raiders wiki. It goes up with the offer.' : (f.pictureNote || 'Getting the item’s picture'))),
+  const said = oppWaitNote || (inRow && state.rivals.note) || '';
+  return h('section', { class: inRow ? 'opp-new in-row' : 'sheet opp-new' }, sheetHead(`New offer: ${f.name}`, h('span', {}, f.kind || '')),
     h('div', { class: 'opp-form' },
-      field('Title', h('input', { 'data-opp': 'title', value: f.title, maxlength: 150, spellcheck: 'false' })),
-      h('div', { class: 'opp-two' },
-        field('Price for one, $', h('input', { 'data-opp': 'price', value: f.price, inputmode: 'decimal', autocomplete: 'off' })),
-        field('Stock', h('input', { 'data-opp': 'quantity', value: f.quantity, inputmode: 'numeric', autocomplete: 'off', placeholder: 'How many you have' }))),
-      f.market ? h('p', { class: 'hint', role: 'status' }, f.market) : null,
-      least > 1 ? h('p', { class: 'hint' }, `At this price a buyer takes at least ${least}: Eldorado’s smallest order is $0.05.`) : null,
-      field('Description', h('textarea', { 'data-opp': 'description', rows: 7, maxlength: 2000, spellcheck: 'false' }, f.description))),
+      h('div', { class: 'opp-pic' },
+        f.picture ? h('img', { src: f.picture, alt: `${f.name} picture`, width: 96, height: 96 }) : h('span', { class: 'opp-pic-wait' }),
+        h('small', {}, f.picture ? 'Icon from the game’s wiki. It goes up with the offer.' : (f.pictureNote || 'Getting the item’s picture'))),
+      h('div', { class: 'opp-fields' },
+        field('Title', h('input', { 'data-opp': 'title', value: f.title, maxlength: 150, spellcheck: 'false' })),
+        h('div', { class: 'two' },
+          field('Price for one, $', h('input', { 'data-opp': 'price', value: f.price, inputmode: 'decimal', autocomplete: 'off' })),
+          field('Stock', h('input', { 'data-opp': 'quantity', value: f.quantity, inputmode: 'numeric', autocomplete: 'off', placeholder: 'How many you have' }))),
+        f.market ? h('p', { class: 'hint', role: 'status' }, f.market) : null,
+        least > 1 ? h('p', { class: 'hint' }, `At this price a buyer takes at least ${least}: Eldorado’s smallest order is $0.05.`) : null),
+      field('Description', h('textarea', { 'data-opp': 'description', rows: 7, maxlength: 2000, spellcheck: 'false' }, f.description), 'opp-text')),
     h('p', { class: 'hint' }, f.from ? `Copied from your offer “${f.from}”, with the item changed. ` : '',
       `Delivery ${DELIVERY_LABELS[f.delivery] || f.delivery}, as on your other offers.`),
-    h('div', { class: 'opp-actions' },
+    h('div', { class: 'acts' },
       h('button', { type: 'button', class: 'solid', 'data-do': inRow ? 'stockCreate' : 'oppCreate', disabled: busy, 'aria-disabled': waits ? 'true' : null }, busy ? 'Creating' : 'Create offer on Eldorado'),
-      h('button', { type: 'button', class: 'tool', 'data-do': 'oppCancel', disabled: busy }, 'Cancel'),
-      oppWaitNote || inRow && state.rivals.note ? h('span', { class: 'opp-wait' + (busy ? ' quiet' : ''), role: 'status' }, oppWaitNote || state.rivals.note) : null));
+      h('button', { type: 'button', class: 'line', 'data-do': 'oppCancel', disabled: busy }, 'Cancel'),
+      said ? h('span', { class: busy ? 'opp-wait quiet' : 'opp-wait', role: 'status' }, said) : null));
 }
 
 function createOffer(type) {
@@ -2273,23 +2449,23 @@ function createOffer(type) {
 
 function rivalsPage() {
   const r = state.rivals;
-  if (!state.hub) return h('p', { class: 'empty' }, 'Opportunities need your shared server. Add it in Settings, Eldorado key.');
+  if (!state.hub) return needsServer('Ideas', 'It reads the shops you watch every hour and says what to add and what to reprice.');
   syncOppForm();
   const data = rivalsData();
-  if (!data) return h('p', { class: 'empty' }, r && r.note ? r.note : 'Reading the shops you watch.');
-  const small = text => h('small', {}, text);
+  if (!data) return empty('look', 'Reading the shops you watch', r && r.note);
   const shops = data.sellers.filter(s => !s.removed);
   const count = a => data.items.filter(i => i.action === a).length;
-  return h('div', { class: 'scroll sales opportunities' },
-    h('div', { class: 'stats' },
-      stat('To add', count('add'), small('Selling, and not in your shop'), count('add') > 0),
-      stat('To raise', count('raise'), small('You are far under the cheapest shop')),
-      stat('To lower', count('lower'), small('They sell, you don’t, and you cost more')),
-      stat('Shops watched', shops.length, small(data.checked ? `Read ${ago(Date.parse(data.checked))} ago${data.running ? ', reading now' : ''}` : 'First read running'))),
-    r.note && r.noteTab !== 'stock' || data.problem ? h('p', { class: 'hint opp-note' }, r.noteTab !== 'stock' && r.note || data.problem) : null,
-    h('div', { class: 'market-bar' }, segment('View', [['todo', 'Opportunities'], ['shops', 'Shops']], oppShown === 'shops' ? 'shops' : 'todo', 'oppView')),
-    oppForm && oppForm.tab !== 'stock' && oppShown !== 'shops' ? oppNew(oppForm) : null,
-    oppShown === 'shops' ? oppShops(data) : oppTable(data));
+  const note = r.noteTab !== 'stock' && r.note || data.problem;
+  return [
+    h('div', { class: 'bar' },
+      oppShown === 'shops' ? h('button', { type: 'button', class: 'line', 'data-do': 'oppView', 'data-value': 'todo' }, 'Back to ideas')
+        : segment('Show', [['todo', `To do ${oppCount()}`], ['add', `Add ${count('add')}`], ['raise', `Raise ${count('raise')}`], ['lower', `Lower ${count('lower')}`], ['all', 'Everything']], oppShown, 'oppShown'),
+      h('div', { class: 'end' }, h('span', { class: 'quiet' }, data.checked ? `Read ${ago(Date.parse(data.checked))} ago${data.running ? ', reading now' : ''}` : 'First read running'),
+        oppShown === 'shops' ? null : h('button', { type: 'button', class: 'line', 'data-do': 'oppView', 'data-value': 'shops' }, `Shops you watch, ${shops.length}`))),
+    h('div', { class: 'scroll page-body' },
+      note ? h('p', { class: 'insight', role: 'status' }, note) : null,
+      oppForm && oppForm.tab !== 'stock' && oppShown !== 'shops' ? oppNew(oppForm) : null,
+      oppShown === 'shops' ? oppShops(data) : oppTable(data))];
 }
 
 // ---------- drawing ----------
@@ -2342,9 +2518,9 @@ function stockItems(d) {
 
 function stockPage() {
   const st = state.stock || {};
-  if (st.off) return h('p', { class: 'empty' }, 'Stock needs inventory files on your server. See docs/stock.md.');
+  if (st.off) return empty('look', 'Stock needs inventory files on your server', 'docs/stock.md in the project says how to set them up.');
   const d = stockData();
-  if (!d) return h('p', { class: 'empty' }, 'Reading your inventories.');
+  if (!d) return empty('look', 'Reading your inventories');
   const accounts = d.accounts.map(a => a.label);
   if (stockAcct !== 'All' && !accounts.includes(stockAcct)) stockAcct = 'All';
   const byId = {};
@@ -2358,14 +2534,18 @@ function stockPage() {
   const shown = stockShown === 'unlisted' ? unlisted : items.filter(i => i.live.length || i.total > 0);
   const low = stockLow(d, items);
   const inHead = accounts.length <= STOCK_ACCT_COLS && ['items', 'unlisted', 'low'].includes(stockShown);
-  return h('div', { class: 'scroll sales stock' },
+  const lists = ['items', 'unlisted', 'low'].includes(stockShown);
+  return [
     h('div', { class: 'bar' },
       segment('Show', [['items', 'All items'], ['low', `Running low ${low.filter(x => x.short).length}`], ['unlisted', `Not listed ${unlisted.length}`], ['fix', `Needs fixing ${stockOverCount()}`], ['report', 'Gained and lost']], stockShown, 'stockShown'),
-      // The item table says each inventory's age over its own column.
-      inHead ? h('span', { class: 'stock-read' }) : h('p', { class: 'stock-read' }, 'Read ', d.accounts.map((a, i) => [i ? ', ' : '',
-        h('span', { class: stockStale(a) ? 'fall' : null, title: stockReadTip(a) }, `${a.label} ${stockAgo(a.updated)}`)])),
-      h('button', { type: 'button', class: 'tool', 'data-do': 'stockRead', title: 'Ask your server for the newest inventory now' }, 'Read again')),
-    stockShown === 'report' ? stockReport(st) : stockShown === 'low' ? stockLowTable(low, d.accounts) : stockShown === 'fix' ? stockFix(d, accounts) : stockTable(d, shown, accounts));
+      lists ? searchBox({ 'data-stock-find': '1', type: 'search', value: stockFind, placeholder: 'Find an item', title: 'Ctrl+F', 'aria-label': 'Find an item' }) : null,
+      lists && stockShown !== 'low' && accounts.length > 1 ? choice({ 'data-stock-acct': '1', 'aria-label': 'Account' }, [['All', 'All accounts'], ...accounts.map(a => [a, `Held by ${a}`])], stockAcct) : null,
+      h('div', { class: 'end' },
+        // The item table says each inventory's age over its own column.
+        inHead ? null : h('span', { class: 'quiet' }, 'Read ', d.accounts.map((a, i) => [i ? ', ' : '', h('span', { class: stockStale(a) ? 'fall' : null }, `${a.label} ${stockAgo(a.updated)}`)])),
+        h('button', { type: 'button', class: 'line', 'data-do': 'stockRead', title: 'Ask your server for the newest inventory now' }, 'Read again'))),
+    h('div', { class: 'scroll page-body stock' },
+      stockShown === 'report' ? stockReport(st) : stockShown === 'low' ? stockLowTable(low, d.accounts) : stockShown === 'fix' ? stockFix(d, accounts) : stockTable(d, shown, accounts))];
 }
 
 // ---------- stock: what you hold, item by item ----------
@@ -2409,25 +2589,21 @@ function stockTable(d, items, accounts) {
   for (const i of list) {
     const open = stockOpen === i.key && i.live.length > 0;
     rows.push(stockItemRow(i, st, open, formKey === i.key, worth, apart ? accounts : null));
-    if (open) rows.push(h('tr', { class: 'opp-sold-row', 'data-key': 'in:' + i.key }, h('td', { colspan: cols.length }, h('div', { class: 'opp-sold' }, stockOffers(d, i.live, accounts)))));
-    if (formKey === i.key) rows.push(h('tr', { class: 'opp-sold-row', 'data-key': 'new:' + i.key }, h('td', { colspan: cols.length }, oppNew(mine, true))));
+    if (open) rows.push(h('tr', { class: 'inner-row', 'data-key': 'in:' + i.key }, h('td', { colspan: cols.length }, h('div', { class: 'inner' }, stockOffers(d, i.live, accounts)))));
+    if (formKey === i.key) rows.push(h('tr', { class: 'inner-row', 'data-key': 'new:' + i.key }, h('td', { colspan: cols.length }, oppNew(mine, true))));
   }
-  return h('section', { class: 'card items stock-items' },
-    h('div', { class: 'stock-find' },
-      h('input', { class: 'filter', 'data-stock-find': '1', type: 'search', value: stockFind, placeholder: 'Find an item', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Find an item' }),
-      accounts.length > 1 ? choice({ class: 'filter', 'data-stock-acct': '1', 'aria-label': 'Account' }, [['All', 'All accounts'], ...accounts.map(a => [a, `Held by ${a}`])], stockAcct) : null,
-      h('span', { class: 'quiet' }, plural(list.length, 'item'))),
-    said ? h('p', { class: 'note', role: 'status' }, said) : null,
+  return h('section', { class: 'sheet items stock-items' },
+    said ? h('p', { class: 'insight', role: 'status' }, said) : null,
     mine && !list.some(i => i.key === formKey) ? oppNew(mine, true) : null,
     list.length ? h('table', {},
       h('colgroup', {}, cols.map(c => h('col', { class: 't-' + c }))),
-      h('thead', {}, h('tr', {}, sortHead('stockItems', sorts, 'item', 'Item'),
+      h('thead', {}, h('tr', {}, sortHead('stockItems', sorts, 'item', plural(list.length, 'item')),
         sortHead('stockItems', sorts, 'held', 'You hold', { class: 'n' }),
         apart ? d.accounts.map(a => stockAcctHead('stockItems', sorts, a)) : h('th', { scope: 'col', class: 'who' }, 'Who has it'),
         worth ? sortHead('stockItems', sorts, 'value', 'Game value', { class: 'n', title: 'What the game pays for all of them, not dollars' }) : null,
-        sortHead('stockItems', sorts, 'listed', 'Listed', { class: 'n listed', title: 'Items on sale on Eldorado, all offers together' }))),
+        sortHead('stockItems', sorts, 'listed', 'Listed', { class: 'n listed' }))),
       h('tbody', {}, rows))
-      : h('p', { class: 'empty' }, word ? `No item matches “${stockFind.trim()}”.` : stockShown === 'unlisted' ? 'Everything you hold has an offer.' : 'These accounts hold nothing yet.'));
+      : word ? empty('look', `No item matches “${stockFind.trim()}”`) : stockShown === 'unlisted' ? empty('happy', 'Everything you hold has an offer') : empty('sleep', 'These accounts hold nothing yet'));
 }
 
 // ---------- stock: best sellers about to run out ----------
@@ -2471,17 +2647,15 @@ function stockLowTable(low, accounts) {
   const cols = lowCols(accounts), apart = accounts.length <= STOCK_ACCT_COLS;
   const word = stockFind.trim().toLowerCase();
   const list = sortRows('stockLow', low.filter(x => !word || x.o.title.toLowerCase().includes(word)), cols);
-  const head = (col, label, title) => sortHead('stockLow', cols, col, label, { class: col === 'item' ? null : 'n', title });
-  return h('section', { class: 'card items stock-items stock-low' },
-    h('div', { class: 'stock-find' },
-      h('input', { class: 'filter', 'data-stock-find': '1', type: 'search', value: stockFind, placeholder: 'Find an item', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Find an item' }),
-      h('span', { class: 'quiet' }, `What sells and lasts less than ${LOW_DAYS} days at the pace of the last 30`)),
+  const head = (col, label) => sortHead('stockLow', cols, col, label, { class: col === 'item' ? null : 'n' });
+  return h('section', { class: 'sheet items stock-items stock-low' },
+    h('p', { class: 'list-line' }, `What sells and lasts less than ${LOW_DAYS} days at the pace of the last 30. Change Listed right here.`),
     list.length ? h('table', {},
       h('colgroup', {}, ['item', 'sold', 'held', ...(apart ? accounts.map(() => 'acct') : ['who']), 'listed', 'price'].map(c => h('col', { class: 'l-' + c }))),
-      h('thead', {}, h('tr', {}, head('item', 'Item'), head('sold', 'Sold 30 d', 'Units sold in 30 days'),
-        head('held', 'You hold', 'In all your game accounts'), apart ? accounts.map(a => stockAcctHead('stockLow', cols, a)) : h('th', { scope: 'col', class: 'who' }, 'Who has it'), head('listed', 'Listed', 'Stock on Eldorado. Change it here'), head('price', 'Price'))),
+      h('thead', {}, h('tr', {}, head('item', 'Item'), head('sold', 'Sold 30\u00a0d'),
+        head('held', 'You hold'), apart ? accounts.map(a => stockAcctHead('stockLow', cols, a)) : h('th', { scope: 'col', class: 'who' }, 'Who has it'), head('listed', 'Listed'), head('price', 'Price'))),
       h('tbody', {}, list.map(x => stockLowRow(x, apart ? accounts : null))))
-      : h('p', { class: 'empty' }, word ? `No item matches “${stockFind.trim()}”.` : 'Nothing that sells is running low.'));
+      : word ? empty('look', `No item matches “${stockFind.trim()}”`) : empty('happy', 'Nothing that sells is running low'));
 }
 
 function stockLowRow(x, columns) {
@@ -2495,7 +2669,7 @@ function stockLowRow(x, columns) {
     x.heldLow ? x.fill ? `You hold ${lowDays(x.heldDays)} of sales` : 'You hold none' : null].filter(Boolean);
   return h('tr', { 'data-key': 'low:' + o.id, 'data-id': o.id, class: o.unsaved ? 'unsaved' : null },
     h('td', {}, h('button', { type: 'button', class: 'it stock-name', 'data-do': 'openOffer', 'data-offer': o.id, title: o.title }, picture(o, 'thumb'),
-      h('span', { class: 'low-name' }, h('b', {}, o.title.split(' | ')[0]), h('small', {}, why.join(' · ') || 'Enough for now')))),
+      h('span', { class: 'low-name' }, h('b', { title: o.title }, nameOf(o.title)), h('small', {}, why.join('. ') || 'Enough for now')))),
     h('td', { class: 'n' }, h('b', {}, n(o.soldUnits)), h('span', { class: 'sub' }, plural(o.sold, 'order'))),
     h('td', { class: 'n' + (x.heldLow ? ' bad' : '') }, x.held === null || x.held === undefined ? h('span', { class: 'quiet', title: 'No inventory item is tied to this offer. See Needs fixing' }, '-') : n(x.held),
       make ? h('span', { class: 'sub' }, '+ ' + [make.craft ? `${n(make.craft)} to craft` : '', make.buy ? `${n(make.buy)} to buy` : ''].filter(Boolean).join(', ')) : null),
@@ -2534,7 +2708,7 @@ function stockItemRow(i, st, open, filling, worth, columns) {
     h('td', { class: 'n listed' + (over ? ' bad' : '') }, i.live.length ? h('span', { class: 'on-sale' },
       shop ? h('span', { class: 'pill quiet shop', title: 'Bought in the game shop when an order comes, so a high stock is fine' }, 'shop') : null,
       paused ? h('span', { class: 'pill' }, 'paused') : null, over ? h('span', { class: 'pill warn', title: 'You list more than you hold' }, 'too many') : null,
-      h('b', {}, n(stockListed(i))), icon('M8.6 7.4 10 6l6 6-6 6-1.4-1.4 4.6-4.6z')) : stockAction(i, st, filling),
+      h('b', {}, n(stockListed(i))), ico('right')) : stockAction(i, st, filling),
       note ? h('div', { class: 'stock-note', role: 'status' }, note) : null));
 }
 
@@ -2543,9 +2717,9 @@ function stockAction(i, st, filling) {
   if (filling) return h('span', { class: 'quiet' }, 'Filling in');
   if ((st.made || []).includes(i.key)) return h('span', { class: 'pill up', title: 'It shows as listed after the server’s next read' }, 'Just listed');
   const closed = i.closed.find(o => state.offers.some(x => x.id === o.offerId));
-  if (closed) return h('button', { type: 'button', class: 'tool soft', 'data-do': 'openOffer', 'data-offer': closed.offerId, title: 'You have a closed offer for it: set its price and stock to list it again' }, 'Reopen');
+  if (closed) return h('button', { type: 'button', class: 'line small', 'data-do': 'openOffer', 'data-offer': closed.offerId, title: 'You have a closed offer for it: set its price and stock to list it again' }, 'Reopen');
   if (i.coins) return null;
-  return h('button', { type: 'button', class: 'tool soft', 'data-do': 'stockDraft', 'data-name': i.title, 'data-quantity': String(i.free || i.total), 'aria-label': `Add an offer for ${i.title}` }, 'Add offer');
+  return h('button', { type: 'button', class: 'line small', 'data-do': 'stockDraft', 'data-name': i.title, 'data-quantity': String(i.free || i.total), 'aria-label': `Add an offer for ${i.title}` }, 'Add offer');
 }
 
 // ---------- stock: what needs a fix ----------
@@ -2553,12 +2727,12 @@ function stockAction(i, st, filling) {
 function stockFix(d, accounts) {
   const st = state.stock;
   const over = stockLive(d).filter(r => r.over), loose = stockLive(d).filter(r => !r.matched);
-  if (!stockOverCount()) return h('p', { class: 'empty' }, 'Nothing to fix. You hold everything you list, and every offer knows its item.');
-  const block = (title, tip, list) => list.length ? h('section', { class: 'card items stock-offers' },
-    h('header', {}, h('h3', {}, title), h('span', {}, plural(list.length, 'offer'))), h('p', { class: 'hint' }, tip), stockOffers(d, list, accounts)) : null;
+  if (!stockOverCount()) return h('section', { class: 'sheet' }, empty('happy', 'Nothing to fix', 'You hold everything you list, and every offer knows its item.'));
+  const block = (title, tip, list) => list.length ? h('section', { class: 'sheet items stock-offers' },
+    sheetHead(title, h('span', { class: 'count' }, list.length)), h('p', { class: 'hint' }, tip), stockOffers(d, list, accounts)) : null;
   return [
     h('datalist', { id: 'stockNames' }, (d.names || []).map(n => h('option', { value: n }))),
-    st.note && !st.noteFor ? h('p', { class: 'note', role: 'status' }, st.note) : null,
+    st.note && !st.noteFor ? h('p', { class: 'insight', role: 'status' }, st.note) : null,
     block('Listed more than you hold', 'Lower the stock on the offer, or refill the account. Click an offer to open it.', over),
     stockShared(d),
     block('Not matched', 'SellerDesk can’t tell which item these offers sell. Pick it once and it keeps the link.', loose)];
@@ -2595,37 +2769,38 @@ function stockReport(st) {
   const rep = st.report;
   const [from, to] = stockRangeTimes();
   const bad = !(to > from);
-  const range = h('div', { class: 'bar' },
+  const range = h('div', { class: 'range' },
     segment('Range', [['today', 'Today'], ['yesterday', 'Yesterday'], ['week', '7 days'], ['month', '30 days'], ['custom', 'Pick dates']], stockRange.preset, 'stockPreset'),
-    stockRange.preset === 'custom' ? h('span', { class: 'payform' },
-      h('label', {}, 'From', h('input', { type: 'datetime-local', 'data-stock-range': 'from', 'data-key': 'stockfrom', value: stockRange.from })),
-      h('label', {}, 'To', h('input', { type: 'datetime-local', 'data-stock-range': 'to', 'data-key': 'stockto', value: stockRange.to })),
-      h('button', { type: 'button', class: 'tool', 'data-do': 'stockReportGo' }, 'Show')) : null);
+    stockRange.preset === 'custom' ? [
+      h('label', { class: 'inline' }, 'From', h('input', { type: 'datetime-local', 'data-stock-range': 'from', 'data-key': 'stockfrom', value: stockRange.from })),
+      h('label', { class: 'inline' }, 'To', h('input', { type: 'datetime-local', 'data-stock-range': 'to', 'data-key': 'stockto', value: stockRange.to })),
+      h('button', { type: 'button', class: 'go', 'data-do': 'stockReportGo' }, 'Show')] : null);
   if (bad && stockRange.preset === 'custom') return [range, h('p', { class: 'note bad' }, 'From must be before To.')];
   if (st.reportNote) return [range, h('p', { class: 'note bad', role: 'status' }, st.reportNote)];
-  if (!rep) return [range, h('p', { class: 'empty' }, 'Reading the report.')];
+  if (!rep) return [range, empty('look', 'Reading the report')];
   const blocks = [rep.all, ...rep.accounts];
   const shown = blocks.find(b => b.label === stockWho) || rep.all;
   const since = rep.first ? `History starts ${new Date(rep.first * 1000).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' })}.` : 'No history yet: it starts with the next inventory change.';
-  const note = rep.first && rep.first > rep.from ? h('p', { class: 'hint' }, since + ' Changes before that are not counted.') : null;
+  const note = rep.first && rep.first > rep.from ? h('p', { class: 'insight' }, since + ' Changes before that are not counted.') : null;
   return [range, note,
-    h('div', { class: 'stats' }, blocks.slice(0, 4).map(b => stat(b.label, gameValue(b.netValue),
-      h('small', { class: b.netValue < 0 ? 'fall' : null }, `Items ${gameValue(b.gainedValue - b.lostValue)}, coins ${gameValue(b.coins)}`), b.label === 'All'))),
-    h('div', { class: 'bar' }, segment('Account', blocks.map(b => [b.label, b.label]), shown.label, 'stockWho')),
+    // Each block is both the figure and the way to its list.
+    h('div', { class: 'whos', role: 'tablist', 'aria-label': 'Account' }, blocks.map(b => h('button', { type: 'button', role: 'tab', class: 'who-block', 'data-key': 'w' + b.label, 'data-do': 'stockWho', 'data-value': b.label, 'aria-selected': String(b.label === shown.label) },
+      h('span', {}, b.label === 'All' ? 'All accounts' : b.label), h('b', { class: b.netValue < 0 ? 'fall' : null }, gameValue(b.netValue)),
+      h('small', {}, `Items ${gameValue(b.gainedValue - b.lostValue)}, coins ${gameValue(b.coins)}`)))),
     h('p', { class: 'hint' }, shown.label === 'All'
-      ? 'All accounts together. Items you moved between your own accounts cancel out. Values are game values.'
-      : `${plural(shown.changes, 'inventory change')} in this range. Values are game values, the price the game pays per item.`),
-    shown.items.length ? h('section', { class: 'card items stock-report' },
+      ? 'Items you moved between your own accounts cancel out. Values are what the game pays, not dollars.'
+      : `${plural(shown.changes, 'inventory change')} in this range. Values are what the game pays, not dollars.`),
+    shown.items.length ? h('section', { class: 'sheet items stock-report' },
       h('table', {},
-        h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Item'), h('th', { scope: 'col', class: 'n' }, 'Gained'), h('th', { scope: 'col', class: 'n' }, 'Lost'),
-          h('th', { scope: 'col', class: 'n' }, 'Net'), h('th', { scope: 'col', class: 'n' }, 'Game value each'), h('th', { scope: 'col', class: 'n' }, 'Net value'))),
+        h('colgroup', {}, ['item', 'num', 'num', 'num', 'val', 'val'].map(c => h('col', { class: 'g-' + c }))),
+        h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Item'), ['Gained', 'Lost', 'Net', 'Value each', 'Net value'].map(t => h('th', { scope: 'col', class: 'n' }, t)))),
         h('tbody', {}, shown.items.map(r => h('tr', { 'data-key': 'rep:' + r.title },
           h('td', {}, h('div', { class: 'it' }, itemPicture(r.title), h('b', {}, r.title))),
-          h('td', { class: 'n' }, r.gained || ''), h('td', { class: 'n' }, r.lost || ''),
-          h('td', { class: 'n' + (r.net < 0 ? ' bad' : '') }, gameValue(r.net)),
+          h('td', { class: 'n' }, r.gained || '-'), h('td', { class: 'n' }, r.lost || '-'),
+          h('td', { class: 'n' + (r.net < 0 ? ' fall' : '') }, gameValue(r.net)),
           h('td', { class: 'n quiet' }, (r.value || 0).toLocaleString('en-US')),
-          h('td', { class: 'n' + (r.netValue < 0 ? ' bad' : '') }, gameValue(r.netValue)))))))
-      : h('p', { class: 'empty' }, shown.coins ? 'Only coins changed in this range.' : 'Nothing changed in this range.')];
+          h('td', { class: 'n' + (r.netValue < 0 ? ' fall' : '') }, gameValue(r.netValue)))))))
+      : h('section', { class: 'sheet' }, empty('sleep', shown.coins ? 'Only coins changed in this range' : 'Nothing changed in this range'))];
 }
 
 // Offers next to what you hold: the inside of an open item, and the lists under Needs fixing.
@@ -2674,7 +2849,7 @@ function stockShared(d) {
     ? h('span', { title: g.offers.join(', ') }, `${g.offers.slice(0, SHARED_OFFERS).join(', ')} +${g.offers.length - SHARED_OFFERS} more`)
     : g.offers.join(', ');
   const rest = groups.slice(SHARED_SHOWN);
-  return h('section', { class: 'card stock-shared' },
+  return h('section', { class: 'sheet stock-shared' },
     h('header', {}, h('h3', {}, 'Shared materials'), h('span', {}, `${plural(groups.length, 'material')} short`)),
     h('p', { class: 'hint' }, 'These offers craft or buy from the same pile. Each one alone is covered, but not all of them at once.'),
     h('ul', {}, groups.slice(0, SHARED_SHOWN).map(g => h('li', { 'data-key': 'shared:' + g.resource },
@@ -2711,12 +2886,15 @@ let sentTab = null;
 function draw() {
   document.body.dataset.theme = state.theme === 'light' ? 'light' : 'dark';
   if (state.finance) settlePending();
+  lastIn[groupOf(tab)[0]] = tab;
   // The app reads requests faster while that tab is open, so it hears of every way the tab changes.
   if (tab !== sentTab) {
     sentTab = tab;
     send('tab', { value: tab });
   }
-  const next = h('div', { id: 'app' }, h('div', { class: 'shell' }, band(state.order), topBar(), attention(), PAGES[tab]()), undoToast());
+  const [nav, foot] = rail();
+  const next = h('div', { id: 'app' }, h('div', { class: 'shell' }, nav, h('div', { class: 'ticket-slot' }, ticket(state.order)), foot,
+    h('main', { class: 'main' }, pageHead(), h('div', { class: 'strips' }, strips()), h('div', { class: 'page p-' + tab, 'data-key': 'page-' + tab }, PAGES[tab]()))), undoToast());
   holdOld(next);
   morph(document.getElementById('app'), next);
   // The page's security policy refuses style attributes, but not styles set from script.
@@ -2757,6 +2935,8 @@ function tick() {
     if (order) node.textContent = clock(order);
   }
   if (!state.order) return;
+  const slip = document.querySelector('.ticket');
+  if (slip && slip.dataset.mood !== orderMood(state.order)) return draw();   // the parcel's face follows the clock
   for (const node of document.querySelectorAll('[data-clock]')) node.textContent = clock(state.order);
   for (const node of document.querySelectorAll('[data-fuse]')) node.setAttribute('width', Math.round(fuseShare(state.order) * 1000));
 }
@@ -2779,6 +2959,33 @@ const CLICKS = {
   tab(target) {
     tab = target.dataset.value;
     bulk = null;
+    draw();
+  },
+  open(target) {
+    const key = target.dataset.value;
+    if (opened.has(key)) opened.delete(key); else opened.add(key);
+    if (key === 'extend' && !opened.has(key)) asking = null;
+    draw();
+  },
+  menu(target) {
+    menu = menu === target.dataset.value ? null : target.dataset.value;
+    draw();
+  },
+  offerTab(target) {
+    offerTab = target.dataset.value;
+    draw();
+  },
+  moreColumns() {
+    moreColumns = !moreColumns;
+    store(COLUMN_STORE, moreColumns);
+    draw();
+  },
+  openOrderHere(target) {
+    tab = 'orders';
+    ordersShown = 'open';
+    orderFilter = '';
+    pickedOrder = target.dataset.order;
+    asking = null;
     draw();
   },
   view(target) {
@@ -3220,14 +3427,14 @@ const CLICKS = {
 // The boosting and custom requests buyers send. Your server reads and prices them, and sends offers by itself
 // in Live mode; this tab shows what came in, what each would cost, and lets you answer any one by hand.
 // Layout and setup follow Voltstrike's request bot: a state column, a feed of cards whose offer is changed in
-// place, and a quick setup of plain questions that starts from a price sheet instead of empty boxes.
+// place, and a Prices and rules page of plain questions that starts from a price sheet instead of empty boxes.
 let reqShown = 'open';      // a key of REQ_SHOWS
 let reqView = 'feed';       // feed | stats | losing
 let reqLosingDays = '30';   // 7 | 30 | 90
-let reqPairs = null;        // { cat, from } while a kind's full price table is open in Quick setup
+let reqPairs = null;        // { cat, from } while a kind's full price table is open in Prices and rules
 let reqAi = null;           // { text, copied, error, changes, next } while "Change many prices with AI" is open
 let reqMsgAt = 0;           // the message version a token button adds to
-let reqSetup = null;        // a working copy of the server's settings while Quick setup is open
+let reqSetup = null;        // a working copy of the server's settings while Prices and rules is open
 let reqStandard = {};       // per kind, the "Standard" sheet the presets scale: your sold prices, else your current ones
 let reqSetupError = '';
 let reqAskLive = false;     // Live waits for a second click
@@ -3296,32 +3503,34 @@ function reqLevels(r) {
 function reqChips(r) {
   const mine = r.mine || {};
   const q = r.quote || {};
-  if (reqWon(r)) return h('span', { class: 'pill up' }, 'Won');
-  if (reqLost(r)) return h('span', { class: 'pill warn' }, 'Lost');
-  if (reqSent(r)) return h('span', { class: 'pill up' }, mine.by === 'auto' ? '✓ Sent by itself' : '✓ Offer sent');
-  if (reqFailed(r)) return h('span', { class: 'pill warn' }, 'Failed');
-  if (r.spam) return h('span', { class: 'pill warn' }, 'Spam');
-  if (r.state && r.state !== 'Active') return h('span', { class: 'pill quiet' }, r.state === 'Gone' ? 'Gone' : r.state === 'Bought' ? 'Bought' : 'Closed');
-  if (r.skipped) return h('span', { class: 'pill quiet' }, 'Skipped');
-  if (r.ruleSkip) return h('span', { class: 'pill quiet', title: r.ruleSkip }, 'Your rule skips it');
-  if (q.price == null) return h('span', { class: 'pill warn' }, q.kind === 'review' ? 'Read it' : 'No price');
-  return q.sure ? null : h('span', { class: 'pill warn' }, 'Check it');
+  const pill = (tone, text) => h('span', { class: ('pill ' + tone).trim() }, text);
+  if (reqWon(r)) return pill('up', 'Won');
+  if (reqLost(r)) return pill('', 'Lost');
+  if (reqSent(r)) return pill('up', mine.by === 'auto' ? 'Sent by itself' : 'Offer sent');
+  if (reqFailed(r)) return pill('wrong', 'Failed');
+  if (r.spam) return pill('', 'Spam');
+  if (r.state && r.state !== 'Active') return pill('', r.state === 'Gone' ? 'Gone' : r.state === 'Bought' ? 'Bought' : 'Closed');
+  if (r.skipped) return pill('', 'Skipped');
+  if (r.ruleSkip) return pill('', 'Your rule skips it');
+  if (q.price == null) return pill('note', q.kind === 'review' ? 'Read it' : 'No price');
+  return q.sure ? null : pill('note', 'Check it');
 }
 
-// "Your offer $2.40 · 20 min ✎": the offer, or the price waiting to go, and a click opens the row to change it.
+// The one price on a card: your offer, or the price waiting to go. A click opens the row to change it.
 function reqOfferChip(r) {
   const mine = r.mine || {};
   const q = r.quote || {};
   const open = r.state === 'Active' && !r.spam;
-  let label;
-  if ((reqSent(r) || reqWon(r) || reqLost(r)) && mine.price != null) label = [h('small', {}, 'Your offer'), h('b', {}, dollars(Number(mine.price))), mine.delivery ? ' · ' + deliveryLabel(mine.delivery) : ''];
-  else if (reqLost(r)) label = [h('small', {}, 'Your offer'), h('b', {}, '–')];
-  else if (mine.by === 'simulate') label = [h('small', {}, 'Would send'), h('b', {}, dollars(Number(mine.price))), mine.delivery ? ' · ' + deliveryLabel(mine.delivery) : ''];
-  else if (q.price != null) label = [h('small', {}, 'Your price'), h('b', {}, dollars(q.price)), q.delivery ? ' · ' + deliveryLabel(q.delivery) : ''];
-  else label = [h('small', {}, 'Set a price')];
-  if (!open || reqWon(r)) return h('span', { class: 'offer-chip still' }, label);
-  return h('button', { type: 'button', class: reqEditing === r.id ? 'offer-chip on' : 'offer-chip', 'data-do': 'reqEdit', 'data-id': r.id, 'aria-expanded': String(reqEditing === r.id), title: 'Change price and delivery time' },
-    label, h('span', { class: 'pen', 'aria-hidden': 'true' }, '✎'));
+  const line = (what, price, delivery) => [h('small', {}, what, delivery ? `, ${deliveryLabel(delivery)}` : ''), h('b', {}, price)];
+  let label = null;
+  if ((reqSent(r) || reqWon(r) || reqLost(r)) && mine.price != null) label = line('Your offer', dollars(Number(mine.price)), mine.delivery);
+  else if (reqLost(r)) label = line('Your offer', '-');
+  else if (mine.by === 'simulate') label = line('Would send', dollars(Number(mine.price)), mine.delivery);
+  else if (q.price != null) label = line('Your price', dollars(q.price), q.delivery);
+
+  if (!label) return null;
+  if (!open || reqWon(r)) return h('span', { class: 'offer-chip still' }, h('span', {}, label));
+  return h('button', { type: 'button', class: 'offer-chip', 'data-do': 'reqEdit', 'data-id': r.id, 'aria-expanded': String(reqEditing === r.id), title: 'Change price and delivery time' }, h('span', {}, label), ico('pen'));
 }
 
 function reqFacts(r) {
@@ -3329,10 +3538,8 @@ function reqFacts(r) {
   const facts = r.fields.filter(([label]) => !skip.has(label.toLowerCase()));
   const said = r.fields.filter(([label]) => ['request description', 'provide any additional information'].includes(label.toLowerCase())).map(([, v]) => v);
   return [
-    facts.length || r.platform ? h('div', { class: 'req-facts' },
-      facts.map(([label, value]) => h('span', {}, h('small', {}, label), ' ', h('b', {}, value))),
-      r.platform ? h('span', {}, h('small', {}, 'Platform'), ' ', h('b', {}, r.platform)) : null) : null,
-    said.length ? h('blockquote', { class: 'req-said' }, `“${said.join(' · ')}”`) : null,
+    said.length ? h('blockquote', { class: 'req-said' }, said.join(' ')) : null,
+    facts.length ? h('div', { class: 'req-facts' }, facts.map(([label, value]) => h('span', {}, h('small', {}, label), ' ', value))) : null,
   ];
 }
 
@@ -3350,58 +3557,52 @@ function reqEditRow(r) {
   const price = draft.price !== undefined ? draft.price : base.price;
   const delivery = draft.delivery !== undefined ? draft.delivery : base.delivery;
   return h('div', { class: 'req-edit', 'data-key': 'e' + r.id },
-    h('span', { class: 'quiet' }, reqSent(r) ? 'Change your offer' : 'Send your own offer'),
-    h('label', { class: 'req-price' }, '$', h('input', { 'data-req': 'price', 'data-id': r.id, value: price, inputmode: 'decimal', placeholder: 'price', autocomplete: 'off', 'aria-label': 'Your price in USD' })),
-    choice({ 'data-req': 'delivery', 'data-id': r.id, 'aria-label': 'Delivery time' }, deliveryChoices(), delivery),
-    h('span', { class: 'grow' }),
-    h('button', { type: 'button', class: 'solid', 'data-do': 'reqSend', 'data-id': r.id, disabled: state.requests.busy || !typed(price) }, reqSent(r) ? 'Update offer' : 'Send offer'),
+    h('label', { class: 'field' }, 'Price, $', h('input', { 'data-req': 'price', 'data-id': r.id, value: price, inputmode: 'decimal', placeholder: '0.00', autocomplete: 'off', 'aria-label': 'Your price in USD' })),
+    h('label', { class: 'field' }, 'Ready in', choice({ 'data-req': 'delivery', 'data-id': r.id, 'aria-label': 'Delivery time' }, deliveryChoices(), delivery)),
+    h('button', { type: 'button', class: 'go', 'data-do': 'reqSend', 'data-id': r.id, disabled: state.requests.busy || !typed(price) }, reqSent(r) ? 'Update offer' : 'Send this offer'),
     h('button', { type: 'button', class: 'line', 'data-do': 'reqEditCancel' }, 'Cancel'));
 }
 
-function reqCard(r) {
+// One request: what they want and what they wrote at the left, your one price and what to do with it at the right.
+// How the price came about sits behind Details, and everything rare (block, hide, withdraw) behind the dots.
+function reqCard(r, i) {
   const q = r.quote || {};
   const mine = r.mine || {};
   const open = r.state === 'Active' && !r.spam;
   const basis = q.kind === 'levels' || /^levels /.test(q.basis || '') ? '' : q.basis;   // the title already says 1 → 75
-  const quick = open && !reqSent(r) && !reqWon(r) && q.price != null && reqEditing !== r.id;
-  const cls = ['req', reqWon(r) ? 'won' : reqSent(r) ? 'sent' : '', r.state !== 'Active' ? 'closed' : ''].filter(Boolean).join(' ');
+  const fresh_ = open && !reqSent(r) && !reqWon(r), editingThis = reqEditing === r.id;
   const why = r.ruleSkip && !reqSent(r) && !r.skipped ? `Skipped: ${r.ruleSkip}` : '';
-  return h('article', { class: cls, 'data-key': 'r' + r.id },
-    h('div', { class: 'req-head' },
-      h('div', { class: 'req-title' }, h('b', {}, r.category || 'Request', reqLevels(r) ? ` ${reqLevels(r)}` : ''),
-        h('small', { class: 'quiet' }, `${r.game} · ${reqAge(r)}`)),
-      h('div', { class: 'req-right' }, reqChips(r), reqOfferChip(r))),
-    reqFacts(r),
-    basis || q.why || why || (q.steps || []).length ? h('p', { class: 'req-quote' },
-      basis ? h('span', { class: 'quiet' }, basis) : null,
-      why ? h('span', { class: 'quiet' }, (basis ? ' · ' : '') + why) : null,
-      q.why ? h('span', { class: q.price != null ? 'warn-text' : 'quiet' }, (basis || why ? ' · ' : '') + q.why) : null,
-      (q.steps || []).length ? h('button', { type: 'button', class: 'link how-link', 'data-do': 'reqHow', 'data-id': r.id, 'aria-expanded': String(reqHow.has(r.id)) },
-        reqHow.has(r.id) ? 'Hide the math' : 'How?') : null) : null,
-    reqHow.has(r.id) && (q.steps || []).length ? howList(q.steps, 'h' + r.id) : null,
-    reqLost(r) && r.winner ? reqWinnerLine(r) : null,
-    h('div', { class: 'req-buyer quiet' },
-      h('span', { class: 'avatar', 'aria-hidden': 'true' }, (r.buyer || '?').slice(0, 1).toUpperCase()),
-      h('b', {}, r.buyer), buyerNote(r.buyer) ? h('small', { class: 'buyer-tag' }, buyerNote(r.buyer)) : null,
-      h('span', {}, plural(r.buyerOrders || 0, 'review')),
-      r.buyerOrders && r.buyerScore != null ? h('span', {}, `${Math.round(r.buyerScore)}% positive`) : null,
-      r.buyerSeller ? h('span', { class: 'warn-text' }, 'also a seller') : null,
-      r.sellers ? h('span', {}, `${r.sellers} sellers can see this`) : null,
-      r.viewers ? h('span', {}, `${r.viewers} looking`) : null,
-      reqSent(r) ? h('span', { class: 'up-text' }, 'offer sent ✓') : null),
-    mine.error ? h('p', { class: 'note bad' }, mine.error) : null,
-    reqEditing === r.id && open ? reqEditRow(r) : null,
-    h('div', { class: 'req-act' },
-      quick ? h('button', { type: 'button', class: 'solid', 'data-do': 'reqSend', 'data-id': r.id, 'data-quick': '1', disabled: state.requests.busy },
-        `Send offer ${dollars(q.price)}`) : null,
-      open && !reqSent(r) && !reqWon(r) && q.price == null && reqEditing !== r.id
-        ? h('button', { type: 'button', class: 'solid', 'data-do': 'reqEdit', 'data-id': r.id }, 'Type a price') : null,
-      h('button', { type: 'button', class: 'line', 'data-do': 'reqOpenSite', 'data-url': `/boosting-request/${r.id}` }, 'Open on Eldorado'),
-      reqSent(r) && open ? h('button', { type: 'button', class: 'line', 'data-do': 'reqWithdraw', 'data-id': r.id }, 'Withdraw offer') : null,
-      open && !reqSent(r) && !reqWon(r) || r.skipped
-        ? h('button', { type: 'button', class: 'line', 'data-do': 'reqSkip', 'data-id': r.id, 'data-skipped': String(!r.skipped) }, r.skipped ? 'Undo skip' : 'Skip') : null,
-      r.blocked ? h('span', { class: 'quiet' }, 'Blocked') : h('button', { type: 'button', class: 'line danger', 'data-do': 'reqBlock', 'data-buyer': r.buyer }, 'Block buyer'),
-      h('button', { type: 'button', class: 'line', 'data-do': 'reqHide', 'data-id': r.id, 'data-hidden': String(!r.hidden) }, r.hidden ? 'Show again' : 'Hide (spam)')));
+  const shown = reqHow.has(r.id), steps = q.steps || [], menuKey = 'req:' + r.id;
+  const item = (action, attrs, text, danger) => h('button', Object.assign({ type: 'button', role: 'menuitem', class: danger ? 'menu-item danger' : 'menu-item', 'data-do': action, 'data-key': action, 'data-id': r.id }, attrs), text);
+  return h('article', { class: 'req' + (r.state !== 'Active' ? ' closed' : ''), 'data-key': 'r' + r.id },
+    h('div', { class: 'req-what' },
+      h('div', { class: 'req-title' }, h('h3', {}, r.category || 'Request', reqLevels(r) ? ` ${reqLevels(r)}` : ''), reqChips(r), h('small', {}, [r.game, r.platform, reqAge(r)].filter(Boolean).join(', '))),
+      reqFacts(r),
+      h('p', { class: 'req-buyer' }, h('b', {}, r.buyer),
+        h('span', {}, r.buyerOrders ? `${plural(r.buyerOrders, 'review')}${r.buyerScore != null ? `, ${Math.round(r.buyerScore)}% positive` : ''}` : 'no reviews yet'),
+        r.buyerSeller ? h('span', { class: 'warn-text' }, 'also a seller') : null,
+        r.blocked ? h('span', { class: 'warn-text' }, 'blocked by you') : null,
+        buyerNote(r.buyer) ? h('span', { class: 'buyer-tag' }, buyerNote(r.buyer)) : null,
+        steps.length || basis || r.sellers || r.viewers ? h('button', { type: 'button', class: 'link', 'data-do': 'reqHow', 'data-id': r.id, 'aria-expanded': String(shown) }, shown ? 'Hide details' : 'Details') : null),
+      why || q.why ? h('p', { class: q.why && q.price != null ? 'note warn-text' : 'note' }, [why, q.why].filter(Boolean).join('. ')) : null,
+      mine.error ? h('p', { class: 'note bad' }, mine.error) : null,
+      reqLost(r) && r.winner ? reqWinnerLine(r) : null,
+      shown ? h('div', { class: 'req-more', 'data-key': 'h' + r.id }, basis ? h('p', {}, `Priced by: ${basis}`) : null, steps.length ? howList(steps, 'steps') : null,
+        r.sellers || r.viewers ? h('p', {}, [r.sellers ? `${r.sellers} sellers can see this` : '', r.viewers ? `${r.viewers} looking now` : ''].filter(Boolean).join(', ')) : null) : null),
+    h('div', { class: 'req-do' }, reqOfferChip(r),
+      h('div', { class: 'acts' },
+        fresh_ && !editingThis ? q.price != null
+          ? h('button', { type: 'button', class: i ? 'go' : 'solid', 'data-do': 'reqSend', 'data-id': r.id, 'data-quick': '1', disabled: state.requests.busy, 'aria-label': `Send offer ${dollars(q.price)} to ${r.buyer}` }, 'Send offer')
+          : h('button', { type: 'button', class: i ? 'go' : 'solid', 'data-do': 'reqEdit', 'data-id': r.id }, 'Type a price') : null,
+        fresh_ || r.skipped ? h('button', { type: 'button', class: 'line', 'data-do': 'reqSkip', 'data-id': r.id, 'data-skipped': String(!r.skipped) }, r.skipped ? 'Undo skip' : 'Skip') : null,
+        h('div', { class: 'menu-wrap', 'data-menu': menuKey },
+          h('button', { type: 'button', class: 'x', 'data-do': 'menu', 'data-value': menuKey, 'aria-haspopup': 'menu', 'aria-expanded': String(menu === menuKey), 'aria-label': `More for ${r.buyer}'s request` }, ico('dots')),
+          menu === menuKey ? h('div', { class: 'pop menu', role: 'menu' },
+            item('reqOpenSite', { 'data-url': `/boosting-request/${r.id}` }, 'Open on Eldorado'),
+            reqSent(r) && open ? item('reqWithdraw', {}, 'Withdraw offer', true) : null,
+            item('reqHide', { 'data-hidden': String(!r.hidden) }, r.hidden ? 'Show again' : 'Hide as spam'),
+            r.blocked ? null : item('reqBlock', { 'data-buyer': r.buyer }, `Block ${r.buyer}`, true)) : null))),
+    editingThis && open ? reqEditRow(r) : null);
 }
 
 // "+10%" red when you were dearer than the winner, green when cheaper.
@@ -3411,16 +3612,13 @@ function overText(yours, theirs) {
   return h('span', { class: pct > 0 ? 'down-text' : 'up-text' }, `${pct > 0 ? '+' : pct < 0 ? '−' : '±'}${Math.abs(pct)}%`);
 }
 
-// "Won by NightOwl at $2.50 · 1 hour, 179 reviews": the offer the buyer picked over yours.
+// "Won by NightOwl at $2.50, 1 hour": the offer the buyer picked over yours.
 function reqWinnerLine(r) {
   const w = r.winner;
   const mine = Number((r.mine || {}).price);
-  return h('p', { class: 'req-winner' },
-    h('span', { class: 'quiet' }, 'Won by '), h('b', {}, w.seller || 'another seller'),
-    w.reviews != null ? h('span', { class: 'quiet' }, ` (${plural(w.reviews, 'review')})`) : null,
-    h('span', { class: 'quiet' }, ' at '), h('b', {}, w.price != null ? dollars(Number(w.price)) : '–'),
-    w.delivery ? h('span', { class: 'quiet' }, ` · ${deliveryLabel(w.delivery)}`) : null,
-    mine > 0 && w.price > 0 ? [h('span', { class: 'quiet' }, '. Yours was '), overText(mine, Number(w.price))] : null);
+  return h('p', { class: 'note' }, 'Won by ', h('b', {}, w.seller || 'another seller'), w.reviews != null ? ` (${plural(w.reviews, 'review')})` : '',
+    ' at ', h('b', {}, w.price != null ? dollars(Number(w.price)) : '-'), w.delivery ? `, ${deliveryLabel(w.delivery)}` : '',
+    mine > 0 && w.price > 0 ? ['. Yours was ', overText(mine, Number(w.price))] : null);
 }
 
 // "20 → 75: 55 × $0.04 = $2.20", one line per part of the price, as the server worked it out.
@@ -3428,22 +3626,16 @@ function howList(steps, key) {
   return h('ol', { class: 'how-list', 'data-key': key }, steps.map(line => h('li', {}, line)));
 }
 
-const secs = v => v == null ? '–' : v < 60 ? `${Math.round(v)} s` : `${Math.round(v / 60)} min`;
+const secs = v => v == null ? '-' : v < 60 ? `${Math.round(v)} s` : `${Math.round(v / 60)} min`;
 
 // How the server's desk is doing, so a quiet feed reads as "no requests" and not as "it stopped".
 function reqHealth(d) {
   const hl = d.health || {};
   const st = d.stats || {};
-  const bad = hl.errors > 0 || hl.holding;
-  return h('div', { class: bad ? 'health warn' : 'health' },
-    h('b', {}, bad ? 'Server: having trouble' : 'Server: working'),
-    h('small', {}, `Reads every ${hl.pollSeconds || 10} s · ${hl.passes || 0} reads in the last hour`
-      + (hl.passSeconds != null ? ` · ${hl.passSeconds} s each` : '')),
-    hl.errors ? h('small', { class: 'warn-text' }, `${plural(hl.errors, 'failed read')} in the last hour`) : null,
-    hl.holding ? h('small', { class: 'warn-text' }, 'Eldorado asked for fewer requests. Reads wait, then go on.') : null,
-    st.seenAfter != null ? h('small', {}, `New requests seen ${secs(st.seenAfter)} after the buyer posts`) : null,
-    st.reaction != null ? h('small', {}, `Auto offers out ${secs(st.reaction)} after the buyer posts`) : null,
-    st.ruleSkipped ? h('small', {}, `${plural(st.ruleSkipped, 'request')} skipped by your rules today`) : null);
+  return [`Reads every ${hl.pollSeconds || 10} s, ${hl.passes || 0} reads in the last hour${hl.passSeconds != null ? `, ${hl.passSeconds} s each` : ''}`,
+    st.seenAfter != null ? `New requests seen ${secs(st.seenAfter)} after the buyer posts` : '',
+    st.reaction != null ? `Auto offers out ${secs(st.reaction)} after the buyer posts` : '',
+    st.ruleSkipped ? `${plural(st.ruleSkipped, 'request')} skipped by your rules today` : ''].filter(Boolean).map(t => h('li', {}, t));
 }
 
 // ---------- the state column ----------
@@ -3456,47 +3648,53 @@ function rulePriced(rule) {
 }
 
 const MODE_TEXT = {
-  off: ['Off', 'Nothing goes out by itself. You answer each request from its card.'],
-  simulate: ['Simulating', 'Your server prices every new request and sends nothing. What it would have sent shows under Sent.'],
-  live: ['Live', 'Real offers go out to buyers the moment a request you priced comes in.'],
+  off: ['Off', 'Nothing goes out by itself. You answer each one.'],
+  simulate: ['Simulate', 'Prices every request and sends nothing. See it under Sent.'],
+  live: ['Live', 'Real offers go out the moment a request you priced comes in.'],
 };
 
+// The auto sender in one block: the switch is also what says which mode it is in.
 function reqStatus(d) {
   const mode = d.settings.mode;
   const kinds = pricedKinds(d.settings);
   const priced = kinds.filter(([, rule]) => rulePriced(rule)).length;
   const auto = kinds.filter(([, rule]) => rule.auto && rulePriced(rule)).map(([name]) => name);
-  const [title, text] = MODE_TEXT[mode] || MODE_TEXT.off;
-  const button = (cls, value, label) => h('button', { type: 'button', class: cls, 'data-do': 'reqMode', 'data-value': value }, label);
-  const big = (value, label) => h('div', {}, h('b', {}, value), h('small', {}, label));
-  return h('section', { class: 'req-status' },
-    h('div', { class: `state-card ${mode}` },
-      h('div', { class: 'state-title' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), h('b', {}, title)),
-      h('p', {}, text),
-      h('div', { class: 'acts' },
-        mode === 'off' ? [button('solid', 'simulate', 'Try it in Simulate'), button('line', 'live', 'Go Live')]
-          : mode === 'simulate' ? [button('solid', 'live', 'Go Live'), button('line', 'off', 'Turn off')]
-            : [button('line', 'simulate', 'Back to simulation'), button('line', 'off', 'Pause')])),
+  const hl = d.health || {};
+  const st = d.stats;
+  return h('section', { class: 'sheet auto-desk ' + mode },
+    h('h2', {}, 'Auto offers', ask('desk', 'auto offers')),
+    h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Auto offers' }, Object.entries(MODE_TEXT).map(([value, [label]]) => h('button', {
+      type: 'button', role: 'radio', 'data-do': 'reqMode', 'data-value': value, 'aria-checked': String(mode === value),
+    }, label))),
+    h('p', {}, (MODE_TEXT[mode] || MODE_TEXT.off)[1]),
     reqAskLive ? h('div', { class: 'confirm' },
-      h('p', {}, auto.length ? `Offers go out by themselves for ${auto.join(', ')}, at your prices.` : 'No kind of request has Auto on yet, so nothing goes out. Turn it on in Quick setup, step 5.'),
-      h('div', { class: 'acts' }, h('button', { type: 'button', class: 'solid', 'data-do': 'reqLive' }, 'Turn Live on'), h('button', { type: 'button', class: 'line', 'data-do': 'reqLiveCancel' }, 'Cancel'))) : null,
-    h('div', { class: 'big-numbers' },
-      big(d.stats.seen - d.stats.spam, 'requests today'),
-      big(mode === 'simulate' ? d.stats.simulated : d.stats.sent, mode === 'simulate' ? 'would send' : 'offers sent'),
-      big(d.stats.won, 'won')),
-    h('div', { class: 'setup-card' },
-      h('b', {}, 'Your prices'),
-      h('p', { class: priced ? 'quiet' : 'warn-text' }, `${priced} of ${kinds.length} kinds have a price · Auto on for ${auto.length}`),
-      h('button', { type: 'button', class: priced ? 'line' : 'solid', 'data-do': 'reqSetup' }, priced ? 'Edit prices and rules' : 'Set your prices')),
+      h('p', {}, auto.length ? `Offers will go out by themselves for ${auto.join(', ')}, at your prices.` : 'No kind of request has Auto on yet, so nothing goes out. Turn it on in Prices and rules, step 5.'),
+      h('div', { class: 'acts' }, h('button', { type: 'button', class: 'go small', 'data-do': 'reqLive' }, 'Turn Live on'), h('button', { type: 'button', class: 'line small', 'data-do': 'reqLiveCancel' }, 'Cancel'))) : null,
+    hl.errors > 0 || hl.holding ? h('p', { class: 'note warn-text' }, hl.holding ? 'Eldorado asked for fewer requests. Reads wait, then go on.' : `${plural(hl.errors, 'failed read')} in the last hour.`) : null,
     d.problem ? h('p', { class: 'note bad' }, d.problem) : null,
-    reqHealth(d),
-    h('p', { class: 'note', role: 'status' }, state.requests.note),
-    h('p', { class: 'quiet how' }, h('b', {}, 'How it works: '),
-      'Eldorado shows every seller the requests buyers post. Your server reads them every 10 seconds and prices them from your rules; in Live it sends the offer too. ',
-      `${yourKinds(d.settings).join(', ')} always wait for you.`));
+    h('p', { class: 'today-line' }, h('b', {}, st.seen - st.spam), ' today, ', h('b', {}, mode === 'simulate' ? st.simulated : st.sent), mode === 'simulate' ? ' would send, ' : ' sent, ', h('b', {}, st.won), ' won'),
+    h('button', { type: 'button', class: priced ? 'line' : 'solid', 'data-do': 'reqSetup' }, priced ? 'Prices and rules' : 'Set your prices'),
+    h('small', {}, `${priced} of ${kinds.length} kinds priced, ${auto.length} on Auto`),
+    h('p', { class: 'note', role: 'status', hidden: !state.requests.note }, state.requests.note),
+    opened.has('desk') ? h('div', { class: 'ask-note', 'data-key': 'askdesk' },
+      h('p', {}, 'Eldorado shows every seller the requests buyers post. Your server reads them and prices them from your rules; in Live it sends the offer too. ', `${yourKinds(d.settings).join(', ')} always wait for you.`),
+      h('ul', {}, reqHealth(d))) : null);
 }
 
-// ---------- quick setup ----------
+// The lists of requests, like the folders of an inbox. Empty ones stay out of the way.
+function reqNav(d) {
+  const row = (view, key, label, n, wrong) => h('button', { type: 'button', class: 'folder' + (wrong ? ' wrong' : ''), 'data-key': view + key, 'data-do': view, 'data-value': key,
+    'aria-current': (view === 'reqShown' ? reqView === 'feed' && reqShown === key : reqView === key) ? 'true' : null }, h('span', {}, label), n === null ? null : h('span', { class: 'count' }, n));
+  const always = ['open', 'sent', 'won', 'lost', 'all'];
+  return h('nav', { class: 'folders', 'aria-label': 'Requests' },
+    REQ_SHOWS.map(([key, label, test]) => {
+      const n = d.requests.filter(test).length;
+      return !n && key !== reqShown && !always.includes(key) ? null : row('reqShown', key, label, key === 'all' ? null : n, key === 'failed' && n > 0);
+    }),
+    h('hr', {}), row('reqView', 'stats', 'Stats', null), row('reqView', 'losing', 'Why am I losing?', null));
+}
+
+// ---------- prices and rules ----------
 
 // Orders you already sold for this kind of request, newest first: the prices a buyer said yes to.
 function reqPastSales(name) {
@@ -3655,13 +3853,13 @@ function priceTile(name, rule) {
   const past = reqPastSales(name);
   const ready = ruleReady(rule);
   const own = rule.kind === 'levels' ? Object.keys(rule.pairs || {}).length : 0;
-  return h('div', { class: ready ? 'tile' : 'tile empty', 'data-key': 't' + name },
+  return h('div', { class: ready ? 'tile' : 'tile unpriced', 'data-key': 't' + name },
     h('div', { class: 'tile-head' }, h('b', {}, name), ready || own ? null : h('small', { class: 'warn-text' }, 'No price yet')),
     h('small', { class: 'quiet' }, KIND_NOTE[rule.kind] || ''),
     ruleEditor(name, rule),
     rule.kind === 'levels' ? h('button', { type: 'button', class: 'link', 'data-do': 'reqPairs', 'data-cat': name, 'aria-expanded': String(!!reqPairs && reqPairs.cat === name) },
-      reqPairs && reqPairs.cat === name ? 'Close the full table' : own ? `Full table · ${plural(own, 'own price')}` : 'Full table: every from → to') : null,
-    past.length ? h('small', { class: 'quiet sold' }, 'You sold: ' + past.slice(0, 3).map(x => x.text).join(' · ')) : null,
+      reqPairs && reqPairs.cat === name ? 'Close the full table' : own ? `Full table, ${plural(own, 'own price')}` : 'Full table: every from → to') : null,
+    past.length ? h('small', { class: 'quiet sold' }, 'You sold: ' + past.slice(0, 3).map(x => x.text).join(', ')) : null,
     h('label', { class: 'one small' }, 'Delivery', choice({ 'data-rule': 'delivery', 'data-cat': name }, deliveryChoices('Your time, step 2'), rule.delivery || '')));
 }
 
@@ -3679,8 +3877,8 @@ function reqSetupPanel() {
   const example = setupExample();
   const mode = s.deliveryMode === 'auto' ? 'auto' : 'fixed';
   return h('div', { class: 'req-setup qs' },
-    h('div', { class: 'head' },
-      h('div', {}, h('h2', {}, 'Quick setup'), h('p', { class: 'quiet' }, 'Five short questions. Nothing here is final: change any price later, or on a single request card.')),
+    h('div', { class: 'aside-head' },
+      h('div', {}, h('h2', {}, 'Prices and rules'), h('p', { class: 'quiet' }, 'Five short questions. Nothing here is final: change any price later, or on a single request card.')),
       h('button', { type: 'button', class: 'link', 'data-do': 'reqSetup' }, 'Close')),
 
     step(1, 'How much do you charge?', 'Pick a starting point and every price fills in. Then fine-tune any of them.',
@@ -3709,7 +3907,7 @@ function reqSetupPanel() {
       h('small', { class: 'quiet' }, 'One kind needs its own time? Set it on its price in step 1. You can also change the time on any single card.')),
 
     step(3, 'What should it say to the buyer?', 'Sent with your offer. Write a few versions and they take turns, so buyers don’t all get the same words and a buyer who asks again gets another one.',
-      h('label', { class: 'switch' }, h('input', { type: 'checkbox', 'data-rule': 'offerOnly', 'data-cat': '', checked: !!s.offerOnly }), 'Send the offer only, with no message'),
+      h('label', { class: 'tick' }, h('input', { type: 'checkbox', 'data-rule': 'offerOnly', 'data-cat': '', checked: !!s.offerOnly }), 'Send the offer only, with no message'),
       s.offerOnly ? h('small', { class: 'quiet' }, 'Your versions are kept. Untick to send them again.') : [
         s.messages.map((m, i) => h('div', { class: 'msg-version', 'data-key': 'mv' + i },
           h('div', { class: 'msg-head' }, h('small', { class: 'quiet' }, `Version ${i + 1}`),
@@ -3717,8 +3915,8 @@ function reqSetupPanel() {
           h('textarea', { 'data-msg': i, rows: 2, maxlength: 500, 'aria-label': `Message version ${i + 1}`, placeholder: 'Hi {buyer}! I can do {request} for {price}, ready in {delivery}.' }, m),
           m.trim() ? h('div', { class: 'buyer-sees' }, h('small', {}, 'Buyer sees'), h('p', {}, sampleMessage(m, example))) : null)),
         s.messages.length < 5 ? h('button', { type: 'button', class: 'link add-version', 'data-do': 'reqMsgAdd' }, '+ Add a version') : null,
-        h('div', { class: 'tokens' }, ['{buyer}', '{request}', '{from}', '{to}', '{price}', '{delivery}', '{game}'].map(t => h('button', { type: 'button', class: 'pill', 'data-do': 'reqToken', 'data-value': t, title: `Add to version ${reqMsgAt + 1}` }, t))),
-        h('small', { class: 'quiet' }, '{buyer} is the buyer’s name, {request} what they asked, {from} and {to} their levels. A token goes into the version you last typed in. Leave every version empty to send no message.')]),
+        h('div', { class: 'tokens' }, ['{buyer}', '{request}', '{from}', '{to}', '{price}', '{delivery}', '{game}'].map(t => h('button', { type: 'button', class: 'chip', 'data-do': 'reqToken', 'data-value': t, title: `Add to version ${reqMsgAt + 1}` }, t))),
+        fold('tokens', 'What the words in brackets do', h('p', { class: 'hint' }, '{buyer} is the buyer’s name, {request} what they asked, {from} and {to} their levels. A click puts one into the version you last typed in. Leave every version empty to send no message.'))]),
 
     step(4, 'Which requests do you answer?', 'Requests outside these never get an offer by themselves.',
       h('div', { class: 'chips' }, h('small', { class: 'quiet' }, 'Platforms'),
@@ -3726,20 +3924,20 @@ function reqSetupPanel() {
       h('label', { class: 'one' }, 'Never offer under, $', h('input', { 'data-rule': 'minPrice', 'data-cat': '', value: s.minPrice, inputmode: 'decimal' })),
       h('label', { class: 'one' }, 'Never offer over, $', h('input', { 'data-rules': 'maxPrice', value: num0(s.rules.maxPrice), inputmode: 'decimal', placeholder: 'No limit' })),
       s.blocked.length ? h('div', { class: 'chips' }, h('small', { class: 'quiet' }, 'Blocked buyers'),
-        s.blocked.map(b => h('button', { type: 'button', class: 'pill', 'data-do': 'reqUnblock', 'data-buyer': b, title: 'Unblock' }, b, ' ×'))) : null,
+        s.blocked.map(b => h('button', { type: 'button', class: 'chip', 'data-do': 'reqUnblock', 'data-buyer': b, title: 'Unblock' }, b, ' ×'))) : null,
       methodsEditor(s.rules),
       rulesEditor(s.rules)),
 
     step(5, 'Which ones go out by themselves?', 'Only while Auto offers is Live, and only when the price is sure. A kind needs a price first.',
       h('div', { class: 'autos' }, kinds.map(([name, rule]) => {
         const ok = ruleReady(rule);
-        return h('label', { class: ok ? 'switch' : 'switch off', title: ok ? '' : 'Set a price in step 1 first' },
+        return h('label', { class: ok ? 'tick' : 'tick off', title: ok ? '' : 'Set a price in step 1 first' },
           h('input', { type: 'checkbox', 'data-rule': 'auto', 'data-cat': name, checked: !!rule.auto && ok, disabled: !ok }), name);
       })),
       h('small', { class: 'quiet' }, `${yourKinds(s).join(', ')}: every request is different, so they wait for you on their card.`)),
 
     step(6, 'Try it before you save', 'Runs what is on this page over your last requests, as if Live were on. Nothing is sent or saved.',
-      h('div', { class: 'try-acts' }, h('button', { type: 'button', class: 'solid', 'data-do': 'reqTry', disabled: !!state.requests.trying }, state.requests.trying ? 'Trying…' : 'Try on recent requests')),
+      h('div', { class: 'try-acts' }, h('button', { type: 'button', class: 'go', 'data-do': 'reqTry', disabled: !!state.requests.trying }, state.requests.trying ? 'Trying' : 'Try on recent requests')),
       trySample(s),
       state.requests.trialNote ? h('p', { class: 'note bad', role: 'alert' }, state.requests.trialNote) : null,
       trialView(state.requests.trial)),
@@ -3757,7 +3955,7 @@ const wordsOf = text => String(text || '').split(',').map(w => w.trim()).filter(
 // The rules that keep the auto sender off a request. Every one starts off; a skipped request still waits under
 // Skipped, where you can answer it by hand.
 function rulesEditor(r) {
-  const box = (key, label) => h('label', { class: 'switch' }, h('input', { type: 'checkbox', 'data-rules': key, checked: !!r[key] }), label);
+  const box = (key, label) => h('label', { class: 'tick' }, h('input', { type: 'checkbox', 'data-rules': key, checked: !!r[key] }), label);
   const field = (key, label, placeholder, mode = 'numeric') => h('label', {}, label, h('input', { 'data-rules': key, value: num0(r[key]), inputmode: mode, placeholder }));
   return h('div', { class: 'rules' },
     h('b', {}, 'Skip a request when'),
@@ -3772,7 +3970,7 @@ function rulesEditor(r) {
       box('skipDisputed', 'The buyer has disputed orders'),
       box('skipRepeat', 'Same buyer, same request within a day'),
       box('wholeWords', 'Whole words only')),
-    h('small', { class: 'quiet' }, 'Split words with commas. With whole words, “elo” finds “my elo is 900” but not “elometer”. A buyer fact Eldorado does not give is never held against the buyer. Skipped requests wait under Skipped, and you can still answer them by hand.'));
+    fold('words', 'How these checks work', h('p', { class: 'hint' }, 'Split words with commas. With whole words, “elo” finds “my elo is 900” but not “elometer”. A buyer fact Eldorado does not give is never held against the buyer. Skipped requests wait under Skipped, and you can still answer them by hand.')));
 }
 
 // A message version as a buyer reads it, on the example request of step 1.
@@ -3820,7 +4018,7 @@ function pairsPanel() {
   return h('section', { class: 'pairs', 'data-key': 'pairs' + cat },
     h('div', { class: 'pairs-head' },
       h('div', {}, h('b', {}, `${cat}: full table`),
-        h('small', { class: 'quiet' }, own ? ` · ${plural(own, 'own price')}` : '')),
+        h('small', { class: 'quiet' }, own ? `, ${plural(own, 'own price')}` : '')),
       h('label', { class: 'inline' }, 'From level', choice({ 'data-pairs': 'from', 'aria-label': 'From level' }, Array.from({ length: Math.max(1, top - 1) }, (_, i) => [String(i + 1), String(i + 1)]), String(from))),
       h('button', { type: 'button', class: 'link', 'data-do': 'reqPairs', 'data-cat': cat }, 'Close')),
     h('p', { class: 'quiet' }, 'Each row is one request a buyer can send. Empty boxes follow your ranges; type a price or a time and it wins for that exact request only.'),
@@ -3834,7 +4032,7 @@ function pairsPanel() {
         const set = typed(mine.price) || mine.delivery;
         return h('div', { class: set ? 'pair-row own' : 'pair-row', role: 'row', 'data-key': 'p' + key },
           h('span', {}, `${from} → ${to}`),
-          h('span', { class: 'quiet' }, base == null ? 'no price' : `${dollars(Math.max(base, typedNumber(reqSetup.minPrice) || 0))} · ${deliveryLabel(auto)}`),
+          h('span', { class: 'quiet' }, base == null ? 'no price' : `${dollars(Math.max(base, typedNumber(reqSetup.minPrice) || 0))}, ${deliveryLabel(auto)}`),
           h('input', { 'data-pair': key, 'data-field': 'price', value: mine.price || '', inputmode: 'decimal', placeholder: base == null ? '' : cents(Math.max(base, typedNumber(reqSetup.minPrice) || 0)), 'aria-label': `Your price for ${from} to ${to}` }),
           choice({ 'data-pair': key, 'data-field': 'delivery', 'aria-label': `Delivery for ${from} to ${to}` }, deliveryChoices('Automatic'), mine.delivery || ''),
           set ? h('button', { type: 'button', class: 'link', 'data-do': 'reqPairClear', 'data-pair': key, 'aria-label': `Use the ranges for ${from} to ${to}` }, 'Reset') : h('span', {}));
@@ -3932,7 +4130,7 @@ function aiPanel() {
     h('div', {}, h('b', {}, title), h('p', { class: 'quiet' }, text), body));
   return h('section', { class: 'ai-box', 'data-key': 'ai' },
     h('div', { class: 'pairs-head' }, h('div', {}, h('b', {}, 'Change many prices at once with AI'),
-      h('small', { class: 'quiet' }, ' · ChatGPT or any AI. Nothing is saved until you click Save.')),
+      h('small', { class: 'quiet' }, ' with ChatGPT or any AI. Nothing is saved until you click Save.')),
     h('button', { type: 'button', class: 'link', 'data-do': 'reqAi' }, 'Close')),
     n(1, 'Copy your prices', 'This copies your prices with the instructions the AI needs.',
       h('button', { type: 'button', class: 'solid', 'data-do': 'reqAiCopy' }, reqAi.copied ? 'Copied ✓' : 'Copy my prices')),
@@ -3969,7 +4167,7 @@ function trialRow(r, sample) {
   const [cls, label] = OUTCOME[r.outcome] || OUTCOME.you;
   return h('div', { class: sample ? 'try-item sample' : 'try-item', 'data-key': 't' + (sample ? 'sample' : r.id) },
     h('div', { class: 'try-head' },
-      h('b', {}, r.category, r.basis ? h('span', { class: 'quiet' }, ` · ${r.basis}`) : null),
+      h('b', {}, r.category, r.basis ? h('span', { class: 'quiet' }, `, ${r.basis}`) : null),
       h('span', { class: 'grow' }),
       r.price != null ? h('b', {}, dollars(r.price)) : null,
       r.delivery ? h('small', { class: 'quiet' }, deliveryLabel(r.delivery)) : null,
@@ -3991,7 +4189,7 @@ function trialView(t) {
     rows.length ? h('div', { class: 'try-list' }, rows.map(r => trialRow(r))) : null);
 }
 
-// Quick setup as the server takes it, or null with reqSetupError set.
+// Prices and rules as the server takes it, or null with reqSetupError set.
 function setupSettings() {
   const s = reqSetup;
   const num = v => typedNumber(v);
@@ -4046,62 +4244,23 @@ function setupSettings() {
 }
 
 function requestsPage() {
-  if (!state.hub) {
-    return h('div', { class: 'empty setup' },
-      h('h2', {}, 'Requests need your server'),
-      h('p', {}, 'Settings, Eldorado key, Shared server.'),
-      h('button', { type: 'button', class: 'solid', 'data-do': 'settings' }, 'Open Settings'));
-  }
+  if (!state.hub) return needsServer('Requests', 'It reads what buyers ask for, prices it from your rules, and can answer by itself.');
   const d = reqData();
-  if (!d) return h('p', { class: 'empty' }, (state.requests && state.requests.note) || 'Reading requests from your server.');
-  if (reqSetup) return h('div', { class: 'req-setup-page scroll' }, reqSetupPanel());
-  const all = d.requests;
+  if (!d) return empty('look', 'Reading requests', (state.requests && state.requests.note) || 'Your server looks for new ones every few seconds.');
+  if (reqSetup) return h('div', { class: 'scroll page-body setup-page' }, reqSetupPanel());
   const list = reqList();
   const show = REQ_SHOWS.find(s => s[0] === reqShown) || REQ_SHOWS[0];
-  const body = reqView === 'stats' ? h('div', { class: 'scroll req-report' }, reqStatsView(d))
-    : reqView === 'losing' ? h('div', { class: 'scroll req-report' }, reqLosingView(d))
-      : [
-        h('div', { class: 'req-filters', role: 'tablist', 'aria-label': 'Show requests' }, REQ_SHOWS.map(([key, label, test]) => {
-          const n = all.filter(test).length;
-          if (!n && key !== reqShown && !['open', 'all'].includes(key)) return null;   // an empty status stays out of the way
-          return h('button', { type: 'button', role: 'tab', class: key === reqShown ? 'fchip on' : key === 'failed' || key === 'setup' ? 'fchip warn' : 'fchip', 'aria-selected': String(key === reqShown), 'data-do': 'reqShown', 'data-value': key },
-            label, key === 'all' ? null : h('span', { class: 'n' }, String(n)));
-        })),
-        h('p', { class: 'req-explain quiet' }, show[3]),
-        list.length ? h('div', { class: 'scroll reqs' }, list.map(reqCard))
-          : h('p', { class: 'empty' }, reqShown === 'open' ? 'Nothing waiting. New requests show up here within seconds.' : 'Nothing here.'),
-      ];
-  return h('div', { class: 'work req-work' },
-    h('aside', { class: 'req-side scroll', 'aria-label': 'Auto offers' }, reqStatus(d)),
-    h('div', { class: 'list req-main' },
-      h('div', { class: 'bar' },
-        segment('Requests view', [['feed', 'Requests'], ['stats', 'Stats'], ['losing', 'Why am I losing?']], reqView, 'reqView'),
-        reqStrip(d)),
-      body));
-}
-
-// The desk at a glance, in the bar over the feed: mode, how many kinds go out by themselves, the server, and
-// anything waiting on you.
-function reqStrip(d) {
-  const mode = d.settings.mode;
-  const auto = pricedKinds(d.settings).filter(([, rule]) => rule.auto && rulePriced(rule)).length;
-  const hl = d.health || {};
-  const bad = hl.errors > 0 || hl.holding;
-  const needs = d.requests.filter(reqNeedsPrice).length;
-  const failed = d.requests.filter(r => reqFailed(r) && r.state === 'Active').length;
-  const chip = (cls, text, title) => h('span', { class: 'schip ' + cls, title: title || '' }, text);
-  return h('div', { class: 'req-strip' },
-    chip(mode, (MODE_TEXT[mode] || MODE_TEXT.off)[0], (MODE_TEXT[mode] || MODE_TEXT.off)[1]),
-    chip(auto ? 'on' : '', `Auto: ${plural(auto, 'kind')}`, 'Kinds of request that go out by themselves in Live'),
-    chip(bad ? 'warn' : 'on', bad ? 'Server: trouble' : 'Server: working'),
-    needs ? chip('warn', `Needs a price: ${needs}`) : null,
-    failed ? chip('warn', `Failed: ${failed}`) : null,
-    h('span', { class: 'quiet checked' }, d.checked ? `Checked ${ago(Date.parse(d.checked))} ago` : 'First check is running'));
+  return h('div', { class: 'desk' },
+    h('div', { class: 'desk-side scroll' }, reqStatus(d), reqNav(d)),
+    h('div', { class: 'desk-main scroll', 'data-key': 'dm' + reqView + reqShown },
+      reqView === 'stats' ? reqStatsView(d) : reqView === 'losing' ? reqLosingView(d) : [
+        h('p', { class: 'list-line' }, show[3], h('small', {}, d.checked ? ` Checked ${ago(Date.parse(d.checked))} ago.` : ' First check is running.')),
+        list.length ? list.map(reqCard) : reqShown === 'open' ? empty('sleep', 'Nothing waiting', 'New requests show up here within seconds.') : empty('look', 'Nothing here')]));
 }
 
 // ---------- stats ----------
 
-const pctText = v => (v == null ? '–' : `${v}%`);
+const pctText = v => (v == null ? '-' : `${v}%`);
 
 function untilMidnight() {
   const now = new Date();
@@ -4119,49 +4278,38 @@ const REQ_KIND_COLS = {
   sold: [k => k.sold],
 };
 const REQ_LOST_COLS = {
-  request: [e => `${e.game} · ${e.category}`, 'text'],
+  request: [e => `${e.game}, ${e.category}`, 'text'],
   yours: [e => e.price != null ? Number(e.price) : null],
   winner: [e => e.winner && e.winner.price != null ? Number(e.winner.price) : null],
   seller: [e => (e.winner || {}).seller, 'text'],
 };
 
+// Every number once, side by side for the three periods, so today reads against the week.
 function reqStatsView(d) {
   const rp = d.report;
-  if (!rp) return h('p', { class: 'empty' }, 'Stats need SellerDesk 1.15 on your server too.');
+  if (!rp) return empty('look', 'Stats need SellerDesk 1.15 on your server too');
   const waiting = d.requests.filter(r => reqToAnswer(r) && (r.quote || {}).price != null).length;
-  const line = (label, value, cls) => h('div', { class: 'srow' }, h('span', {}, label), h('b', { class: cls || '' }, value));
-  const card = (title, sub, p) => h('section', { class: 'stat-card' },
-    h('small', { class: 'k' }, title), h('small', { class: 'quiet' }, sub || ' '),   // keeps the big numbers in line
-    h('b', { class: 'big' }, String(p.offers)), h('small', { class: 'k' }, 'offers sent'),
-    h('div', { class: 'srows' },
-      line('Requests seen', String(p.seen)),
-      line('Sent by itself', String(p.auto)),
-      line('Sent by you', String(p.byYou)),
-      line('Needed a price', String(p.noPrice), p.noPrice ? 'warn-text' : ''),
-      line('Skipped by your rules', String(p.rule)),
-      line('Send failures', String(p.failed), p.failed ? 'warn-text' : ''),
-      line('Won', String(p.won), 'up-text'),
-      line('Win rate', pctText(p.losing.winRate)),
-      line('Sold', dollars(p.sold), 'up-text')));
   const kinds = rp.periods['90'].byKind || [];
   const since = rp.since && rp.since > reqNow() - 89 * 86400 ? new Date(rp.since * 1000) : null;
+  const periods = [rp.periods.today, rp.periods['7'], rp.periods['90']];
+  const line = (label, value, tone) => h('tr', {}, h('th', { scope: 'row' }, label), periods.map(p => { const v = value(p); return h('td', { class: ('n ' + (tone && v && v !== '$0.00' && v !== '-' ? tone : '')).trim() }, v); }));
   return [
-    h('div', { class: 'report-head' }, h('div', {},
-      h('h2', {}, 'Stats'),
-      h('p', { class: 'quiet' }, 'How your requests went: what came in, what went out, and what sold. Offers you sent on the site count too.')),
-      waiting ? h('button', { type: 'button', class: 'line', 'data-do': 'reqShowOpen' }, `${plural(waiting, 'request')} waiting for a click`) : null),
-    h('div', { class: 'stat-cards' },
-      card('Today', `Starts again at midnight, in ${untilMidnight()}`, rp.periods.today),
-      card('Last 7 days', '', rp.periods['7']),
-      card('Last 90 days', since ? `Counting since ${since.toLocaleDateString()}` : '', rp.periods['90'])),
-    kinds.length ? h('section', { class: 'report-table' },
-      h('h3', {}, 'By kind of request, last 90 days'),
-      h('table', { class: 'plain' },
+    h('section', { class: 'sheet' }, sheetHead('How your requests went', waiting ? h('div', { class: 'end' }, h('button', { type: 'button', class: 'line small', 'data-do': 'reqShowOpen' }, `${plural(waiting, 'request')} waiting for a click`)) : null),
+      h('table', { class: 'periods' },
+        h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, h('span', { class: 'sr' }, 'What')), h('th', { scope: 'col', class: 'n' }, 'Today', h('small', {}, `${untilMidnight()} left`)), h('th', { scope: 'col', class: 'n' }, 'Last 7 days'),
+          h('th', { scope: 'col', class: 'n' }, 'Last 90 days', since ? h('small', {}, `since ${shortDay(since)}`) : null))),
+        h('tbody', {}, line('Requests seen', p => p.seen), line('Offers sent', p => p.offers), line('Sent by itself', p => p.auto), line('Sent by you', p => p.byYou),
+          line('Won', p => p.won, 'rise'), line('Win rate', p => pctText(p.losing.winRate)), line('Sold', p => dollars(p.sold), 'rise'),
+          line('Needed a price', p => p.noPrice, 'warn-text'), line('Skipped by your rules', p => p.rule), line('Send failures', p => p.failed, 'fall'))),
+      h('p', { class: 'hint' }, 'Offers you sent on the site count too.')),
+    kinds.length ? h('section', { class: 'sheet items' }, sheetHead('By kind of request', h('span', {}, 'last 90 days')),
+      h('table', {},
+        h('colgroup', {}, ['kind', 'game', 'num', 'num', 'num', 'num'].map(c => h('col', { class: 'k-' + c }))),
         h('thead', {}, h('tr', {}, [['kind', 'Kind'], ['game', 'Game'], ['offers', 'Offers'], ['won', 'Won'], ['rate', 'Win rate'], ['sold', 'Sold']]
-          .map(([col, t]) => sortHead('reqKinds', REQ_KIND_COLS, col, t, REQ_KIND_COLS[col][1] ? null : { class: 'num' })))),
+          .map(([col, t]) => sortHead('reqKinds', REQ_KIND_COLS, col, t, REQ_KIND_COLS[col][1] ? null : { class: 'n' })))),
         h('tbody', {}, sortRows('reqKinds', kinds, REQ_KIND_COLS).map(k => h('tr', {},
-          h('td', {}, k.kind), h('td', { class: 'quiet' }, k.game), h('td', { class: 'num' }, String(k.offers)), h('td', { class: 'num' }, String(k.won)),
-          h('td', { class: 'num' }, k.offers ? `${Math.round(k.won / k.offers * 100)}%` : '–'), h('td', { class: 'num up-text' }, dollars(k.sold))))))) : null,
+          h('td', {}, h('b', {}, k.kind)), h('td', { class: 'quiet' }, k.game), h('td', { class: 'n' }, String(k.offers)), h('td', { class: 'n' }, String(k.won)),
+          h('td', { class: 'n' }, k.offers ? `${Math.round(k.won / k.offers * 100)}%` : '-'), h('td', { class: 'n' }, dollars(k.sold))))))) : null,
   ];
 }
 
@@ -4171,38 +4319,35 @@ function reqStatsView(d) {
 // and puts the winner's price next to yours.
 function reqLosingView(d) {
   const rp = d.report;
-  if (!rp) return h('p', { class: 'empty' }, '“Why am I losing?” needs SellerDesk 1.15 on your server too.');
+  if (!rp) return empty('look', 'This needs SellerDesk 1.15 on your server too');
   const L = rp.periods[reqLosingDays].losing;
   const start = reqNow() - Number(reqLosingDays) * 86400;
   const rows = (rp.lost || []).filter(e => (e.closed || 0) >= start);
-  const big = (value, label) => h('div', {}, h('b', {}, value), h('small', {}, label));
   let said;
   if (!L.lost) said = L.won ? 'You haven’t lost one in this time. Nothing to fix here.' : 'No offer of yours has closed in this time yet.';
   else if (!L.priced) said = 'Your own price shows on offers your server saw go out. The ones lost so far had none, so only the winners are listed.';
   else if (L.above) said = `When you lose, you’re usually ${Math.round(L.over)}% more expensive than the winner (${L.above} of ${L.priced} lost offers were above the winning price).`;
   else said = `When you lose, it isn’t the price: you were at or under the winner on all ${L.priced} lost offers with a known price. Reviews and delivery time decide those.`;
   return [
-    h('div', { class: 'report-head' }, h('div', {},
-      h('h2', {}, 'Why am I losing?'),
-      h('p', { class: 'quiet' }, 'When a buyer picks another seller, Eldorado shows you the offer that won. Your server reads it after the request closes and puts the winning price next to yours. Only your own offers are used.')),
-      segment('Period', [['7', '7 days'], ['30', '30 days'], ['90', '90 days']], reqLosingDays, 'reqLosingDays')),
-    h('div', { class: 'big-numbers lose-numbers' },
-      big(pctText(L.winRate), 'win rate'), big(String(L.won), 'sold'), big(String(L.lost), 'lost to another seller')),
-    h('p', { class: 'insight' }, said),
-    L.rivals && L.rivals.length ? h('p', { class: 'quiet rivals' }, 'Beaten most by ', L.rivals.map((r, i) => [i ? ', ' : '', h('b', {}, r.seller), ` (${r.wins})`]), '.') : null,
-    rows.length ? h('section', { class: 'report-table' },
-      h('table', { class: 'plain lose' },
+    h('section', { class: 'sheet' }, sheetHead('Why am I losing?', ask('losing', 'why am I losing'), h('div', { class: 'end' }, segment('Period', [['7', '7 days'], ['30', '30 days'], ['90', '90 days']], reqLosingDays, 'reqLosingDays'))),
+      askNote('losing', 'When a buyer picks another seller, Eldorado shows you the offer that won. Your server reads it after the request closes and puts the winning price next to yours. Only your own offers are used.'),
+      h('p', { class: 'big-say' }, said),
+      h('div', { class: 'figs' }, fig('Win rate', pctText(L.winRate)), fig('Sold', L.won), fig('Lost to another seller', L.lost)),
+      L.rivals && L.rivals.length ? h('p', { class: 'hint' }, 'Beaten most by ', L.rivals.map((r, i) => [i ? ', ' : '', h('b', {}, r.seller), ` (${r.wins})`]), '.') : null,
+      L.above ? h('div', { class: 'acts' }, h('button', { type: 'button', class: 'solid', 'data-do': 'reqSetup' }, 'Prices and rules')) : null),
+    rows.length ? h('section', { class: 'sheet items' }, sheetHead('Offers that lost'),
+      h('table', {},
+        h('colgroup', {}, ['req', 'num', 'num', 'sell'].map(c => h('col', { class: 'k-' + c }))),
         h('thead', {}, h('tr', {}, [['request', 'Request'], ['yours', 'Your offer'], ['winner', 'Winning offer'], ['seller', 'Seller']]
-          .map(([col, t]) => sortHead('reqLost', REQ_LOST_COLS, col, t, REQ_LOST_COLS[col][1] ? null : { class: 'num' })))),
+          .map(([col, t]) => sortHead('reqLost', REQ_LOST_COLS, col, t, REQ_LOST_COLS[col][1] ? null : { class: 'n' })))),
         h('tbody', {}, sortRows('reqLost', rows, REQ_LOST_COLS).map(e => {
           const w = e.winner || {};
           return h('tr', { 'data-key': 'l' + e.id },
-            h('td', {}, h('span', {}, `${e.game} · ${e.category}`), e.basis ? h('small', { class: 'quiet' }, ` · ${e.basis.replace(/^levels /, '')}`) : null),
-            h('td', { class: 'num' }, e.price != null ? [dollars(Number(e.price)), ' ', overText(Number(e.price), Number(w.price))] : h('span', { class: 'quiet' }, '–')),
-            h('td', { class: 'num' }, w.price != null ? h('b', {}, dollars(Number(w.price))) : '–', w.delivery ? h('small', { class: 'quiet' }, ` · ${deliveryLabel(w.delivery)}`) : null),
-            h('td', {}, w.seller || h('span', { class: 'quiet' }, 'not known'), w.reviews != null ? h('small', { class: 'quiet' }, ` · ${plural(w.reviews, 'review')}`) : null));
+            h('td', {}, h('b', {}, e.category), h('small', {}, [e.game, e.basis ? e.basis.replace(/^levels /, '') : ''].filter(Boolean).join(', '))),
+            h('td', { class: 'n' }, e.price != null ? [dollars(Number(e.price)), h('small', {}, overText(Number(e.price), Number(w.price)))] : h('span', { class: 'quiet' }, '-')),
+            h('td', { class: 'n' }, w.price != null ? h('b', {}, dollars(Number(w.price))) : '-', w.delivery ? h('small', {}, deliveryLabel(w.delivery)) : null),
+            h('td', {}, w.seller || h('span', { class: 'quiet' }, 'not known'), w.reviews != null ? h('small', {}, plural(w.reviews, 'review')) : null));
         })))) : null,
-    L.above ? h('div', { class: 'report-acts' }, h('button', { type: 'button', class: 'line', 'data-do': 'reqSetup' }, 'Edit prices and rules')) : null,
   ];
 }
 
@@ -4210,11 +4355,17 @@ function reqRuleOf(cat) { return cat ? reqSetup.categories[cat] : reqSetup; }
 
 Object.assign(CLICKS, {
   reqShown(target) {
+    reqView = 'feed';
     reqShown = target.dataset.value;
     draw();
   },
   reqMode(target) {
     const mode = target.dataset.value;
+    if (mode === reqData().settings.mode) {
+      reqAskLive = false;
+      draw();
+      return;
+    }
     if (mode === 'live' && reqData().settings.mode !== 'live') {
       reqAskLive = true;
       draw();
@@ -4409,7 +4560,7 @@ Object.assign(CLICKS, {
   },
 });
 
-// Typing in a request card or in Quick setup only changes the local draft; Save or Send sends it.
+// Typing in a request card or in Prices and rules only changes the local draft; Save or Send sends it.
 function reqInput(node) {
   if (node.dataset.req) {
     editing = node;
@@ -4487,10 +4638,16 @@ function reqInput(node) {
 
 document.addEventListener('click', event => {
   const target = event.target.closest('[data-do]');
+  const action = target && target.dataset.do;
+  // A click outside the open menu closes it, and so does picking something in it.
+  if (menu && action !== 'menu' && action !== 'dismiss' && (action || !event.target.closest('[data-menu]'))) {
+    menu = null;
+    if (!CLICKS[action]) draw();
+  }
   if (!target) return;
-  const action = target.dataset.do;
   if (CLICKS[action]) CLICKS[action](target);
   else send(action, { id: selected });
+  if (menu === null && document.querySelector('.pop')) draw();   // an action that only sends leaves the redraw to us
 });
 
 document.addEventListener('input', event => {
@@ -4736,11 +4893,11 @@ document.addEventListener('keydown', event => {
     financeKey(event.key);
   } else if (event.ctrlKey && event.key.toLowerCase() === 'f') {
     event.preventDefault();
-    if (tab !== 'offers' && tab !== 'orders') {
+    if (!document.querySelector('.find input')) {
       tab = 'offers';
       draw();
     }
-    const box = document.getElementById(tab === 'orders' ? 'orderFilter' : 'filter');
+    const box = document.querySelector('.find input');
     box.focus();
     box.select();
   } else if (field && (event.key === 'ArrowUp' || event.key === 'ArrowDown')) {
@@ -4759,6 +4916,16 @@ document.addEventListener('keydown', event => {
     nudge(node, event.key === 'ArrowRight' ? 1 : -1);
   } else if (node.dataset.drag && event.key === 'Enter' && drag) {
     CLICKS.dragSave();
+  } else if (event.key === 'Escape' && menu) {
+    const key = menu;
+    menu = null;
+    draw();
+    const button = document.querySelector(`[data-menu="${CSS.escape(key)}"] [data-do=menu]`);
+    if (button) button.focus();
+  } else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && node.closest('[role=tablist],[role=radiogroup]') && node.tagName === 'BUTTON') {
+    const all = [...node.parentNode.querySelectorAll('button:not(:disabled)')];
+    event.preventDefault();
+    all[(all.indexOf(node) + (event.key === 'ArrowRight' ? 1 : -1) + all.length) % all.length].focus();
   } else if (event.key === 'Escape' && drag) {
     drag = null;
     draw();
@@ -4773,6 +4940,9 @@ document.addEventListener('keydown', event => {
     draw();
     const box = node.querySelector('[data-edit=price]');
     if (box) box.focus();
+  } else if ((event.key === 'Enter' || event.key === ' ') && node.matches('tr[data-do], .job[data-do]')) {
+    event.preventDefault();
+    node.click();
   } else if (tab === 'offers' && !typing && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
     event.preventDefault();
     moveSelection(event.key);

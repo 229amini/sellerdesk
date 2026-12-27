@@ -1,5 +1,17 @@
 # Changelog
 
+## 2.0.0
+
+- The whole dashboard has a new look, in Dark and Light, and a sidebar with five groups: **Today**, **Orders**, **Offers**, **Money** and **Insights**. Every page is still there, as a tab at the top of its group.
+- **Today** starts with what to do now, next to a shelf that shows each offer at its real place on the site and what moved.
+- **Offers** shows five columns: offer, place, price, stock and units sold. **More columns** brings back price rank, Lowest, Others sold at and You sold at, and SellerDesk remembers your choice. The four numbers are always in the offer's panel.
+- The highlighted price on an offer is the one this week's sales support. **Match lowest** shows the price it would set and warns you when that is below your cost.
+- A change Eldorado refused now says what buyers still see.
+- A new order prints as a ticket on the sidebar, with a small parcel that gets nervous as the deadline comes closer. It holds still if Windows is set to show less motion.
+- **Requests** has one list of folders on the left, and Hide, Block and Withdraw moved into a **...** menu on each card.
+- Alerts moved from the strip under the tabs into the bell at the top right. Long explanations wait behind a **?**.
+- Rows in Orders, Sales, Finance and Insights open with Enter.
+
 ## 1.37.0
 
 - **Stock** has a new list, **Running low**: offers that sell and last less than 5 days, either on Eldorado or in your game accounts. Best sellers come first, and you can sort by units sold, what you hold, what is listed or the price. Each game account has its own column with how old its inventory is.
