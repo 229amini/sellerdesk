@@ -58,19 +58,21 @@ Click **Got it**, or close the window. Both tell every device you saw it. Tappin
 
 ## Silence the alarm
 
-If another app already rings for your orders, click **Alarm on** at the top of the dashboard. It turns to **Alarm off** and new orders stop ringing on this PC. Click it again to bring the sound back. You can set the same thing under **Settings > Alarm server**. The market estimate keeps running either way.
+If another app already rings for your orders, click **Alarm on** at the bottom of the sidebar. It turns to **Alarm off** and new orders stop ringing on this PC. Click it again to bring the sound back. You can set the same thing under **Settings > Alarm server**. The market estimate keeps running either way.
 
 ## The dashboard
 
-The strip under the tabs shows what needs you right now: orders to deliver, disputes, offers that slipped, offers out of stock. When nothing does, it says so.
+The sidebar has five groups: **Today**, **Orders** (with Requests and Customers), **Offers** (with Stock and Ideas), **Money** (Sales and Finance) and **Insights**. The pages of a group are tabs at the top. A new order prints as a ticket on the sidebar with its time left, or along the bottom of a narrow window.
 
-### Home
+The bell at the top right lists what needs you: orders to deliver, disputes, offers that slipped, offers out of stock. When nothing does, it says **All clear**.
 
-The first screen. Four numbers: sold today, orders to deliver, offers on page 1, and what you owe in Finance. Below them:
+### Today
 
 - **Do now**: open orders, refused edits, offers out of stock or about to run out
+- **Your shelf**: each live offer at its real place on the site, and what moved since the last check
+- Sold today, offers on page 1 and what you owe in Finance
 - **Price checks**: offers priced below or above the range this week's sales happened in, with a one-click price
-- **Sold per day** for the last 14 days, and items other sellers sell that your shop doesn't have
+- **Last 14 days** of sales, and items other sellers sell that your shop doesn't have
 
 ### Offers
 
@@ -79,16 +81,17 @@ The first screen. Four numbers: sold today, orders to deliver, offers on page 1,
 Each offer takes one row:
 
 - **Place** is where buyers find the offer in the site's default order. The arrow shows how far it moved since you opened the dashboard.
-- **Price rank** counts sellers by price alone. The two often disagree: Eldorado doesn't rank by price.
-- **Sold 30 d** counts units and comes from your order list. Point at the number to see how many orders.
+- **Sold 30 d** counts units and comes from your order list, with the number of orders under it.
+
+**More columns** adds **Price rank**, **Lowest**, **Others sold at** and **You sold at**. The same four numbers are always in the offer's panel. Price rank counts sellers by price alone, and often disagrees with Place: Eldorado doesn't rank by price.
 
 Type a new price or stock on the row. SellerDesk sends it 6 seconds after your last change, or right away when you press Enter. A price change over 50% asks you to confirm.
 
-If Eldorado refuses an edit, the row turns red and keeps the value you typed. A line under it gives Eldorado's reason, with **Send again** and **Discard my change**. Changes go out one at a time, a couple of seconds apart, so a burst of edits doesn't trip Eldorado's rate limit. Each waiting row says where it is in line. If Eldorado still asks for fewer requests, nothing turns red: the whole line waits, a minute at first and longer if it happens again, and a note at the top says when it sends again. Esc on a row drops its change from the line. Once the line is empty, the app reads your offers again and checks each new price is there. If Eldorado still shows the old one, the row turns red too.
+If Eldorado refuses an edit, the row turns red and keeps the value you typed. A line under it says what buyers still see and gives Eldorado's reason, with **Send again** and **Discard**. Changes go out one at a time, a couple of seconds apart, so a burst of edits doesn't trip Eldorado's rate limit. Each waiting row says where it is in line. If Eldorado still asks for fewer requests, nothing turns red: the whole line waits, a minute at first and longer if it happens again, and a note at the top says when it sends again. Esc on a row drops its change from the line. Once the line is empty, the app reads your offers again and checks each new price is there. If Eldorado still shows the old one, the row turns red too.
 
-**Others sold at** shows the typical price other sellers sold the same item for this week, with the number of sales under it. Green means your price sits inside the range most of those sales happened in. Red means you're below or above all of it. The side panel draws that range on a line, with the cheapest listing, the usual range, the typical sale and your price marked and named under it. It offers **Set price to** the typical price when there are enough sales to go on.
+**Others sold at** shows the typical price other sellers sold the same item for this week, with the number of sales under it. Green means your price sits inside the range most of those sales happened in. Amber means you're below or above all of it. The panel's **Sales** tab draws that range on a line, with the cheapest listing, the usual range, the typical sale and your price marked and named under it. It offers **Set price to** the typical price when there are enough sales to go on.
 
-**You sold at** shows your own last sale of the offer in the last 30 days, and the highest price that still sold ("up to 0.45"). It turns red when your price is above every price you've sold at. Under a price above that line the row says **Above your 0.45**, and so does the panel when you drag your mark past it or when **Set price to** would go past it. The side panel lists **Your sales by price**: each price the offer sold at or sat at, how many sales it got, and how many days it was listed there. A raise that sold nothing shows up as a price with days and no sales. Days are counted only while SellerDesk is open. In a narrow window the column hides to give the offer name room, and the warning under the price stays.
+**You sold at** shows your own last sale of the offer in the last 30 days, and the highest price that still sold ("up to 0.45"). It turns amber when your price is above every price you've sold at. Under a price above that line the row says **Above your 0.45**, and so does the panel when you drag your mark past it or when **Set price to** would go past it. The side panel lists **Your sales by price**: each price the offer sold at or sat at, how many sales it got, and how many days it was listed there. A raise that sold nothing shows up as a price with days and no sales. Days are counted only while SellerDesk is open.
 
 Drag your mark along that line, or focus it and use the left and right arrow keys, to try a new price. The panel shows where it would place you among the listings and how far it is from the typical sale. The mark sticks to the typical sale, the cheapest listing and the ends of the usual range when you pass close to them. Nothing reaches Eldorado until you press **Save price**. **Cancel** or Escape drops it.
 
@@ -98,9 +101,9 @@ Click a row to open the side panel. It lists the other sellers the way a buyer s
 
 Under the list, the panel compares your price, delivery time and ratings with the top 5 recommended sellers and names your biggest gap.
 
-Type what one unit of the offer costs you in **What one unit costs you** and press Enter. The panel then shows what you keep from a sale after Eldorado's fee, in red if you sell at a loss. While you drag your price mark it shows what you'd keep at the new price. Price checks on Home and **Set price to** stop suggesting a price below your cost. Costs live in the ledger on your shared server, so every PC sees them. Clear the box to remove one.
+Under **Cost and auto**, type what one unit of the offer costs you and press Enter. The panel then shows what you keep from a sale after Eldorado's fee, in red if you sell at a loss. While you drag your price mark it shows what you'd keep at the new price. Price checks on Today and **Set price to** stop suggesting a price below your cost. Costs live in the ledger on your shared server, so every PC sees them. Clear the box to remove one.
 
-**Auto price** keeps the offer one cent under the cheapest seller with real stock, at the prices Eldorado shows under "Cheapest first". Turn it on in the side panel and your server checks every 30 minutes, raising or lowering the price. An offer that comes back after selling out is checked within a few minutes. **Real stock from** decides which sellers count: anyone with less is ignored, since small stocks sell out fast. Blank means 100. Raise it for items that sell in bulk, lower it for ones nobody holds many of. **Lowest price** is a floor; the price also never goes under your cost or Eldorado's smallest order ($0.05 for the minimum quantity). With no seller above the bar, the price stays. The panel shows the seller it follows and the last move.
+**Auto price** keeps the offer one cent under the cheapest seller with real stock, at the prices Eldorado shows under "Cheapest first". Turn it on in the side panel and your server checks on its own timer, raising or lowering the price. An offer that comes back after selling out is checked within a few minutes. **Real stock from** decides which sellers count: anyone with less is ignored, since small stocks sell out fast. Blank means 100. Raise it for items that sell in bulk, lower it for ones nobody holds many of. **Lowest price** is a floor; the price also never goes under your cost or Eldorado's smallest order ($0.05 for the minimum quantity). With no seller above the bar, the price stays. The panel shows the seller it follows and the last move.
 
 **Ring the team** sends the offer's orders to your team as well as to you. It shows up once your alert server has a team (see [Channels](channels.md#team-orders)). Members see the offer's title and the quantity.
 
@@ -122,15 +125,15 @@ Write a note on a buyer in the order's side panel, like "big orders" or "slow to
 
 Buyers post boosting and custom requests that every seller of the game can answer. Your shared server reads them every 10 seconds, prices each one from your rules and lists it here. The tab needs the shared server.
 
-Each card shows what the buyer asked for, your price and the delivery time. Click **Send offer** to answer at that price, or click the price to type your own. Once your offer is out you can change it or withdraw it. **Edit prices and rules** sets your price per level range, per million coins, or from your item offers for custom requests.
+Each card shows what the buyer asked for, your price and the delivery time. Click **Send offer** to answer at that price, or click the price to type your own. Once your offer is out you can change it, or withdraw it from the **...** menu. **Prices and rules** sets your price per level range, per million coins, or from your item offers for custom requests.
 
 Start in **Simulate**: your server prices every new request and sends nothing, and **Sent** shows what it would have sent. **Go Live** sends real offers by itself, only for the kinds of request you turned Auto on for.
 
-**Skip** moves a request you don't want out of **To answer** into **Skipped**, and Live leaves it alone. **Undo skip** brings it back. **Hide (spam)** does the same for spam. When a buyer buys a request from you or someone else, your server closes it and it drops out of To answer. **Block buyer** on a card stops anything going to that buyer by itself.
+**Skip** moves a request you don't want out of **To answer** into **Skipped**, and Live leaves it alone. **Undo skip** brings it back. **Hide as spam**, in the card's **...** menu, does the same for spam. When a buyer buys a request from you or someone else, your server closes it and it drops out of To answer. **Block** in the same menu stops anything going to that buyer by itself.
 
 **Stats** counts what came in, what went out and what sold, for today, 7 days and 90 days. **Why am I losing?** lists the requests a buyer gave to another seller, with the winning offer next to yours, and says how much more expensive you usually were.
 
-In **Edit prices and rules**, a level kind can open a **Full table** with a price and delivery time for each exact request. **Ask the AI** copies your prices for any AI chat and reads its answer back; you see every change before it is used. Step 3 takes up to five message versions that take turns, or no message at all.
+In **Prices and rules**, a level kind can open a **Full table** with a price and delivery time for each exact request. **Ask the AI** copies your prices for any AI chat and reads its answer back; you see every change before it is used. Step 3 takes up to five message versions that take turns, or no message at all.
 
 ### Sales
 
@@ -197,9 +200,9 @@ You still get the **Hand over** reminder for an order a member took. It names th
 - **Selling on the market** estimates demand. See the next section.
 - **Did your price changes help?** takes each price change and counts the offer's orders in the days before it and the same number of days after, up to a week, with the site place before and now. **Helped** means more orders after, **Fewer orders** means fewer, and **Too soon** means fewer than three days have passed. Other things move sales too, so read it as a hint. It needs a few days of data.
 
-### Opportunities
+### Ideas
 
-Your server reads a list of shops every hour and estimates what each one sold from its stock falls. This tab turns those sales into a to-do list. Below 1500 px wide the tab is called **Ideas**. It needs a shared server.
+Your server reads a list of shops every hour and estimates what each one sold from its stock falls. This tab turns those sales into a to-do list. It needs a shared server.
 
 - **Add** marks an item the watched shops sell and you don't. Click **Add offer** and SellerDesk fills in a new offer from one of your own offers of the same kind, with the item's name swapped into the title and description, and a price a little under what the item sold for. Type your stock, change anything you like, and click **Create offer on Eldorado**. Eldorado won't list an offer without a picture, so the form fetches the item's icon from the ARC Raiders wiki, puts it on a dark square and uploads it with the offer. You see the picture in the form before you create anything.
 - **Raise** means you are far under the cheapest watched shop. At least two shops must list the item before SellerDesk suggests it.

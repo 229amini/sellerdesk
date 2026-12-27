@@ -13,30 +13,30 @@ namespace SellerDesk
         public static readonly Skin Dark = new Skin
         {
             Name = "dark", Label = "Dark",
-            IslandTop = Hex("#222327"), IslandBottom = Hex("#2B2C31"), IslandInk = Hex("#ECECEF"), IslandMuted = Hex("#9A9CA6"),
-            Calm = Hex("#A3A5FF"), Hurry = Hex("#FFC27A"), Critical = Hex("#FF8B80"), Soft = true,
-            Room = Hex("#6E2530"), LateRoom = Hex("#4A1820"), RoomEdge = Hex("#1A1B1F"), Beam = Hex("#A3A5FF"), Pulse = Hex("#FF8B80"),
-            ClockTop = Hex("#FFFFFF"), ClockBottom = Hex("#ECECEF"), ClockGlow = Hex("#FF8B80"), ClockGlowOpacity = 0.5, ClockHot = Hex("#FFFFFF"),
-            RoomInk = Hex("#FFFFFF"), RoomMuted = Hex("#F2DADC"), Vignette = 0.6, Grain = 0,
-            PillFace = Hex("#5E61E6"), PillInk = Hex("#FFFFFF"), GhostInk = Hex("#FFFFFF"), GhostFace = Hex("#14FFFFFF"), GhostLine = Hex("#59FFFFFF"),
-            Corner = 8, Surface = Hex("#1A1B1F"), SurfaceLine = Hex("#33343A"), Field = Hex("#222327"), FieldLine = Hex("#3A3B42"),
-            Ink = Hex("#ECECEF"), Muted = Hex("#9A9CA6"), Label2 = Hex("#C9CAD1"), Signal = Hex("#5E61E6"), SignalInk = Hex("#FFFFFF"),
-            Quiet = Hex("#222327"), Error = Hex("#FF8B80"),
+            IslandTop = Hex("#0C3B42"), IslandBottom = Hex("#184C53"), IslandInk = Hex("#ECF4F3"), IslandMuted = Hex("#A4C5C8"),
+            Calm = Hex("#8AE2E7"), Hurry = Hex("#F9C46E"), Critical = Hex("#FFAFC8"), Soft = true,
+            Room = Hex("#7A1743"), LateRoom = Hex("#4F0E2B"), RoomEdge = Hex("#062B32"), Beam = Hex("#8AE2E7"), Pulse = Hex("#FFAFC8"),
+            ClockTop = Hex("#FFFFFF"), ClockBottom = Hex("#ECF4F3"), ClockGlow = Hex("#FF8FB3"), ClockGlowOpacity = 0.5, ClockHot = Hex("#FFFFFF"),
+            RoomInk = Hex("#FFFFFF"), RoomMuted = Hex("#F8DCE6"), Vignette = 0.6, Grain = 0,
+            PillFace = Hex("#FFCB3D"), PillInk = Hex("#2B2105"), GhostInk = Hex("#FFFFFF"), GhostFace = Hex("#14FFFFFF"), GhostLine = Hex("#59FFFFFF"),
+            Corner = 8, Surface = Hex("#062B32"), SurfaceLine = Hex("#265860"), Field = Hex("#0C3B42"), FieldLine = Hex("#588A91"),
+            Ink = Hex("#ECF4F3"), Muted = Hex("#A4C5C8"), Label2 = Hex("#CFE2E4"), Signal = Hex("#0B7A82"), SignalInk = Hex("#FFFFFF"),
+            Quiet = Hex("#184C53"), Error = Hex("#FFA984"),
         };
 
-        // The critical room stays pale here, so the indigo pill and the ink ghost button keep their contrast.
+        // The critical room stays pale here, so the dandelion pill and the ink ghost button keep their contrast.
         public static readonly Skin Light = new Skin
         {
             Name = "light", Label = "Light",
-            IslandTop = Hex("#FFFFFF"), IslandBottom = Hex("#F5F5F7"), IslandInk = Hex("#1C1D21"), IslandMuted = Hex("#60626B"),
-            Calm = Hex("#5658D8"), Hurry = Hex("#B45309"), Critical = Hex("#C8364A"), Soft = false,
-            Room = Hex("#FDE5E7"), LateRoom = Hex("#FBD3D7"), RoomEdge = Hex("#F4BEC4"), Beam = Hex("#C8364A"), Pulse = Hex("#C8364A"),
-            ClockTop = Hex("#C8364A"), ClockBottom = Hex("#C8364A"), ClockGlow = Hex("#C8364A"), ClockGlowOpacity = 0, ClockHot = Hex("#7F1D2A"),
-            RoomInk = Hex("#1C1D21"), RoomMuted = Hex("#5B2B33"), Vignette = 0.1, Grain = 0,
-            PillFace = Hex("#5658D8"), PillInk = Hex("#FFFFFF"), GhostInk = Hex("#1C1D21"), GhostFace = Hex("#00000000"), GhostLine = Hex("#1C1D21"),
-            Corner = 8, Surface = Hex("#F5F5F7"), SurfaceLine = Hex("#E3E3E8"), Field = Hex("#FFFFFF"), FieldLine = Hex("#D4D4DB"),
-            Ink = Hex("#1C1D21"), Muted = Hex("#60626B"), Label2 = Hex("#393A41"), Signal = Hex("#5658D8"), SignalInk = Hex("#FFFFFF"),
-            Quiet = Hex("#EEEEF1"), Error = Hex("#C8364A"),
+            IslandTop = Hex("#FFFFFF"), IslandBottom = Hex("#E6F3F4"), IslandInk = Hex("#0F2B30"), IslandMuted = Hex("#466266"),
+            Calm = Hex("#00656F"), Hurry = Hex("#8C5007"), Critical = Hex("#C31F63"), Soft = false,
+            Room = Hex("#FFE3EC"), LateRoom = Hex("#FBCFDD"), RoomEdge = Hex("#F2B5C9"), Beam = Hex("#C31F63"), Pulse = Hex("#C31F63"),
+            ClockTop = Hex("#C31F63"), ClockBottom = Hex("#C31F63"), ClockGlow = Hex("#C31F63"), ClockGlowOpacity = 0, ClockHot = Hex("#7A1540"),
+            RoomInk = Hex("#0F2B30"), RoomMuted = Hex("#6A2A44"), Vignette = 0.1, Grain = 0,
+            PillFace = Hex("#FFC62E"), PillInk = Hex("#2B2105"), GhostInk = Hex("#0F2B30"), GhostFace = Hex("#00000000"), GhostLine = Hex("#0F2B30"),
+            Corner = 8, Surface = Hex("#E3F2F3"), SurfaceLine = Hex("#D3E3E4"), Field = Hex("#FFFFFF"), FieldLine = Hex("#709498"),
+            Ink = Hex("#0F2B30"), Muted = Hex("#466266"), Label2 = Hex("#2B464B"), Signal = Hex("#006871"), SignalInk = Hex("#FFFFFF"),
+            Quiet = Hex("#E6F3F4"), Error = Hex("#AD3118"),
         };
 
         public static readonly Skin[] All = { Dark, Light };

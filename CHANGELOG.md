@@ -1,11 +1,21 @@
 # Changelog
 
-## 1.37.1
+## 2.0.0
 
+- The whole dashboard has a new look, in Dark and Light, and a sidebar with five groups: **Today**, **Orders**, **Offers**, **Money** and **Insights**. Every page is still there, as a tab at the top of its group.
+- **Today** starts with what to do now, next to a shelf that shows each offer at its real place on the site and what moved.
+- **Offers** shows five columns: offer, place, price, stock and units sold. **More columns** brings back price rank, Lowest, Others sold at and You sold at, and SellerDesk remembers your choice. The four numbers are always in the offer's panel.
+- The highlighted price on an offer is the one this week's sales support. **Match lowest** shows the price it would set and warns you when that is below your cost.
+- A change Eldorado refused now says what buyers still see.
+- A new order prints as a ticket on the sidebar, with a small parcel that gets nervous as the deadline comes closer. It holds still if Windows is set to show less motion.
+- **Requests** has one list of folders on the left, and Hide, Block and Withdraw moved into a **...** menu on each card.
+- Alerts moved from the strip under the tabs into the bell at the top right. Long explanations wait behind a **?**.
+- Rows in Orders, Sales, Finance and Insights open with Enter.
+- Lists show an offer by its item name with the rest of the title on one quiet line, so rows stay short. The whole title is in the offer's panel.
+- Finance shows everyone you share with at once. The list used to scroll inside a small box.
 - Clearing a price or stock box and pausing no longer sends the last digit it held. Clearing 120 went through 12 and 1, and that 1 used to go out as your stock.
 - A save made while your PC is offline says so. It used to stay on "Saving", and that part of the app ignored every click until you restarted it.
-- An unexpected error while sending turns that row red and the next change goes out. It used to block every change behind it.
-- A click on Requests, Ideas, Auto price or Team while another save runs waits its turn instead of being dropped.
+- An unexpected error while sending turns that row red and the next change goes out. A click made while another save runs waits its turn.
 - If Windows ends the browser behind the window, the page opens again by itself and keeps your edits.
 
 ## 1.37.0
