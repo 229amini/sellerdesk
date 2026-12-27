@@ -181,7 +181,7 @@ namespace SellerDesk
         {
             if (hub == null)
             {
-                RequestTold("Requests need your shared server. Add it in Settings, Eldorado key.");
+                RequestTold("Requests need your shared server. Add it in Settings, Connections.");
                 return;
             }
             while (requestsBusy) await Task.Delay(150);   // a click made while another save runs used to be dropped without a word

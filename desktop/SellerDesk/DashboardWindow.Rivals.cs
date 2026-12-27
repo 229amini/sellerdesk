@@ -34,7 +34,51 @@ namespace SellerDesk
             ["busy"] = rivalsBusy,
             ["data"] = rivalsData,
             ["draft"] = rivalsDraft,
+            ["drafts"] = SavedDrafts(),
         };
+
+        private List<Dictionary<string, object>> saved = new List<Dictionary<string, object>>();   // items to list later
+        private DateTime savedRead;
+
+        /// <summary>The list as the file has it now: a review from outside this window writes there too.</summary>
+        private List<Dictionary<string, object>> SavedDrafts()
+        {
+            if (locked) return saved;
+            var stamp = Drafts.ChangedAt;
+            if (stamp == savedRead) return saved;
+            try
+            {
+                saved = Drafts.Read();
+                savedRead = stamp;
+            }
+            catch (Exception error)   // caught mid-write, or edited by hand into something else: keep what is on screen
+            {
+                Config.Log("drafts: " + error.Message);
+            }
+            return saved;
+        }
+
+        /// <summary>The clock asks every second, so what a review wrote shows up by itself.</summary>
+        private void FollowDrafts()
+        {
+            if (!locked && Drafts.ChangedAt != savedRead) Later();
+        }
+
+        private bool DraftChanged(Action change)
+        {
+            try
+            {
+                change();
+            }
+            catch (Exception error)
+            {
+                Config.Log("drafts: " + error);
+                rivalsNoteTab = "rivals";
+                return RivalsTold("Couldn't save the list. " + error.Message);
+            }
+            Later();
+            return true;
+        }
 
         private Dictionary<string, object> rivalsDraft;   // the new offer the page is filling in, or null; its "tab" says where
         private int rivalsDraftStamp;
@@ -76,7 +120,7 @@ namespace SellerDesk
 
         private bool HandleRivals(string type, Func<string, string> text, Dictionary<string, object> message)
         {
-            if (type == "rivAdd" || type == "rivStar" || type == "rivRemove" || type == "rivPrice") rivalsNoteTab = "rivals";
+            if (type == "rivAdd" || type == "rivStar" || type == "rivRemove") rivalsNoteTab = "rivals";
             switch (type)
             {
                 case "tab":
@@ -99,12 +143,14 @@ namespace SellerDesk
                     var id = text("id");
                     RivalChange(() => hub.RemoveRival(id), "Removed. It won't be added back on its own.");
                     return true;
-                case "rivPrice":
-                    RivalPrice(text("id"), text("price"));
-                    return true;
                 case "rivDraft":
                     RivalDraft(text("key"), text("name"), text("kind"), text("price"));
                     return true;
+                case "draftAdd":
+                    if (text("key").Length == 0 || text("name").Length == 0) return true;
+                    return DraftChanged(() => Drafts.Add(text("key"), text("name"), text("offer")));
+                case "draftRemove":
+                    return DraftChanged(() => Drafts.Remove(text("key")));
                 case "rivDraftClear":
                     if (!rivalsBusy) rivalsDraft = null;
                     Later();
@@ -115,39 +161,6 @@ namespace SellerDesk
                 default:
                     return false;
             }
-        }
-
-        /// <summary>
-        /// One click on a suggested price. The click is the confirmation, so a big change goes out without the
-        /// Offers tab's second ask; everything else (outbox, unsaved row, undo, the 429 hold) is the usual path.
-        /// </summary>
-        private void RivalPrice(string offerId, string text)
-        {
-            var row = rows.FirstOrDefault(r => r.Offer.Id == offerId);
-            if (row == null)
-            {
-                RivalsTold("That offer isn't in your list any more. Refresh and try again.");
-                return;
-            }
-            if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var price) || price <= 0)
-            {
-                RivalsTold("That price can't be sent.");
-                return;
-            }
-            price = OfferRow.Fit(price);
-            if (Held(row)) return;
-            StopWaiting(row, "price");
-            row.NeedsConfirm = false;
-            row.PriceDraft = OfferRow.FormatPrice(price);
-            row.PendingPrice = price;
-            if (Math.Abs(price - row.LivePrice) < 0.00001)
-            {
-                ResetPrice(row);
-                RivalsTold($"{row.Offer.Title} is already at {OfferRow.FormatPrice(price)}.");
-                return;
-            }
-            SendPrice(row, price);
-            RivalsTold($"{row.Offer.Title}: {OfferRow.FormatPrice(row.LivePrice)} to {OfferRow.FormatPrice(price)}, sending.");
         }
 
         /// <summary>
@@ -166,13 +179,7 @@ namespace SellerDesk
             var items = rows.Select(r => r.Offer)
                 .Where(o => !o.IsCurrency && o.Category == "CustomItem" && o.EnvironmentValues != null && o.EnvironmentValues.Length > 1)
                 .ToList();
-            // A single-item offer first: copied from "x30", the new title and text would promise 30. Then the same
-            // kind, then the plainest title, since an extra part such as "Full Durability" belongs to that one item.
-            var from = items.Where(o => o.Title.Contains(o.EnvironmentValues.Last()) && (inGame == null || o.GameId == inGame))
-                .OrderBy(o => Bundle.Size(o.Title, o.EnvironmentValues.Last()) > 1 ? 1 : 0)
-                .ThenBy(o => o.EnvironmentValues[0] == kind ? 0 : 1)
-                .ThenBy(o => o.Title.Count(c => c == '|'))
-                .FirstOrDefault();
+            var from = Drafts.Template(items, kind, inGame);
             var game = inGame ?? from?.GameId ?? items.FirstOrDefault()?.GameId;
             if (game == null)
             {
@@ -204,7 +211,6 @@ namespace SellerDesk
             FetchPicture(rivalsDraft, game, key, name);
         }
 
-        private const double SmallestOrder = 0.05;   // Eldorado refuses an offer whose price x minimum quantity is under this
         private byte[] rivalsPicture;   // the full picture for the current draft, uploaded on Create
 
         /// <summary>Eldorado wants a picture with every new offer, so the form gets the item's icon as soon as it opens.</summary>
@@ -243,7 +249,7 @@ namespace SellerDesk
         }
 
         /// <summary>The template's own item name and kind replaced by the new ones, name first.</summary>
-        private static string Swap(string text, Offer from, string name, string kind)
+        internal static string Swap(string text, Offer from, string name, string kind)
         {
             if (string.IsNullOrEmpty(text)) return "";
             var oldName = from.EnvironmentValues.Last();
@@ -293,11 +299,11 @@ namespace SellerDesk
                 return;
             }
             each = OfferRow.Fit(each);
-            var least = Math.Max(1, (int)Math.Ceiling(SmallestOrder / each - 1e-9));
+            var least = Drafts.Least(each);
             if (stock < least)
             {
                 CreateRefused($"Eldorado's smallest order is $0.05. At ${OfferRow.FormatPrice(each)} that takes {least} in stock, " +
-                              $"so raise the price to ${OfferRow.FormatPrice(Math.Ceiling(SmallestOrder / stock * 100 - 1e-9) / 100)} or list more.");
+                              $"so raise the price to ${OfferRow.FormatPrice(Math.Ceiling(Drafts.SmallestOrder / stock * 100 - 1e-9) / 100)} or list more.");
                 return;
             }
             var picture = rivalsPicture;
@@ -335,7 +341,11 @@ namespace SellerDesk
                 Config.Log($"rivals: created offer {id} for {key} at {offer.Price} x{offer.Quantity}");
                 rivalsDraft = null;
                 rivalsPicture = null;
-                if ((string)draft["tab"] == "stock") stockMade.Add(Market.NameKey((string)draft["name"]));
+                if ((string)draft["tab"] == "stock")
+                {
+                    stockMade.Add(Market.NameKey((string)draft["name"]));
+                    DraftChanged(() => Drafts.Remove(Market.NameKey((string)draft["held"])));
+                }
                 rivalsNote = $"{draft["name"]} is listed at ${OfferRow.FormatPrice(offer.Price)} with {stock} in stock. " +
                              "It shows on Offers after the next read.";
                 wake.Set();
@@ -371,7 +381,7 @@ namespace SellerDesk
         {
             if (hub == null)
             {
-                RivalsTold("Opportunities need your shared server. Add it in Settings, Eldorado key.");
+                RivalsTold("Opportunities need your shared server. Add it in Settings, Connections.");
                 return;
             }
             while (rivalsBusy) await Task.Delay(150);   // a click made while another save runs used to be dropped without a word

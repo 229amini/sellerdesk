@@ -10,7 +10,7 @@ SellerDesk doesn't read your game accounts. You keep one inventory file per acco
 2. Mount it into the SellerDesk container read-only, for example `/srv/inventory:/stock:ro` under `volumes:` in `docker-compose.yml`.
 3. Set `STOCK_DIR=/stock` in `.env` and restart the container.
 
-With `STOCK_DIR` empty, Stock stays off and the **Stock** tab doesn't show.
+With `STOCK_DIR` empty, Stock stays off and Offers shows no inventory.
 
 ## The inventory file
 
@@ -55,14 +55,14 @@ Some offers list what you could make, not what you hold: items you craft when an
 ```
 
 - `craft`: what one craft takes and how many it makes. An account can make as many as its scarcest material allows.
-- `buy`: the shop price in coins, and the shop's daily limit if it has one. An account can buy as many as its coins pay for. An item with no daily limit is never flagged as over, since you can list it high and buy per order; the Stock tab tags its listed stock "shop".
+- `buy`: the shop price in coins, and the shop's daily limit if it has one. An account can buy as many as its coins pay for. An item with no daily limit is never flagged as over, since you can list it high and buy per order; SellerDesk tags its listed stock "shop".
 - `coinItems`: item types or item names whose game value you hand over for coin orders, for games where coins can't be given to another player. Coin offers then count the value of those items, not the wallet, and the wallet goes to buying.
 
-Each account crafts and buys from its own materials and coins. On the Stock tab an item shows the extra under **You hold** ("+ 13 to craft"). Open the item and **You can fill** adds both up for each offer, with the split underneath ("items: 2 held + 13 to craft"). The account columns show free packs, then `+` the packs that account can make.
+Each account crafts and buys from its own materials and coins. An item shows the extra under **You hold** ("+ 13 to craft"). Open the item and **You can fill** adds both up for each offer, with the split underneath ("items: 2 held + 13 to craft"). The account columns show free packs, then `+` the packs that account can make.
 
 When an order needs more than the accounts hold, the plan says so, for example "From Main 3 (craft 2)", and the materials or coins it takes are set aside like held units.
 
-Offers that craft from the same material, or buy with the same coins, are each counted as if they had the material to themselves. When all of them together need more than you hold, **Shared materials** under **Needs fixing** lists the material, how short you are and which offers use it. Those offers also carry a "shares Copper Coil" tag in the item column (the material's own offer says "needed for crafts"), and the counts on **Needs fixing** and the Stock tab include them.
+Offers that craft from the same material, or buy with the same coins, are each counted as if they had the material to themselves. When all of them together need more than you hold, **Shared materials** under **Needs fixing** lists the material, how short you are and which offers use it. Those offers also carry a "shares Copper Coil" tag in the item column (the material's own offer says "needed for crafts"), and the counts on **Inventory** and **Needs fixing** include them.
 
 Item types come from the `type` of each row in your inventory files; when your tool doesn't write a useful type, list the item names instead. Crafting counts one step: materials you'd have to craft first count only when you already hold them.
 
@@ -70,7 +70,7 @@ Item types come from the `type` of each row in your inventory files; when your t
 
 An offer matches an item by name. Case, spaces and punctuation don't count, and "Magazine" matches "Mag". A bundle offer ("x30 Shield Recharger") counts 30 items per unit sold.
 
-Offers that don't match show on the **Stock** tab, at the bottom of **Needs fixing**. Pick the item once from the list and SellerDesk keeps the link. To undo it, open the item under **All items** and click **Unlink**: the offer goes back to matching by name.
+Offers that don't match show under **Inventory > Needs fixing**, at the bottom. Pick the item once from the list and SellerDesk keeps the link. To undo it, open the item under **Inventory > Everything you hold** and click **Unlink**: the offer goes back to matching by name.
 
 ## Which account an order comes from
 
@@ -84,9 +84,9 @@ The plan shows on the alert, in **Orders**, in the order's side panel and on the
 
 Units planned for an order stay set aside from that account until its inventory file is newer than the hand-over. Two orders never point at the same items while the file still shows them.
 
-## The Stock tab
+## Stock on the Offers page
 
-- **All items**: what you hold, biggest pile first, with who has it and how many you list. Type a name to find an item, or pick one account to see only its items in its own order. Click an item to see its offers.
+- **Everything you hold** (in the **Inventory** menu): what you hold, biggest pile first, with who has it and how many you list. Type a name to find an item, or pick one account to see only its items in its own order. Click an item to see its offers.
 - **Running low**: offers with 2 or more orders in 30 days whose stock on Eldorado, or whose items in your accounts, last less than 5 days at that pace. See below.
 - **Not listed**: items you hold with no offer on sale, with what the game pays for them.
 - **Needs fixing**: offers listing more than you hold, shared materials that run short, and offers with no item tied to them.

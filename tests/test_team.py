@@ -24,7 +24,7 @@ class AlertServer:
 
     def __init__(self, teams=True):
         self.events, self.claims, self.answers, self.sinces = [], [], [], []
-        self.members = [{"id": 7, "name": "Sam"}, {"id": 8, "name": "Kim"}]
+        self.members = [{"id": 1, "name": "Owner", "owner": True}, {"id": 7, "name": "Sam"}, {"id": 8, "name": "Kim"}]
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -146,6 +146,48 @@ class Ringing(TeamCase):
         self.api.paid.append(self.order("o2"))
         self.tick()
         self.assertNotIn("team", self.hub.orders()[1])
+
+    def test_an_order_is_for_the_members_who_deliver_the_offer(self):
+        self.team.view()
+        self.team.set_items("7", {"add": ["offer-1", "offer-2"]})
+        self.assertEqual(self.team.set_items("8", {"add": ["offer-2"]})["given"], {"offer-1": ["7"], "offer-2": ["7", "8"]})
+        self.api.paid = [self.order(), self.order("o2", offer_id="offer-2"), self.order("o3", offer_id="offer-3")]
+        self.tick()
+        self.assertEqual({e["key"]: e.get("team", {}).get("members") for e in self.hub.orders()}, {"o1": ["7"], "o2": ["7", "8"], "o3": None})
+        self.team.set_items("7", {"remove": ["offer-1"]})
+        self.tick(WINDOW * 0.85)
+        self.assertNotIn("team", [e for e in self.hub.orders() if e["key"] == "o1"][-1])
+
+    def test_a_tick_from_an_older_app_is_the_whole_team_until_someone_is_taken_off(self):
+        self.team.view()
+        self.assertEqual(self.team.set_offer("offer-1", {"on": True})["given"], {"offer-1": True})
+        self.assertEqual(self.team.set_items("7", {"add": ["offer-1"]})["given"], {"offer-1": True})
+        view = self.team.set_items("7", {"remove": ["offer-1"]})
+        self.assertEqual((view["given"], view["offers"]), ({"offer-1": ["8"]}, ["offer-1"]))
+        self.assertEqual(self.team.set_items("8", {"remove": ["offer-1"]})["given"], {})
+
+    def test_items_go_only_to_members_and_only_as_ids(self):
+        self.team.view()
+        for member, body in (("1", {"add": ["a"]}), ("99", {"add": ["a"]}), ("7", {"add": "a"}), ("7", {"add": [1]}), ("7", {"remove": ["a b"]})):
+            with self.subTest(member=member, body=body), self.assertRaises(ValueError):
+                self.team.set_items(member, body)
+        self.assertEqual(self.team.view()["given"], {})
+
+    def test_a_member_who_left_is_no_longer_shown_and_nobody_else_rings(self):
+        self.team.view()
+        self.team.set_items("8", {"add": ["offer-1"]})
+        self.hub.members.pop()
+        self.clock.now += 61
+        self.assertEqual(self.team.view()["given"], {"offer-1": []})
+        self.api.paid = [self.order()]
+        self.tick()
+        self.assertEqual(self.hub.orders()[0]["team"]["members"], ["8"])
+
+    def test_items_survive_a_restart(self):
+        self.team.view()
+        self.team.set_items("7", {"add": ["offer-1"]})
+        self.start()
+        self.assertEqual(self.team.view()["given"], {"offer-1": ["7"]})
 
     def test_a_buyers_own_words_stay_with_the_owner(self):
         self.team.set_offer("offer-1", {"on": True})
@@ -375,9 +417,10 @@ class SettingsView(TeamCase):
     def test_members_and_their_people(self):
         self.team.set_offer("offer-1", {"on": True})
         view = self.team.set_person("7", {"person": self.sam})
-        self.assertEqual(view, {"offers": ["offer-1"], "problem": "", "members": [
+        self.assertEqual(view, {"offers": ["offer-1"], "given": {"offer-1": True}, "problem": "", "members": [
+            {"id": "1", "name": "Owner", "owner": True, "person": None},
             {"id": "7", "name": "Sam", "person": self.sam}, {"id": "8", "name": "Kim", "person": None}]})
-        self.assertIsNone(self.team.set_person("7", {"person": None})["members"][0]["person"])
+        self.assertIsNone(self.team.set_person("7", {"person": None})["members"][1]["person"])
 
     def test_refuses_what_it_cannot_use(self):
         for call in (lambda: self.team.set_offer("a", {"on": "yes"}), lambda: self.team.set_person("7", {"person": "ghost"})):
@@ -389,7 +432,7 @@ class SettingsView(TeamCase):
         self.team._read_members = mock.Mock(side_effect=OSError("down"))
         self.clock.now += 61
         view = self.team.view()
-        self.assertEqual(len(view["members"]), 2)
+        self.assertEqual(len(view["members"]), 3)
         self.assertIn("didn't answer", view["problem"])
 
 

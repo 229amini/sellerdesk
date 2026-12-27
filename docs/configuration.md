@@ -70,7 +70,7 @@ Orders delivered before the server started watching never ring, and an order sti
 | `AUTOPRICE_FILE` | `autoprice.json` next to `STATE_FILE` | Where the auto price rules and the log of changes are kept |
 | `STOCK_DIR` | empty (off) | Folder with one inventory file per game account. Turns on Stock (see docs/stock.md) |
 | `STOCK_FILE` | `stock.json` next to `STATE_FILE` | Where hand-made offer links and units set aside for orders are kept |
-| `TEAM_FILE` | `team.json` next to `STATE_FILE` | Where the offers that ring your team, the member links and unread claims are kept |
+| `TEAM_FILE` | `team.json` next to `STATE_FILE` | Where the items each member delivers, the member links and unread claims are kept |
 | `LEDGER_FILE` | `ledger.json` next to `STATE_FILE` | Where the finance ledger is kept |
 
 ## G2G webhooks (optional)
@@ -98,7 +98,7 @@ Set all three and SellerDesk accepts G2G's webhooks at `/api/g2g/webhook`. It ch
 
 ## Alert switches
 
-You pick which alerts the server sends in the desktop app: **Settings**, **Alerts**. The server keeps your choice, so every PC and channel follows it. The tab needs the shared server address and token under **Eldorado key**.
+You pick which alerts the server sends in the desktop app: **Settings > Alerts**. The server keeps your choice, so every PC and channel follows it. The tab needs the shared server address and token under **Connections**.
 
 | Kind | Starts | Covers |
 |---|---|---|

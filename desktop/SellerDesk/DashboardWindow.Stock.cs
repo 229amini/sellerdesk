@@ -178,8 +178,7 @@ namespace SellerDesk
                 return;
             }
             // Inventories don't name their game, so the games you list items in are tried, the busiest first.
-            var games = rows.Select(r => r.Offer).Where(o => !o.IsCurrency && o.Category == "CustomItem")
-                .GroupBy(o => o.GameId).OrderByDescending(g => g.Count()).Select(g => g.Key).ToList();
+            var games = Drafts.Games(rows.Select(r => r.Offer));
             if (games.Count == 0)
             {
                 Told("Add offer needs one item offer of yours to copy from. List one on Eldorado first.");
@@ -195,8 +194,7 @@ namespace SellerDesk
                     Told("Eldorado's catalog has no item with this name. Add the offer on Eldorado, then match it here.");
                     return;
                 }
-                var mine = rows.Select(r => r.Offer).FirstOrDefault(o => o.GameId == item.GameId && o.State != "Closed" && o.EnvironmentValues != null
-                    && o.EnvironmentValues.Length > 1 && o.EnvironmentValues[0] == item.Kind && o.EnvironmentValues.Last() == item.Name);
+                var mine = Drafts.Listed(rows.Select(r => r.Offer), item);
                 if (mine != null)
                 {
                     Told($"You already list it: {mine.Title}. It shows here after the server's next read.");
@@ -235,18 +233,8 @@ namespace SellerDesk
             try
             {
                 var list = await Task.Run(() => market.Cheapest(item));
-                const int real = 100;   // BAR in sellerdesk/autoprice.py
-                var rival = list.Rows.FirstOrDefault(r => r.Stock >= real);
-                var lead = rival ?? list.Rows.FirstOrDefault();
-                if (lead == null) note = "Nobody else lists it right now, so the price is up to you.";
-                else
-                {
-                    // Under three cents a whole cent off is half the price or more, so match the seller there.
-                    price = OfferRow.FormatPrice(OfferRow.Fit(lead.Price < 0.03 ? lead.Price : lead.Price - 0.01));
-                    note = (rival == null ? "Cheapest seller, with little stock" : "Cheapest seller with real stock") +
-                           $": {lead.Seller} at ${OfferRow.FormatPrice(lead.Price)}, {lead.Stock:N0} in stock. " +
-                           (list.Total == 1 ? "1 offer in all." : $"{list.Total:N0} offers in all.");
-                }
+                var fair = Drafts.Price(list, out note);
+                if (fair != null) price = OfferRow.FormatPrice(fair.Value);
             }
             catch (Exception error)
             {

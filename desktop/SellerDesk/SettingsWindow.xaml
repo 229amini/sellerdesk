@@ -1,11 +1,11 @@
 <Window x:Class="SellerDesk.SettingsWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="SellerDesk settings" Icon="app.ico" Width="660" SizeToContent="Height"
+        Title="SellerDesk settings" Icon="app.ico" Width="860" SizeToContent="Height"
         WindowStyle="None" AllowsTransparency="True" Background="{x:Null}" ResizeMode="NoResize"
         WindowStartupLocation="CenterScreen" Topmost="True"
         FontFamily="pack://application:,,,/Fonts/#Figtree" FontSize="15"
-        UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal">
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale">
     <Window.Resources>
       <ResourceDictionary>
         <ResourceDictionary.MergedDictionaries>
@@ -16,7 +16,7 @@
             <Setter Property="Background" Value="{DynamicResource SkinField}" />
             <Setter Property="BorderBrush" Value="{DynamicResource SkinFieldLine}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Padding" Value="10,7" />
+            <Setter Property="Padding" Value="7,4" />
             <Setter Property="Margin" Value="0,0,0,10" />
         </Style>
         <Style x:Key="RowLabel" TargetType="TextBlock">
@@ -30,16 +30,33 @@
             <Setter Property="TextWrapping" Value="Wrap" />
             <Setter Property="Margin" Value="0,0,0,12" />
         </Style>
+        <Style x:Key="Heading" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource SkinInk}" />
+            <Setter Property="FontSize" Value="20" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Margin" Value="0,0,0,6" />
+        </Style>
+        <Style x:Key="Section" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{DynamicResource SkinInk}" />
+            <Setter Property="FontSize" Value="16" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Margin" Value="0,0,0,4" />
+        </Style>
+        <Style x:Key="Rule" TargetType="Border">
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Background" Value="{DynamicResource SkinSurfaceLine}" />
+            <Setter Property="Margin" Value="0,10,0,18" />
+        </Style>
         <Style x:Key="Tab" TargetType="RadioButton">
             <Setter Property="Foreground" Value="{DynamicResource SkinMuted}" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="FontWeight" Value="Bold" />
             <Setter Property="GroupName" Value="part" />
-            <Setter Property="Margin" Value="0,0,24,0" />
+            <Setter Property="Margin" Value="0,0,0,4" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="RadioButton">
-                        <Border x:Name="Face" Background="Transparent" BorderBrush="Transparent" BorderThickness="0,0,0,3" Padding="0,4,0,6">
+                        <Border x:Name="Face" Background="Transparent" BorderBrush="Transparent" BorderThickness="2" CornerRadius="10" Padding="12,8">
                             <ContentPresenter />
                         </Border>
                         <ControlTemplate.Triggers>
@@ -47,13 +64,62 @@
                                 <Setter Property="Foreground" Value="{DynamicResource SkinInk}" />
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource SkinSignal}" />
+                                <Setter TargetName="Face" Property="Background" Value="{DynamicResource SkinQuiet}" />
                                 <Setter Property="Foreground" Value="{DynamicResource SkinInk}" />
                             </Trigger>
                             <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource SkinFieldLine}" />
                                 <Setter Property="Foreground" Value="{DynamicResource SkinInk}" />
                             </Trigger>
                         </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style x:Key="Swatch" TargetType="RadioButton">
+            <Setter Property="Foreground" Value="{DynamicResource SkinInk}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="GroupName" Value="theme" />
+            <Setter Property="Margin" Value="0,0,10,10" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="RadioButton">
+                        <Border x:Name="Face" Background="Transparent" BorderBrush="Transparent" BorderThickness="2" CornerRadius="14" Padding="4">
+                            <ContentPresenter />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource SkinSurfaceLine}" />
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource SkinFieldLine}" />
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Face" Property="BorderBrush" Value="{DynamicResource SkinInk}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+        <Style TargetType="ScrollBar">
+            <Setter Property="Width" Value="8" />
+            <Setter Property="MinWidth" Value="8" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ScrollBar">
+                        <Track x:Name="PART_Track" IsDirectionReversed="True">
+                            <Track.Thumb>
+                                <Thumb>
+                                    <Thumb.Template>
+                                        <ControlTemplate TargetType="Thumb">
+                                            <Border CornerRadius="4" Background="{DynamicResource SkinFieldLine}" />
+                                        </ControlTemplate>
+                                    </Thumb.Template>
+                                </Thumb>
+                            </Track.Thumb>
+                        </Track>
                     </ControlTemplate>
                 </Setter.Value>
             </Setter>
@@ -186,155 +252,171 @@
         </Style>
       </ResourceDictionary>
     </Window.Resources>
-    <Border Margin="24" CornerRadius="{DynamicResource SkinCorner}" Background="{DynamicResource SkinSurface}"
-            BorderBrush="{DynamicResource SkinSurfaceLine}" BorderThickness="1"
-            Padding="32,24" MouseLeftButtonDown="Drag">
+    <Border Margin="24" CornerRadius="16" Background="{DynamicResource SkinSurface}"
+            BorderBrush="{DynamicResource SkinSurfaceLine}" BorderThickness="1" MouseLeftButtonDown="Drag">
         <Border.Effect>
             <DropShadowEffect BlurRadius="28" ShadowDepth="4" Direction="270" Opacity="0.55" Color="Black" />
         </Border.Effect>
-        <StackPanel>
-            <StackPanel Orientation="Horizontal" Margin="0,4,0,8">
-                <ContentControl Content="{StaticResource Logo}" Width="30" Height="30" Focusable="False" />
-                <TextBlock Text="SellerDesk" Foreground="{DynamicResource SkinInk}" FontSize="22" FontWeight="Bold"
-                           Margin="10,0,0,1" VerticalAlignment="Center" />
-            </StackPanel>
-
-            <StackPanel x:Name="Tabs" Orientation="Horizontal" Margin="0,4,0,16">
-                <RadioButton x:Name="GeneralTab" Style="{StaticResource Tab}" Content="Look and sound" Checked="PartChanged" />
-                <RadioButton x:Name="AlarmTab" Style="{StaticResource Tab}" Content="Alarm server" Checked="PartChanged" />
-                <RadioButton x:Name="KeyTab" Style="{StaticResource Tab}" Content="Eldorado key" Checked="PartChanged" />
-                <RadioButton x:Name="AlertsTab" Style="{StaticResource Tab}" Content="Alerts" Checked="PartChanged" />
-                <RadioButton x:Name="MessagesTab" Style="{StaticResource Tab}" Content="Messages" Checked="PartChanged" />
-            </StackPanel>
-
-            <!-- The parts share one cell and hide rather than collapse, so the window keeps its height between tabs. -->
-            <Grid>
-                <StackPanel x:Name="GeneralPart">
-                    <TextBlock Text="Theme, applied right away" Foreground="{DynamicResource SkinLabel}" Margin="0,0,0,6" />
-                    <UniformGrid x:Name="Themes" Rows="1" Margin="0,0,-8,16" />
-                    <DockPanel Margin="0,0,0,6">
-                        <TextBlock x:Name="VolumeText" DockPanel.Dock="Right" Foreground="{DynamicResource SkinLabel}" />
-                        <TextBlock Text="Alarm volume" Foreground="{DynamicResource SkinLabel}" />
-                    </DockPanel>
-                    <DockPanel>
-                        <Button DockPanel.Dock="Right" Style="{StaticResource Action}" Foreground="{DynamicResource SkinInk}" Background="{DynamicResource SkinQuiet}"
-                                Padding="14,8" Margin="14,0,0,0" Content="Test sound" Click="TestSound" />
-                        <Slider x:Name="VolumeBox" Minimum="5" Maximum="100" SmallChange="5" LargeChange="5" VerticalAlignment="Center"
-                                ValueChanged="VolumeChanged" />
-                    </DockPanel>
-                </StackPanel>
-
-                <StackPanel x:Name="AlarmPart">
-                    <TextBlock Style="{StaticResource Hint}" Text="Use the same server and topic as your SellerDesk server, so orders reach this PC. For the dashboard alone, clear the topic and fill in Eldorado key." />
-                    <DockPanel>
-                        <TextBlock Style="{StaticResource RowLabel}" Text="Server address" />
-                        <TextBox x:Name="UrlBox" />
-                    </DockPanel>
-                    <DockPanel>
-                        <TextBlock Style="{StaticResource RowLabel}" Text="Topic" />
-                        <TextBox x:Name="TopicBox" />
-                    </DockPanel>
-                    <DockPanel>
-                        <TextBlock Style="{StaticResource RowLabel}" Text="Access token" />
-                        <PasswordBox x:Name="TokenBox" />
-                    </DockPanel>
-                    <TextBlock Text="New orders on this PC" Foreground="{DynamicResource SkinLabel}" Margin="0,2,0,6" />
-                    <UniformGrid Rows="1" Margin="0,0,-8,0">
-                        <RadioButton x:Name="RingOn" Style="{StaticResource Choice}" GroupName="ring" Content="Ring" />
-                        <RadioButton x:Name="RingOff" Style="{StaticResource Choice}" GroupName="ring" Content="Stay silent" />
-                    </UniformGrid>
-                </StackPanel>
-
-                <StackPanel x:Name="KeyPart">
-                    <TextBlock Style="{StaticResource Hint}" Text="Create these on the Seller API page of your Eldorado account. Leave both empty if you only want alarms." />
-                    <DockPanel>
-                        <TextBlock Style="{StaticResource RowLabel}" Text="Client ID" />
-                        <TextBox x:Name="SellerIdBox" />
-                    </DockPanel>
-                    <DockPanel>
-                        <TextBlock Style="{StaticResource RowLabel}" Text="Client secret" />
-                        <PasswordBox x:Name="SellerSecretBox" />
-                    </DockPanel>
-                    <TextBlock Style="{StaticResource Hint}" Margin="0,10,0,10" Text="Shared server: your SellerDesk server reads the market once for every PC and keeps the Finance tab. Leave the address empty to read the market from this PC." />
-                    <DockPanel>
-                        <TextBlock Style="{StaticResource RowLabel}" Text="Server address" />
-                        <TextBox x:Name="HubUrlBox" />
-                    </DockPanel>
-                    <DockPanel>
-                        <TextBlock Style="{StaticResource RowLabel}" Text="Server token" />
-                        <PasswordBox x:Name="HubTokenBox" />
-                    </DockPanel>
-                    <TextBlock x:Name="PasswordHint" Style="{StaticResource Hint}" Margin="0,10,0,10" />
-                    <DockPanel>
-                        <TextBlock Style="{StaticResource RowLabel}" Text="New password" />
-                        <PasswordBox x:Name="NewPassBox" />
-                    </DockPanel>
-                    <DockPanel>
-                        <TextBlock Style="{StaticResource RowLabel}" Text="Repeat it" />
-                        <PasswordBox x:Name="RepeatPassBox" />
-                    </DockPanel>
-                </StackPanel>
-
-                <StackPanel x:Name="LockPart" Visibility="Collapsed">
-                    <DockPanel>
-                        <TextBlock Style="{StaticResource RowLabel}" Text="Password" />
-                        <PasswordBox x:Name="UnlockBox" />
-                    </DockPanel>
-                </StackPanel>
-
-                <StackPanel x:Name="AlertsPart">
-                    <TextBlock x:Name="AlertsHint" Style="{StaticResource Hint}" Text="What your SellerDesk server sends to your phone, chat apps and every PC. An alert server you forward to with WEBHOOK_URL still gets everything; it has its own switches." />
-                    <TextBlock Text="SellerDesk alerts" Foreground="{DynamicResource SkinLabel}" Margin="0,0,0,6" />
-                    <UniformGrid x:Name="AlertsSwitch" Rows="1" Margin="0,0,-8,14">
-                        <RadioButton x:Name="AlertsOn" Style="{StaticResource Choice}" GroupName="alerts" Content="On" Checked="AlertsChanged" />
-                        <RadioButton x:Name="AlertsOff" Style="{StaticResource Choice}" GroupName="alerts" Content="Off: send nothing" Checked="AlertsChanged" />
-                    </UniformGrid>
-                    <TextBlock x:Name="KindsLabel" Text="Which alerts come through" Foreground="{DynamicResource SkinLabel}" Margin="0,0,0,6" />
-                    <UniformGrid x:Name="Kinds" Columns="4" Margin="0,0,-8,0" />
-                </StackPanel>
-
-                <StackPanel x:Name="MessagesPart">
-                    <TextBlock x:Name="MessagesHint" Style="{StaticResource Hint}" Text="Your SellerDesk server writes in the order chat: a thank-you when the buyer clicks Received, and a nudge when an order is still waiting for Received an hour after you deliver. A buyer with several orders in an hour gets each message once. Buyers who ordered from you before get the &quot;back&quot; texts (leave one empty to use the usual text)." />
-                    <UniformGrid x:Name="MessagesSwitch" Rows="1" Margin="0,0,-8,14">
-                        <RadioButton x:Name="MessagesOn" Style="{StaticResource Choice}" GroupName="messages" Content="On" Checked="MessagesChanged" />
-                        <RadioButton x:Name="MessagesOff" Style="{StaticResource Choice}" GroupName="messages" Content="Off" Checked="MessagesChanged" />
-                    </UniformGrid>
-                    <StackPanel x:Name="MessageTexts">
-                        <DockPanel>
-                            <TextBlock Style="{StaticResource RowLabel}" Text="Greeting" />
-                            <TextBox x:Name="GreetingBox" MaxLength="1000" />
-                        </DockPanel>
-                        <DockPanel>
-                            <TextBlock Style="{StaticResource RowLabel}" Text="After Received" VerticalAlignment="Top" Margin="0,8,0,10" />
-                            <TextBox x:Name="ReceivedBox" MaxLength="1000" TextWrapping="Wrap" Height="72" VerticalScrollBarVisibility="Auto" />
-                        </DockPanel>
-                        <DockPanel>
-                            <TextBlock Style="{StaticResource RowLabel}" Text="Ask to confirm" VerticalAlignment="Top" Margin="0,8,0,10" />
-                            <TextBox x:Name="ConfirmBox" MaxLength="1000" TextWrapping="Wrap" Height="72" VerticalScrollBarVisibility="Auto" />
-                        </DockPanel>
-                        <DockPanel>
-                            <TextBlock Style="{StaticResource RowLabel}" Text="Greeting (back)" />
-                            <TextBox x:Name="GreetingBackBox" MaxLength="1000" />
-                        </DockPanel>
-                        <DockPanel>
-                            <TextBlock Style="{StaticResource RowLabel}" Text="Received (back)" VerticalAlignment="Top" Margin="0,8,0,10" />
-                            <TextBox x:Name="ReceivedBackBox" MaxLength="1000" TextWrapping="Wrap" Height="72" VerticalScrollBarVisibility="Auto" />
-                        </DockPanel>
-                        <DockPanel>
-                            <TextBlock Style="{StaticResource RowLabel}" Text="Confirm (back)" VerticalAlignment="Top" Margin="0,8,0,10" />
-                            <TextBox x:Name="ConfirmBackBox" MaxLength="1000" TextWrapping="Wrap" Height="72" VerticalScrollBarVisibility="Auto" />
-                        </DockPanel>
+        <DockPanel>
+            <Border x:Name="Side" DockPanel.Dock="Left" Width="200" CornerRadius="15,0,0,15" Background="{DynamicResource SkinField}" Padding="14,20">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="8,0,0,20">
+                        <ContentControl Content="{StaticResource Logo}" Width="28" Height="28" Focusable="False" />
+                        <TextBlock Text="Settings" Foreground="{DynamicResource SkinInk}" FontSize="19" FontWeight="Bold" Margin="10,0,0,1" VerticalAlignment="Center" />
                     </StackPanel>
+                    <RadioButton x:Name="GeneralTab" Style="{StaticResource Tab}" Content="Colours" Checked="PartChanged" />
+                    <RadioButton x:Name="SoundTab" Style="{StaticResource Tab}" Content="Sound" Checked="PartChanged" />
+                    <RadioButton x:Name="AlertsTab" Style="{StaticResource Tab}" Content="Alerts" Checked="PartChanged" />
+                    <RadioButton x:Name="MessagesTab" Style="{StaticResource Tab}" Content="Buyer messages" Checked="PartChanged" />
+                    <RadioButton x:Name="ConnectTab" Style="{StaticResource Tab}" Content="Connections" Checked="PartChanged" />
                 </StackPanel>
-            </Grid>
+            </Border>
 
-            <TextBlock x:Name="Status" Foreground="{DynamicResource SkinError}" TextWrapping="Wrap" Margin="0,12,0,0" Visibility="Collapsed" />
-            <DockPanel LastChildFill="False" Margin="0,16,0,0">
-                <Button x:Name="SaveButton" DockPanel.Dock="Right" Style="{StaticResource Action}" IsDefault="True"
-                        Content="Save" Click="Save" />
-                <Button DockPanel.Dock="Right" Style="{StaticResource Action}" Foreground="{DynamicResource SkinInk}" Background="Transparent"
-                        Margin="0,0,6,0" IsCancel="True" Content="Cancel" Click="Cancel" />
+            <DockPanel Margin="28,22,12,20">
+                <DockPanel DockPanel.Dock="Bottom" Margin="0,14,16,0">
+                    <Button x:Name="SaveButton" DockPanel.Dock="Right" Style="{StaticResource Action}" Foreground="{DynamicResource SkinPillInk}"
+                            Background="{DynamicResource SkinPillFace}" IsDefault="True" Content="Save" Click="Save" VerticalAlignment="Bottom" />
+                    <Button DockPanel.Dock="Right" Style="{StaticResource Action}" Foreground="{DynamicResource SkinInk}" Background="Transparent"
+                            Margin="0,0,6,0" IsCancel="True" Content="Cancel" Click="Cancel" VerticalAlignment="Bottom" />
+                    <TextBlock x:Name="Status" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,12,0" Visibility="Hidden" />
+                </DockPanel>
+
+                <!-- One height for every part, so the window never jumps. A longer part scrolls. -->
+                <ScrollViewer x:Name="Body" Height="500" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                    <Grid Margin="0,0,16,0">
+                        <StackPanel x:Name="GeneralPart" Visibility="Collapsed">
+                            <TextBlock Style="{StaticResource Heading}" Text="Colours" />
+                            <TextBlock Style="{StaticResource Hint}" Text="You see a pick right away. Cancel puts the old one back." />
+                            <UniformGrid x:Name="Themes" Columns="3" Margin="0,2,-10,0" />
+                        </StackPanel>
+
+                        <StackPanel x:Name="SoundPart" Visibility="Collapsed">
+                            <TextBlock Style="{StaticResource Heading}" Text="Sound" />
+                            <TextBlock Style="{StaticResource Hint}" Text="For this PC only." />
+                            <TextBlock Text="When an order comes in" Foreground="{DynamicResource SkinLabel}" Margin="0,4,0,6" />
+                            <UniformGrid Rows="1" Margin="0,0,-8,22">
+                                <RadioButton x:Name="RingOn" Style="{StaticResource Choice}" GroupName="ring" Content="Ring" />
+                                <RadioButton x:Name="RingOff" Style="{StaticResource Choice}" GroupName="ring" Content="Stay silent" />
+                            </UniformGrid>
+                            <DockPanel Margin="0,0,0,6">
+                                <TextBlock x:Name="VolumeText" DockPanel.Dock="Right" Foreground="{DynamicResource SkinLabel}" />
+                                <TextBlock Text="Alarm volume" Foreground="{DynamicResource SkinLabel}" />
+                            </DockPanel>
+                            <DockPanel>
+                                <Button DockPanel.Dock="Right" Style="{StaticResource Action}" Foreground="{DynamicResource SkinInk}" Background="{DynamicResource SkinQuiet}"
+                                        Padding="14,8" Margin="14,0,0,0" Content="Test sound" Click="TestSound" />
+                                <Slider x:Name="VolumeBox" Minimum="5" Maximum="100" SmallChange="5" LargeChange="5" VerticalAlignment="Center"
+                                        ValueChanged="VolumeChanged" />
+                            </DockPanel>
+                        </StackPanel>
+
+                        <StackPanel x:Name="AlertsPart" Visibility="Collapsed">
+                            <TextBlock Style="{StaticResource Heading}" Text="Alerts" />
+                            <TextBlock x:Name="AlertsHint" Style="{StaticResource Hint}" Text="What your SellerDesk server sends to your phone, chat apps and every PC. An alert server you forward to with WEBHOOK_URL still gets everything; it has its own switches." />
+                            <UniformGrid x:Name="AlertsSwitch" Rows="1" Margin="0,4,-8,20">
+                                <RadioButton x:Name="AlertsOn" Style="{StaticResource Choice}" GroupName="alerts" Content="On" Checked="AlertsChanged" />
+                                <RadioButton x:Name="AlertsOff" Style="{StaticResource Choice}" GroupName="alerts" Content="Off: send nothing" Checked="AlertsChanged" />
+                            </UniformGrid>
+                            <TextBlock x:Name="KindsLabel" Text="Which alerts come through" Foreground="{DynamicResource SkinLabel}" Margin="0,0,0,6" />
+                            <UniformGrid x:Name="Kinds" Columns="2" Margin="0,0,-8,0" />
+                        </StackPanel>
+
+                        <StackPanel x:Name="MessagesPart" Visibility="Collapsed">
+                            <TextBlock Style="{StaticResource Heading}" Text="Buyer messages" />
+                            <TextBlock x:Name="MessagesHint" Style="{StaticResource Hint}" />
+                            <UniformGrid x:Name="MessagesSwitch" Rows="1" Margin="0,0,-8,16">
+                                <RadioButton x:Name="MessagesOn" Style="{StaticResource Choice}" GroupName="messages" Content="On" Checked="MessagesChanged" />
+                                <RadioButton x:Name="MessagesOff" Style="{StaticResource Choice}" GroupName="messages" Content="Off" Checked="MessagesChanged" />
+                            </UniformGrid>
+                            <StackPanel x:Name="MessageTexts">
+                                <UniformGrid Rows="1" Margin="0,0,-12,6">
+                                    <TextBlock Style="{StaticResource Section}" Text="First order" />
+                                    <TextBlock Style="{StaticResource Section}" Text="Ordered before" />
+                                </UniformGrid>
+                                <TextBlock Text="Greeting" Foreground="{DynamicResource SkinLabel}" Margin="0,0,0,4" />
+                                <UniformGrid Rows="1" Margin="0,0,-12,0">
+                                    <Border Margin="0,0,12,0"><TextBox x:Name="GreetingBox" MaxLength="1000" /></Border>
+                                    <Border Margin="0,0,12,0"><TextBox x:Name="GreetingBackBox" MaxLength="1000" /></Border>
+                                </UniformGrid>
+                                <TextBlock Text="Thank-you, after Received" Foreground="{DynamicResource SkinLabel}" Margin="0,0,0,4" />
+                                <UniformGrid Rows="1" Margin="0,0,-12,0">
+                                    <Border Margin="0,0,12,0"><TextBox x:Name="ReceivedBox" MaxLength="1000" TextWrapping="Wrap" Height="78" VerticalScrollBarVisibility="Auto" /></Border>
+                                    <Border Margin="0,0,12,0"><TextBox x:Name="ReceivedBackBox" MaxLength="1000" TextWrapping="Wrap" Height="78" VerticalScrollBarVisibility="Auto" /></Border>
+                                </UniformGrid>
+                                <TextBlock Text="Reminder to click Received" Foreground="{DynamicResource SkinLabel}" Margin="0,0,0,4" />
+                                <UniformGrid Rows="1" Margin="0,0,-12,0">
+                                    <Border Margin="0,0,12,0"><TextBox x:Name="ConfirmBox" MaxLength="1000" TextWrapping="Wrap" Height="78" VerticalScrollBarVisibility="Auto" /></Border>
+                                    <Border Margin="0,0,12,0"><TextBox x:Name="ConfirmBackBox" MaxLength="1000" TextWrapping="Wrap" Height="78" VerticalScrollBarVisibility="Auto" /></Border>
+                                </UniformGrid>
+                            </StackPanel>
+                        </StackPanel>
+
+                        <StackPanel x:Name="ConnectPart" Visibility="Collapsed">
+                            <TextBlock Style="{StaticResource Heading}" Text="Connections" Margin="0,0,0,14" />
+                            <StackPanel x:Name="KeyPart">
+                                <TextBlock Style="{StaticResource Section}" Text="Eldorado key" />
+                                <TextBlock Style="{StaticResource Hint}" Text="Create it on the Seller API page of your Eldorado account. Leave both empty if you only want alarms." />
+                            <DockPanel>
+                                <TextBlock Style="{StaticResource RowLabel}" Text="Client ID" />
+                                <TextBox x:Name="SellerIdBox" />
+                            </DockPanel>
+                            <DockPanel>
+                                <TextBlock Style="{StaticResource RowLabel}" Text="Client secret" />
+                                <PasswordBox x:Name="SellerSecretBox" />
+                            </DockPanel>
+                                <Border Style="{StaticResource Rule}" />
+                                <TextBlock Style="{StaticResource Section}" Text="Shared server" />
+                                <TextBlock Style="{StaticResource Hint}" Text="Your SellerDesk server reads the market once for every PC and keeps Finance. Leave the address empty to read the market from this PC." />
+                            <DockPanel>
+                                <TextBlock Style="{StaticResource RowLabel}" Text="Address" />
+                                <TextBox x:Name="HubUrlBox" />
+                            </DockPanel>
+                            <DockPanel>
+                                <TextBlock Style="{StaticResource RowLabel}" Text="Token" />
+                                <PasswordBox x:Name="HubTokenBox" />
+                            </DockPanel>
+                            </StackPanel>
+                            <StackPanel x:Name="AlarmPart">
+                                <Border Style="{StaticResource Rule}" />
+                                <TextBlock Style="{StaticResource Section}" Text="Alarm server" />
+                                <TextBlock Style="{StaticResource Hint}" Text="The same server and topic as your SellerDesk server, so orders reach this PC. For the dashboard alone, clear the topic." />
+                            <DockPanel>
+                                <TextBlock Style="{StaticResource RowLabel}" Text="Address" />
+                                <TextBox x:Name="UrlBox" />
+                            </DockPanel>
+                            <DockPanel>
+                                <TextBlock Style="{StaticResource RowLabel}" Text="Topic" />
+                                <TextBox x:Name="TopicBox" />
+                            </DockPanel>
+                            <DockPanel>
+                                <TextBlock Style="{StaticResource RowLabel}" Text="Access token" />
+                                <PasswordBox x:Name="TokenBox" />
+                            </DockPanel>
+                            </StackPanel>
+                            <StackPanel x:Name="PassPart">
+                                <Border Style="{StaticResource Rule}" />
+                                <TextBlock Style="{StaticResource Section}" Text="Password" />
+                                <TextBlock x:Name="PasswordHint" Style="{StaticResource Hint}" />
+                                <StackPanel x:Name="PassFields">
+                            <DockPanel>
+                                <TextBlock Style="{StaticResource RowLabel}" Text="New password" />
+                                <PasswordBox x:Name="NewPassBox" />
+                            </DockPanel>
+                            <DockPanel>
+                                <TextBlock Style="{StaticResource RowLabel}" Text="Repeat it" />
+                                <PasswordBox x:Name="RepeatPassBox" />
+                            </DockPanel>
+                                </StackPanel>
+                            </StackPanel>
+                        </StackPanel>
+
+                        <StackPanel x:Name="LockPart" Visibility="Collapsed">
+                            <TextBlock Style="{StaticResource Heading}" Text="Type your password" Margin="0,0,0,14" />
+                            <PasswordBox x:Name="UnlockBox" />
+                        </StackPanel>
+                    </Grid>
+                </ScrollViewer>
             </DockPanel>
-        </StackPanel>
+        </DockPanel>
     </Border>
 </Window>

@@ -154,11 +154,12 @@ namespace SellerDesk
         public Dictionary<string, object> SetAutoPrice(string offerId, Dictionary<string, object> change) =>
             Call("PUT", "/api/autoprice/" + Uri.EscapeDataString(offerId), change);
 
-        /// <summary>Offers whose orders ring your team, and each member's Finance person: {offers, members: [{id, name, person}], problem}.</summary>
+        /// <summary>Who delivers each offer, and each member's Finance person: {given: {offer: [member ids]}, members: [{id, name, person}], problem}.</summary>
         public Dictionary<string, object> Team() => Call("GET", "/api/team", null);
 
-        public Dictionary<string, object> SetTeamOffer(string offerId, bool on) =>
-            Call("PUT", "/api/team/offers/" + Uri.EscapeDataString(offerId), new Dictionary<string, object> { ["on"] = on });
+        /// <summary>Offers this member delivers from now on, and offers they no longer do.</summary>
+        public Dictionary<string, object> SetTeamItems(string memberId, string[] add, string[] remove) =>
+            Call("PUT", "/api/team/members/" + Uri.EscapeDataString(memberId) + "/items", new Dictionary<string, object> { ["add"] = add, ["remove"] = remove });
 
         /// <summary>person null: the member's orders stay under To assign.</summary>
         public Dictionary<string, object> SetTeamPerson(string memberId, string person) =>
@@ -193,7 +194,7 @@ namespace SellerDesk
             }
             catch (Exception error) when (error is UriFormatException || error is NotSupportedException)
             {
-                throw new MarketError("The shared server address isn't a web address. Check it in Settings, Eldorado key.");
+                throw new MarketError("The shared server address isn't a web address. Check it in Settings, Connections.");
             }
             request.Method = method;
             request.Timeout = 20000;
@@ -225,7 +226,7 @@ namespace SellerDesk
                     }
                     catch (Exception error) when (error is ArgumentException || error is InvalidOperationException)
                     {
-                        throw new MarketError("The shared server's answer wasn't readable. Check the address in Settings, Eldorado key.");
+                        throw new MarketError("The shared server's answer wasn't readable. Check the address in Settings, Connections.");
                     }
                 }
             }
@@ -243,7 +244,7 @@ namespace SellerDesk
                 string said;
                 using (var reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8)) said = reader.ReadToEnd();
                 var message = Regex.Match(said, "\"error\"\\s*:\\s*\"([^\"]+)\"");
-                if (status == 401) throw new MarketError("The shared server refused the token. Check it in Settings, Eldorado key.", status);
+                if (status == 401) throw new MarketError("The shared server refused the token. Check it in Settings, Connections.", status);
                 if (status == 404 && !message.Success) throw new MarketError("The shared server doesn't know this. Update it to the same version as this app.", status);
                 throw new MarketError(message.Success ? message.Groups[1].Value : $"The shared server answered {status}.", status);
             }

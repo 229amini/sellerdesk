@@ -109,7 +109,7 @@ namespace SellerDesk
         {
             if (hub == null)
             {
-                AutoTold(id, "Auto price needs your shared server. Add it in Settings, Eldorado key.");
+                AutoTold(id, "Auto price needs your shared server. Add it in Settings, Connections.");
                 return;
             }
             while (autoBusy) await Task.Delay(150);   // a click made while another save runs used to be dropped without a word

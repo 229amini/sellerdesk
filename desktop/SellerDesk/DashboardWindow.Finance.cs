@@ -233,7 +233,7 @@ namespace SellerDesk
         {
             if (hub == null)
             {
-                Told("Finance needs your shared server. Add it in Settings, Eldorado key.");
+                Told("Finance needs your shared server. Add it in Settings, Connections.");
                 return;
             }
             financeQueue.Enqueue(new KeyValuePair<Func<Dictionary<string, object>>, string>(call, done));

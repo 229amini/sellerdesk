@@ -35,7 +35,7 @@ class Alert:
     window: float | None = None     # delivery window in seconds
     headline: str | None = None     # the title without the time left, which goes stale
     event: str | None = None        # the Eldorado notification event a notice came from
-    team: dict | None = None        # {"item", "quantity"} when this order also rings your team
+    team: dict | None = None        # {"item", "quantity", "members"} when this order also rings your team
 
 
 class Channel:
@@ -279,14 +279,14 @@ class Webhook(Channel):
         self.answered_since = team.since
 
     def members(self) -> list[dict] | None:
-        """Who can take team orders: [{"id", "name"}]. None when the alert server has no teams."""
+        """Who can take team orders: [{"id", "name"}], your own row with "owner". None when the alert server has no teams."""
         try:
             raw = self.transport("GET", f"{self.url.rstrip('/')}/team", headers=self.headers, timeout=10)
         except HttpError as error:
             if error.status in (404, 405):
                 return None
             raise
-        return [{"id": str(m["id"]), "name": str(m.get("name") or m["id"])}
+        return [{"id": str(m["id"]), "name": str(m.get("name") or m["id"]), **({"owner": True} if m.get("owner") is True else {})}
                 for m in json.loads(raw or "{}").get("members") or [] if isinstance(m, dict) and m.get("id") is not None]
 
     def poll_acks(self):

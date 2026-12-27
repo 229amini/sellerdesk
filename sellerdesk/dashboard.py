@@ -312,10 +312,13 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
             link = re.fullmatch(r"/api/stock/links/([\w-]+)", self._path)
             ring = re.fullmatch(r"/api/team/offers/([\w-]+)", self._path)
             member = re.fullmatch(r"/api/team/members/([\w-]+)", self._path)
+            items = re.fullmatch(r"/api/team/members/([\w-]+)/items", self._path)
             if ring:
                 self._team(lambda: team.set_offer(ring.group(1), self._body()))
             elif member:
                 self._team(lambda: team.set_person(member.group(1), self._body()))
+            elif items:
+                self._team(lambda: team.set_items(items.group(1), self._body()))
             elif link:
                 if not self._shared():
                     return

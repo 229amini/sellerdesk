@@ -81,8 +81,8 @@ Answers can also flow the other way. If your server answers `GET <WEBHOOK_URL>/a
 
 Your alert server can ring other people for the orders you choose, and tell SellerDesk who took each one. Three additions make that work, all with the same token:
 
-- `GET <WEBHOOK_URL>/team` answers `{"members": [{"id": 7, "name": "Sam"}]}`. Keep each `id` stable; names can change. On a 404 the app hides everything about teams.
-- When you turn on **Ring the team** for an offer, each alert for its orders carries `"team": {"item": "1M Coins", "quantity": 3}`. Show members those two values. `title`, `body` and `link` are for you: they hold the price, the buyer's name and the order page.
+- `GET <WEBHOOK_URL>/team` answers `{"members": [{"id": 1, "name": "You", "owner": true}, {"id": 7, "name": "Sam"}]}`. Keep each `id` stable; names can change. `owner` marks your own row, which gets no items to deliver. On a 404 the app hides everything about teams.
+- When you give an offer to members, each alert for its orders carries `"team": {"item": "1M Coins", "quantity": 3, "members": ["7"]}`. Ring only the `members` listed, whose ids come as text. Without `members` the order is for the whole team. Show members the item and the quantity. `title`, `body` and `link` are for you: they hold the price, the buyer's name and the order page.
 - The `/answers` reply gains `"claims": [{"key": "<order id>", "member": {"id": 7, "name": "Sam"}, "at": 1793976194.0}]`, with each order's latest claim after `since`. Send `"member": null` when someone gives the order back.
 
 SellerDesk treats a claim as Got it and gives the order to the member's person in Finance. It keeps `since` on disk, so it also reads the claims made while it was off. Request orders never carry `team`, because their title holds the buyer's own words.

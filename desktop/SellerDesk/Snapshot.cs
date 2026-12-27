@@ -48,32 +48,32 @@ namespace SellerDesk
 
                 var form = new SettingsWindow(new Config { Theme = skin.Name });
                 var settings = (FrameworkElement)form.Content;
-                foreach (var part in new[] { "general", "alarms", "key" })
+                foreach (var part in new[] { "general", "sound", "key" })
                 {
                     form.Open(part);
-                    settings.Measure(new Size(660, double.PositiveInfinity));
-                    settings.Arrange(new Rect(new Size(660, settings.DesiredSize.Height)));
+                    settings.Measure(new Size(860, double.PositiveInfinity));
+                    settings.Arrange(new Rect(new Size(860, settings.DesiredSize.Height)));
                     settings.UpdateLayout();
                     Save(settings, Path.Combine(folder, "settings-" + part + ".png"), null, 48);
                 }
                 form.PreviewAlerts(false, new[] { "boosting", "news", "connection", "other" });
                 form.Open("alerts");
-                settings.Measure(new Size(660, double.PositiveInfinity));
-                settings.Arrange(new Rect(new Size(660, settings.DesiredSize.Height)));
+                settings.Measure(new Size(860, double.PositiveInfinity));
+                settings.Arrange(new Rect(new Size(860, settings.DesiredSize.Height)));
                 settings.UpdateLayout();
                 Save(settings, Path.Combine(folder, "settings-alerts.png"), null, 48);
                 form.PreviewMessages();
                 form.Open("messages");
-                settings.Measure(new Size(660, double.PositiveInfinity));
-                settings.Arrange(new Rect(new Size(660, settings.DesiredSize.Height)));
+                settings.Measure(new Size(860, double.PositiveInfinity));
+                settings.Arrange(new Rect(new Size(860, settings.DesiredSize.Height)));
                 settings.UpdateLayout();
                 Save(settings, Path.Combine(folder, "settings-messages.png"), null, 48);
 
                 // A config with a password while this process's vault is shut: the window shows only the password box.
                 var lockedForm = new SettingsWindow(new Config { Theme = skin.Name, PassSalt = "AAAAAAAAAAAAAAAAAAAAAA==", PassCheck = "locked" });
                 var lockedView = (FrameworkElement)lockedForm.Content;
-                lockedView.Measure(new Size(660, double.PositiveInfinity));
-                lockedView.Arrange(new Rect(new Size(660, lockedView.DesiredSize.Height)));
+                lockedView.Measure(new Size(480, double.PositiveInfinity));
+                lockedView.Arrange(new Rect(new Size(480, lockedView.DesiredSize.Height)));
                 lockedView.UpdateLayout();
                 Save(lockedView, Path.Combine(folder, "settings-locked.png"), null, 48);
             }

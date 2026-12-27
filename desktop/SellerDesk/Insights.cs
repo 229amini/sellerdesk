@@ -137,7 +137,7 @@ namespace SellerDesk
                 var from = worst.Key * 6;
                 Add("late", "fix", $"Late orders cost you ${late.Sum(o => o.Total):0.00}",
                     $"Eldorado cancelled {Count(late.Count, "order")} because delivery missed the promise. {worst.Count()} of {late.Count} came in between {from:00}:00 and {(from + 6) % 24:00}:00. "
-                    + "A longer promise, or pausing offers while you're away, stops this. Change many on the Offers tab sets the promise for a whole game.");
+                    + "A longer promise, or pausing offers while you're away, stops this. Bulk edit on Offers sets the promise for a whole game.");
             }
 
             var offline = Enumerable.Range(0, 24).Sum(h => book.Offline[h]);
@@ -172,7 +172,7 @@ namespace SellerDesk
                 var top = earners[0];
                 var share = top.Sum(o => o.Total) / sold.Sum(o => o.Total);
                 Add("idle", "note", $"{idle} of {liveCount} live offers sold nothing",
-                    $"{top.First().Title} brought in {share * 100:0}% of your sales in {Days} days. The market list below shows what other sellers are moving, if you want to swap the quiet ones.");
+                    $"{top.First().Title} brought in {share * 100:0}% of your sales in {Days} days. Ideas, Market shows what other sellers are moving, if you want to swap the quiet ones.");
             }
             return moves;
         }

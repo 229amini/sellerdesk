@@ -1,5 +1,33 @@
 # Changelog
 
+## 2.1.0
+
+- **Settings > Colours** has six looks: Charcoal (the new default), Midnight, Plum, Graphite, Petrol and Light. Petrol is the 2.0.0 look. The alarm, the island and Settings follow your pick.
+- **Finance** puts what you owe at the top left, with **Add person** and **Export** under it and the people in one list below, biggest debt first. Orders get the rest of the page.
+- Stock is part of **Offers**. Switch between **Live**, **Running low**, **Not listed**, **Paused** and **Closed** in one row; **Inventory** opens the full list, **Needs fixing** and **Gained and lost**.
+- **Offers** shows what you hold next to what you list, and the panel splits it by game account with the age of each count.
+- **Requests** is a table. Send at the suggested price from the row, or click the row to read the request and change the price.
+- **Ideas** answers two questions. **Sell now** lists what your accounts hold, other shops sell and you don't list, with what a week of it could bring in. **Worth farming** lists what sells well and none of your accounts hold. **Fill in** opens the finished form right under the item.
+- **Add to list** on **Sell now** saves an item for later. **To list** keeps them with a note on any that didn't go up. Two commands, `--drafts review` and `--drafts publish`, let a script or an assistant check the whole list against today's sellers and your stock, then list what passes. See [docs/desktop.md](docs/desktop.md).
+- A new offer is copied from one of yours that has a full description. It used to pick the plainest title, which could be an offer with no text at all.
+- A price idea sits under the price it is about, on **Offers**: click **Raise to** or **Lower to** and it is typed into the box, so Esc still cancels it. Offers with **Auto price** on get none, and neither does a price under your cost, a raise past your highest sale, or one that would halve or double yours.
+- What an item goes for in **Ideas** is never above the cheapest shop you watch. One odd sale could put it at ten times that.
+- **Customers** moved to **Insights**, and the market list is on **Ideas** under **Whole market**.
+- Rows in **Offers** and **Running low** are all the same height, with boxes and numbers on one line. Boxes lost their outlines, and names keep their room in a narrow window or with all the columns on.
+- **You hold** is one number. Point at it to see what each game account has and how old the count is.
+- The list of sellers in an offer's panel is tighter, so more of them fit.
+- **Change many** is now called **Bulk edit**.
+- **Settings** has a side menu: **Colours**, **Sound**, **Alerts**, **Buyer messages** and **Connections**. Each colour shows a small picture, texts for first-time and returning buyers sit side by side, and every key and server address is under **Connections**.
+- **Settings** no longer closes itself while it reads your alert switches from the server.
+- **Team** on **Finance** gives each member their own items. An order rings you and the members who deliver that item, where it used to ring the whole team. **Pick items** gives someone many at once, and the offer's panel shows **Who delivers it**. Offers that rang the team before still ring everyone until you change them. Your alert server has to read the new `members` list; see [docs/channels.md](docs/channels.md#team-orders).
+- **To assign** puts the member who delivers an item first.
+- Text has the same smooth edges everywhere. Some of it had coloured fringes.
+- **Check now** shows that it is reading, then says whether everything is up to date or why it couldn't check.
+- Switching between **Sellers**, **Sales** and **Cost and auto** keeps your place in the panel.
+- The panel on **Finance** closes with its x, Esc or a second click on the same order.
+- The buttons under an offer fit on one row: **Set to**, **Match** and **Pause**.
+- When you are offline on Eldorado, the shelf on **Today** says so. It used to say you had no live offers.
+
 ## 2.0.0
 
 - The whole dashboard has a new look, in Dark and Light, and a sidebar with five groups: **Today**, **Orders**, **Offers**, **Money** and **Insights**. Every page is still there, as a tab at the top of its group.

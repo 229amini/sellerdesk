@@ -9,6 +9,8 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace SellerDesk
 {
@@ -40,9 +42,8 @@ namespace SellerDesk
             {
                 var choice = new RadioButton
                 {
-                    Content = skin.Label,
-                    GroupName = "theme",
-                    Style = (Style)FindResource("Choice"),
+                    Content = Look(skin),
+                    Style = (Style)FindResource("Swatch"),
                     IsChecked = skin == Skin.Current,
                 };
                 choice.Checked += (_, __) => PickTheme(skin.Name);
@@ -52,14 +53,56 @@ namespace SellerDesk
             if (this.existing.HasPassword && this.existing.IsLocked)
             {
                 locked = true;
-                Tabs.Visibility = Visibility.Collapsed;
-                foreach (var part in new UIElement[] { GeneralPart, AlarmPart, KeyPart, AlertsPart, MessagesPart }) part.Visibility = Visibility.Collapsed;
                 LockPart.Visibility = Visibility.Visible;
+                Frame();
                 SaveButton.Content = "Open";
                 Loaded += (_, __) => UnlockBox.Focus();
                 return;
             }
+            Frame();
             Fill();
+        }
+
+        /// <summary>The whole window, the keys alone, or just the password box.</summary>
+        private void Frame()
+        {
+            Side.Visibility = locked || keysOnly ? Visibility.Collapsed : Visibility.Visible;
+            Width = locked ? 480 : keysOnly ? 660 : 860;
+            Body.Height = locked ? double.NaN : 500;
+        }
+
+        /// <summary>A small picture of a look: its sidebar, a sheet with two lines of text and its button.</summary>
+        private static UIElement Look(Skin skin)
+        {
+            Brush Paint(Color color) => new SolidColorBrush(color);
+            Border Line(double width, Color color) => new Border
+            {
+                Width = width, Height = 5, CornerRadius = new CornerRadius(2.5), Background = Paint(color),
+                HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 0, 0, 6),
+            };
+            var text = new StackPanel { Margin = new Thickness(10, 10, 10, 9) };
+            text.Children.Add(Line(56, skin.Ink));
+            text.Children.Add(Line(38, skin.Muted));
+            text.Children.Add(new Border
+            {
+                Width = 34, Height = 13, CornerRadius = new CornerRadius(6.5), Background = Paint(skin.PillFace),
+                HorizontalAlignment = HorizontalAlignment.Left, Margin = new Thickness(0, 4, 0, 0),
+            });
+            var rail = new StackPanel { Width = 26, Margin = new Thickness(8, 11, 4, 0) };
+            rail.Children.Add(Line(18, skin.Signal));
+            rail.Children.Add(Line(18, skin.FieldLine));
+            rail.Children.Add(Line(18, skin.FieldLine));
+            DockPanel.SetDock(rail, Dock.Left);
+            var inside = new DockPanel();
+            inside.Children.Add(rail);
+            inside.Children.Add(new Border { Margin = new Thickness(0, 7, 7, 7), CornerRadius = new CornerRadius(7), Background = Paint(skin.Field), Child = text });
+            var look = new StackPanel();
+            look.Children.Add(new Border
+            {
+                CornerRadius = new CornerRadius(10), Background = Paint(skin.Surface), BorderBrush = Paint(skin.FieldLine), BorderThickness = new Thickness(1), Child = inside,
+            });
+            look.Children.Add(new TextBlock { Text = skin.Label, Margin = new Thickness(4, 6, 0, 2) });
+            return look;
         }
 
         private async void TryUnlock()
@@ -85,11 +128,10 @@ namespace SellerDesk
                 return;
             }
             locked = false;
-            Status.Visibility = Visibility.Collapsed;
+            Status.Visibility = Visibility.Hidden;
             LockPart.Visibility = Visibility.Collapsed;
-            if (!keysOnly) Tabs.Visibility = Visibility.Visible;
             SaveButton.Content = "Save";
-            PartChanged(null, null);
+            Frame();
             Fill();
             Unlocked?.Invoke();
         }
@@ -108,17 +150,14 @@ namespace SellerDesk
             PasswordHint.Text = Config.NoPassword
                 ? "Password is off on this PC (the no-password file in the SellerDesk folder). Your keys are kept with Windows' encryption for your user only."
                 : existing.HasPassword
-                ?"Password: SellerDesk loads your offers, orders and server data only after it is typed here. Fill these in only to change it."
-                : "Choose a password. SellerDesk will load your offers, orders and server data only after it is typed here in Settings. It never leaves this PC.";
+                ? "SellerDesk loads your offers, orders and server data only after it is typed here. Fill these in only to change it."
+                : "Choose one. SellerDesk will load your offers, orders and server data only after it is typed here in Settings. It never leaves this PC.";
+            PassFields.Visibility = Config.NoPassword ? Visibility.Collapsed : Visibility.Visible;   // nothing would use them
             if (firstRun) SaveButton.Content = "Save and start";
-            Open(keysOnly ? "key" : firstRun ? "alarms" : !existing.HasPassword && existing.HasSellerKey ? "key" : "general");
+            Open(keysOnly ? "key" : firstRun ? "alarms" : !Config.NoPassword && !existing.HasPassword && existing.HasSellerKey ? "password" : "general");
             if (keysOnly)
             {
-                Tabs.Visibility = Visibility.Collapsed;
-                GeneralPart.Visibility = Visibility.Collapsed;
                 AlarmPart.Visibility = Visibility.Collapsed;
-                AlertsPart.Visibility = Visibility.Collapsed;
-                MessagesPart.Visibility = Visibility.Collapsed;
             }
             else
             {
@@ -147,7 +186,7 @@ namespace SellerDesk
             SetAlertsEnabled(false);
             if (!existing.HasHub)
             {
-                AlertsHint.Text = "These switches live on your SellerDesk server. Fill in its address and token under Eldorado key, Shared server, then open Settings again.";
+                AlertsHint.Text = "These switches live on your SellerDesk server. Fill in its address and token under Connections, then open Settings again.";
                 return;
             }
             var hub = new Hub(existing.HubUrl, existing.HubToken);
@@ -217,10 +256,11 @@ namespace SellerDesk
 
         private async void LoadMessages()
         {
+            MessagesHint.Text = MessagesAbout;
             SetMessagesEnabled(false);
             if (!existing.HasHub)
             {
-                MessagesHint.Text = "These messages are sent by your SellerDesk server. Fill in its address and token under Eldorado key, Shared server, then open Settings again.";
+                MessagesHint.Text = "These messages are sent by your SellerDesk server. Fill in its address and token under Connections, then open Settings again.";
                 return;
             }
             try
@@ -277,7 +317,7 @@ namespace SellerDesk
 
         private bool backKnown;
 
-        private const string MessagesAbout = "Your SellerDesk server writes in the order chat: a thank-you when the buyer clicks Received, and a nudge when an order is still waiting for Received an hour after you deliver. A buyer with several orders in an hour gets each message once. Buyers who ordered from you before get the \"back\" texts (leave one empty to use the usual text).";
+        private const string MessagesAbout = "Your server writes these in the order chat: a thank-you when the buyer clicks Received, and a reminder when an order still waits for that an hour after you deliver. A buyer with several orders in an hour gets each message once. An empty text under Ordered before uses the first-order one.";
 
         private void SetMessagesEnabled(bool on)
         {
@@ -325,17 +365,21 @@ namespace SellerDesk
             }
         }
 
-        public void Open(string part) =>
-            (part == "alarms" ? AlarmTab : part == "key" ? KeyTab : part == "alerts" ? AlertsTab
+        public void Open(string part)
+        {
+            var section = part == "alarms" ? AlarmPart : part == "password" ? PassPart : part == "key" ? KeyPart : null;
+            (section != null ? ConnectTab : part == "sound" ? SoundTab : part == "alerts" ? AlertsTab
                 : part == "messages" ? MessagesTab : GeneralTab).IsChecked = true;
+            // Once the part has its size: a section further down comes into view.
+            if (section != null && section != KeyPart) Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(section.BringIntoView));
+        }
 
         private void PartChanged(object sender, RoutedEventArgs e)
         {
-            GeneralPart.Visibility = GeneralTab.IsChecked == true ? Visibility.Visible : Visibility.Hidden;
-            AlarmPart.Visibility = AlarmTab.IsChecked == true ? Visibility.Visible : Visibility.Hidden;
-            KeyPart.Visibility = KeyTab.IsChecked == true ? Visibility.Visible : Visibility.Hidden;
-            if (AlertsPart != null) AlertsPart.Visibility = AlertsTab.IsChecked == true ? Visibility.Visible : Visibility.Hidden;
-            if (MessagesPart != null) MessagesPart.Visibility = MessagesTab.IsChecked == true ? Visibility.Visible : Visibility.Hidden;
+            foreach (var (tab, part) in new (RadioButton, UIElement)[] { (GeneralTab, GeneralPart), (SoundTab, SoundPart),
+                (AlertsTab, AlertsPart), (MessagesTab, MessagesPart), (ConnectTab, ConnectPart) })
+                part.Visibility = tab.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            Body.ScrollToTop();
         }
 
         /// <summary>A theme needs no connection test, so it saves at once and an open dashboard follows it.</summary>
@@ -398,11 +442,11 @@ namespace SellerDesk
             var password = Config.NoPassword ? "" : NewPassBox.Password;
             if (password.Length > 0 || (!Config.NoPassword && !existing.HasPassword && (config.HasSellerKey || config.HasHub)))
             {
-                string wrong = password.Length < 6 ? (password.Length == 0 ? "Choose a password under Eldorado key." : "Make the password at least 6 characters.")
+                string wrong = password.Length < 6 ? (password.Length == 0 ? "Choose a password first." : "Make the password at least 6 characters.")
                     : password != RepeatPassBox.Password ? "The two passwords don't match." : null;
                 if (wrong != null)
                 {
-                    Open("key");
+                    Open("password");
                     Show(wrong);
                     return;
                 }
@@ -425,7 +469,7 @@ namespace SellerDesk
                 return;
             }
             SaveButton.IsEnabled = false;
-            Show("Testing the connection");
+            Show("Testing the connection", false);
             var error = await Task.Run(() => Test(config));
             SaveButton.IsEnabled = true;
             if (error != null)
@@ -474,9 +518,10 @@ namespace SellerDesk
             }
         }
 
-        private void Show(string text)
+        private void Show(string text, bool wrong = true)
         {
             Status.Text = text;
+            Status.SetResourceReference(ForegroundProperty, wrong ? "SkinError" : "SkinMuted");
             Status.Visibility = Visibility.Visible;
         }
 

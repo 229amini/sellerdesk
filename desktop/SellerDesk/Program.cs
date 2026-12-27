@@ -45,6 +45,10 @@ namespace SellerDesk
                     Application.Current.Shutdown();
                 });
             }
+            else if (args.Length == 3 && args[0] == "--drafts")
+            {
+                Environment.ExitCode = Drafts.Command(args[1], System.IO.Path.GetFullPath(args[2]));
+            }
             else if (demo >= 0)
             {
                 Run(window => window.PlayDemo(demo + 1 < args.Length ? args[demo + 1] : "flow"));
@@ -60,6 +64,9 @@ namespace SellerDesk
             else if (args.Contains("--settings"))
             {
                 Watch(new Application());
+                // The window starts reading the server while it is built, before a message loop runs. Without this the
+                // answer comes back on another thread and Settings closes itself.
+                SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
                 var before = Config.Load();
                 var settings = new SettingsWindow(before);
                 if (settings.ShowDialog() == true && System.IO.File.Exists(Installer.InstalledExe))

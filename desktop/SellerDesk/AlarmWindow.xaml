@@ -6,7 +6,7 @@
         WindowStyle="None" AllowsTransparency="True" Background="{x:Null}" ResizeMode="NoResize"
         ShowInTaskbar="False" ShowActivated="False" Topmost="True"
         FontFamily="pack://application:,,,/Fonts/#Figtree"
-        UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal">
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale">
     <Window.Resources>
         <ResourceDictionary Source="Theme.xaml" />
     </Window.Resources>

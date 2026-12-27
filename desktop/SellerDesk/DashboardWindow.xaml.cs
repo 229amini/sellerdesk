@@ -37,6 +37,9 @@ namespace SellerDesk
         private readonly DispatcherTimer clock = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
         private readonly DispatcherTimer redraw = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
         private readonly AutoResetEvent wake = new AutoResetEvent(false);
+        private DateTime? checkAsked;    // Check now was clicked then, and no read that began after it has ended yet
+        private DateTime? checkDone;
+        private string checkFailed;      // why that read failed, or null
         private Config config;
         private Market market;
         private List<OfferRow> rows = new List<OfferRow>();
@@ -109,6 +112,7 @@ namespace SellerDesk
             {
                 if (!locked) ReadOrder();
                 FollowTheme();
+                FollowDrafts();
                 LockWhenIdle();
             };
             redraw.Tick += (_, __) =>
@@ -164,11 +168,26 @@ namespace SellerDesk
         {
             try
             {
-                var environment = await WebEnvironment();
-                var surface = Skin.Current.Surface;
-                web = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.FromArgb(surface.R, surface.G, surface.B) };
-                Host.Children.Add(web);
-                await web.EnsureCoreWebView2Async(environment);
+                for (var tries = 0; ; tries++)
+                {
+                    var surface = Skin.Current.Surface;
+                    web = new WebView2 { DefaultBackgroundColor = System.Drawing.Color.FromArgb(surface.R, surface.G, surface.B) };
+                    Host.Children.Add(web);
+                    try
+                    {
+                        await web.EnsureCoreWebView2Async(await WebEnvironment());
+                        break;
+                    }
+                    catch (COMException error) when (error.HResult == InvalidState && tries < BrowserTries && !closing)
+                    {
+                        // Right after an update the last version's browser is still closing, and it was started with other options.
+                        if (tries == 0) Config.Log("dashboard: waiting for the last browser to close");
+                        Host.Children.Remove(web);
+                        web.Dispose();
+                        environmentTask = null;
+                        await Task.Delay(500);
+                    }
+                }
                 web.ZoomFactor = config.Zoom > 0 ? config.Zoom : FitZoom();
                 Lock(web.CoreWebView2);
                 web.CoreWebView2.Navigate(Origin + "index.html");
@@ -213,7 +232,10 @@ namespace SellerDesk
             }
         }
 
+        private const int InvalidState = unchecked((int)0x8007139F);
+        private const int BrowserTries = 40;
         private static Task<CoreWebView2Environment> environmentTask;
+        private static bool loaderSet;
 
         /// <summary>
         /// One WebView2 environment per process: the loader folder can be set only before the first one, and the
@@ -223,8 +245,11 @@ namespace SellerDesk
         {
             if (environmentTask != null && !environmentTask.IsFaulted) return environmentTask;
             WebHost.Unpack();
-            if (environmentTask == null) CoreWebView2Environment.SetLoaderDllFolderPath(WebHost.LoaderFolder);
-            return environmentTask = CoreWebView2Environment.CreateAsync(null, WebHost.DataFolder);
+            if (!loaderSet) CoreWebView2Environment.SetLoaderDllFolderPath(WebHost.LoaderFolder);
+            loaderSet = true;
+            // Windows' coloured text edges appear only on some parts of the page, so the same font looked sharp in one
+            // place and frayed in the next. Without them every text has the same grey edges.
+            return environmentTask = CoreWebView2Environment.CreateAsync(null, WebHost.DataFolder, new CoreWebView2EnvironmentOptions("--disable-lcd-text"));
         }
 
         /// <summary>
@@ -328,6 +353,7 @@ namespace SellerDesk
                 ["closeNote"] = CloseNote(),
                 ["unsaved"] = rows.Count(r => r.Unsaved != null),
                 ["checked"] = Stamp(pricesChecked),
+                ["refresh"] = new Dictionary<string, object> { ["busy"] = checkAsked != null, ["done"] = Stamp(checkDone), ["failed"] = checkFailed },
                 ["siteChecked"] = Stamp(siteChecked ?? pricesChecked),
                 ["order"] = order,
                 ["offers"] = rows.Select(r => r.ToWeb()).ToList(),
@@ -532,7 +558,11 @@ namespace SellerDesk
                     ready = true;
                     Push();
                     return;
-                case "refresh": wake.Set(); return;
+                case "refresh":
+                    checkAsked = checkAsked ?? DateTime.UtcNow;
+                    wake.Set();
+                    Later();
+                    return;
                 case "retryAll": RetryAll(); return;
                 case "pageError":
                     Config.Log("page: " + Text("text"));
@@ -892,9 +922,9 @@ namespace SellerDesk
                 var wait = PassSeconds;
                 var site = pass % SiteEvery == 0;
                 var recentPass = pass % RecentEvery == 0;
+                var readAt = DateTime.UtcNow;
                 try
                 {
-                    var readAt = DateTime.UtcNow;
                     var offers = market.Offers();
                     Post(() => Merge(offers, readAt));
                     MarketWatch.SaveShop(new Shop
@@ -949,6 +979,7 @@ namespace SellerDesk
                             book.Save();
                         }
                         Resort();
+                        CheckEnded(readAt, problem);
                         Later();
                         KeepViewNowAndThen();
                     });
@@ -960,6 +991,7 @@ namespace SellerDesk
                     Post(() =>
                     {
                         problem = error.Message;
+                        CheckEnded(readAt, problem);
                         Later();
                     });
                 }
@@ -969,11 +1001,21 @@ namespace SellerDesk
                     Post(() =>
                     {
                         problem = "Something in Eldorado's answer was new to SellerDesk. It tries again shortly.";
+                        CheckEnded(readAt, problem);
                         Later();
                     });
                 }
                 wake.WaitOne(TimeSpan.FromSeconds(wait));
             }
+        }
+
+        /// <summary>Answers Check now. A read that was already running when it was clicked doesn't count.</summary>
+        private void CheckEnded(DateTime readAt, string failed)
+        {
+            if (checkAsked == null || readAt < checkAsked) return;
+            checkAsked = null;
+            checkDone = DateTime.UtcNow;
+            checkFailed = failed;
         }
 
         private void Post(Action action) => Dispatcher.BeginInvoke(action);
@@ -1645,7 +1687,7 @@ namespace SellerDesk
         {
             const int ImmersiveDarkMode = 20;
             Host.Background = new SolidColorBrush(Skin.Current.Surface);
-            var on = Skin.Current == Skin.Dark ? 1 : 0;
+            var on = Skin.Current == Skin.Light ? 0 : 1;
             DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, ImmersiveDarkMode, ref on, sizeof(int));
         }
     }

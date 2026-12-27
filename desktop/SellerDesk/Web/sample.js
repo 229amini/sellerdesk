@@ -90,7 +90,7 @@
         { key: 'late', kind: 'fix', title: 'Late orders cost you $18.60', text: 'Eldorado cancelled 4 orders because delivery missed the promise. 3 of 4 came in between 18:00 and 00:00. A longer promise, or pausing offers while you\u2019re away, stops this.', offer: '' },
         { key: 'raise9', kind: 'price', title: 'Arc Raiders Coins: room to raise', text: 'You\u2019re the only seller at 6.93 and the next is at 7.60. 7.59 still keeps you cheapest. At the last 30 days\u2019 sales that\u2019s about $22.80 more, if sales hold.', offer: '9' },
         { key: 'low4', kind: 'stock', title: 'Night Visor: running low', text: '6 left and 40 sold in 30 days, so about 5 days of stock at this pace.', offer: '6' },
-        { key: 'idle', kind: 'note', title: '4 of 9 live offers sold nothing', text: 'Coins brought in 75% of your sales in 30 days. The market list below shows what other sellers are moving, if you want to swap the quiet ones.', offer: '' },
+        { key: 'idle', kind: 'note', title: '4 of 9 live offers sold nothing', text: 'Coins brought in 75% of your sales in 30 days. Ideas, Market shows what other sellers are moving, if you want to swap the quiet ones.', offer: '' },
       ],
       changes: [{ key: 'c1', offer: '7', title: 'Heavy Fuze', day: '2 Nov', from: '0.05', to: '0.04', up: false, placeBefore: 92, placeNow: 71, soldBefore: 1, soldAfter: 4, daysAfter: 4, early: false }, { key: 'c2', offer: '1', title: 'Copper Coil', day: '5 Nov', from: '0.08', to: '0.09', up: true, placeBefore: 170, placeNow: 180, soldBefore: 0, soldAfter: 0, daysAfter: 1, early: true }],
       market: {
@@ -168,8 +168,8 @@
       orders: [{ orderId: 'o1', item: 'Plasma Core', plan: [['Main', 12]], short: 0, text: 'From Main 12', closed: null }],
       names: ['coins', 'Arc Rifle IV', 'Copper Coil', 'Motion Core', 'Night Visor', 'Plasma Core', 'Pressure Regulator'],
     } },
-    team: { ready: true, note: '', noteFor: '', busy: false, data: { offers: ['5'], problem: '',
-      members: [{ id: '1', name: 'Owner', person: null }, { id: '7', name: 'Sam', person: 'p1' }, { id: '8', name: 'Kim', person: null }] } },
+    team: { ready: true, note: '', noteFor: '', busy: false, data: { offers: ['5'], given: { '5': ['7'], '1': ['7', '8'], '7': true, '12': ['8'] }, problem: '',
+      members: [{ id: '1', name: 'Owner', owner: true, person: null }, { id: '7', name: 'Sam', person: 'p1' }, { id: '8', name: 'Kim', person: null }] } },
     autoprice: { ready: true, note: '', noteFor: '', busy: false, data: {
       minutes: 30, checked: new Date(Date.now() - 4 * 60000).toISOString(), problem: null,
       rules: { '5': { on: true, floor: 0.3, big: null, title: 'Plasma Core' }, '12': { on: true, floor: 1, big: null, title: 'Ember Blade' } },
@@ -177,7 +177,7 @@
         reference: { seller: 'ArcDepot', price: 0.41, each: 0.41, stock: 75074 } } },
       log: [{ at: new Date(Date.now() - 4 * 60000).toISOString(), offer: '5', title: 'Plasma Core', from: 0.36, to: 0.4, seller: 'ArcDepot', each: 0.41, stock: 75074, limit: null }],
     } },
-    rivals: { ready: true, note: '', busy: false, data: {
+    rivals: { ready: true, note: '', busy: false, drafts: [{ key: 'workshopblueprint', name: 'Workshop Blueprint', offer: '', added: Date.now() / 1000 - 5400, note: 'The market pays $0.03 for it, so it isn’t worth a slot yet.' }], data: {
       days: 7, passes: 30, starMinutes: 10, passMinutes: 60, checked: new Date(Date.now() - 12 * 60000).toISOString(), topChecked: null, running: false, problem: null, self: 'me',
       sellers: [
         { id: 's1', name: 'NorthVault', by: 'you', removed: false, starred: true, ratings: 3182, score: 100, offers: 393, seen: 1008, online: 60, busiest: [19, 20, 21, 22], units: 823, usd: 601.99,
@@ -195,12 +195,19 @@
       items: [
         { key: '13-1', kind: 'Weapons', name: 'Amplified Canto', picture: art('#f7630c', '#6b1e00'), units: 335, usd: 169.65, soldEach: 0.506, shops: 4, low: 0.39, median: 0.4, mineUnits: 0, mineUsd: 0, ours: null, action: 'add', suggestEach: 0.455, suggest: 0.45 },
         { key: '13-2', kind: 'Weapons', name: 'Amplified Il Toro', picture: art('#c239b3', '#3a0b5e'), units: 40, usd: 161.42, soldEach: 4.04, shops: 7, low: 1.5, median: 1.75, mineUnits: 0, mineUsd: 0, ours: null, action: 'add', suggestEach: 3.63, suggest: 3.63 },
+        { key: '20-7', kind: 'Materials', name: 'Motion Core', picture: '', units: 210, usd: 7.14, soldEach: 0.034, shops: 5, low: 0.03, median: 0.03, mineUnits: 0, mineUsd: 0, ours: null, action: 'add', suggestEach: 0.0306, suggest: 0.03 },
+        { key: '20-8', kind: 'Materials', name: 'Pressure Regulator', picture: '', units: 200, usd: 24.0, soldEach: 0.12, shops: 6, low: 0.09, median: 0.09, mineUnits: 0, mineUsd: 0, ours: null, action: 'add', suggestEach: 0.108, suggest: 0.11 },
+        { key: '50-1', kind: 'Blueprints', name: 'Workshop Blueprint', picture: '', units: 14, usd: 41.86, soldEach: 2.99, shops: 2, low: 0.28, median: 0.28, mineUnits: 0, mineUsd: 0, ours: null, action: 'add', suggestEach: 2.691, suggest: 2.69 },
         { key: '20-2', kind: 'Materials', name: 'Rusted Gear', picture: art('#00b7c3', '#0b3d91'), units: 30, usd: 8.4, soldEach: 0.28, shops: 6, low: 0.28, median: 0.49, mineUnits: 0, mineUsd: 0,
           ours: { offer: '2', title: 'Rusted Gear', price: 0.05, each: 0.05, size: 1, state: 'Active', quantity: 40, listed: true }, action: 'raise', suggestEach: 0.2716, suggest: 0.27 },
         { key: '20-5', kind: 'Materials', name: 'Plasma Core', picture: art('#e3008c', '#3a0b5e'), units: 12, usd: 3.0, soldEach: 0.25, shops: 3, low: 0.24, median: 0.3, mineUnits: 0, mineUsd: 0,
           ours: { offer: '5', title: 'Plasma Core', price: 0.42, each: 0.42, size: 1, state: 'Active', quantity: 18, listed: true }, action: 'lower', suggestEach: 0.2376, suggest: 0.23 },
         { key: '30-1', kind: 'Nature', name: 'Assorted Seeds', picture: '', units: 1250, usd: 2.25, soldEach: 0.0018, shops: 5, low: 0.005, median: 0.007, mineUnits: 1250, mineUsd: 2.25,
           ours: { offer: '1', title: '100x Assorted Seeds', price: 0.18, each: 0.0018, size: 100, state: 'Active', quantity: 50, listed: true }, action: 'raise', suggestEach: 0.00485, suggest: 0.48 },
+        { key: '60-1', kind: 'Gear', name: 'Night Visor', picture: '', units: 20, usd: 50, soldEach: 2.5, shops: 3, low: 2.2, median: 2.2, mineUnits: 0, mineUsd: 0,
+          ours: { offer: '6', title: 'Night Visor', price: 1.9, each: 1.9, size: 1, state: 'Active', quantity: 5, listed: true }, action: 'raise', suggestEach: 2.13, suggest: 2.13 },
+        { key: '60-2', kind: 'Gear', name: 'Sun Shard', picture: '', units: 20, usd: 50, soldEach: 2.5, shops: 3, low: 2.5, median: 2.5, mineUnits: 0, mineUsd: 0,
+          ours: { offer: '8', title: 'Sun Shard', price: 3.2, each: 3.2, size: 1, state: 'Active', quantity: 5, listed: true }, action: 'lower', suggestEach: 2.37, suggest: 2.37 },
         { key: '20-9', kind: 'Recyclables', name: 'Turbine Compressor', picture: '', units: 0, usd: 0, soldEach: null, shops: 2, low: 0.21, median: 0.47, mineUnits: 55, mineUsd: 14.55,
           ours: { offer: '3', title: 'Turbine Compressor', price: 0.21, each: 0.21, size: 1, state: 'Paused', quantity: 10, listed: false }, action: 'keep', suggestEach: null, suggest: null },
       ],
@@ -319,6 +326,10 @@
       o.note = '';
       o.unsaved = null;
     }
+    if (type === 'refresh') {
+      state.refresh = { busy: true, done: null, failed: null };
+      setTimeout(() => { state.checked = Date.now() - 95000; state.refresh = { busy: false, done: Date.now(), failed: null }; window.managerState(state); }, 1500);
+    }
     if (type === 'retry' && o) o.unsaved = null;
     if (type === 'retryAll') state.offers.forEach(x => { x.unsaved = null; });
     state.unsaved = state.offers.filter(x => x.unsaved).length;
@@ -351,7 +362,6 @@
     if (type === 'personImage') { window.lastPicture = data.png; state.finance.note = 'Picture copied: paste it in the chat with Ctrl+V; saved in Downloads.'; }
     if (type === 'buyerNote') { if (data.note.trim()) book.buyers[data.buyer.toLowerCase()] = { name: data.buyer, note: data.note.trim() }; else delete book.buyers[data.buyer.toLowerCase()]; }
     const watch = state.rivals.data;
-    if (type === 'rivPrice') { const x = find(data.id); x.livePrice = +data.price; x.priceDraft = (+data.price).toFixed(2); state.rivals.note = `${x.title}: sending.`; }
     if (type === 'rivAdd') { const old = watch.sellers.find(x => x.name.toLowerCase() === data.name.toLowerCase()); if (old) old.removed = false; else watch.sellers.push({ id: 'n' + Date.now(), name: data.name, by: 'you', removed: false, starred: true, items: [], ratings: 0, score: null, offers: 0, seen: 0, online: null, busiest: [], units: 0, usd: 0 }); state.rivals.note = 'Added and starred. Its first read comes within a few minutes.'; }
     if (type === 'stockLink') {
       const r = state.stock.data.offers.find(x => x.offerId === data.offer);
@@ -359,10 +369,11 @@
       if (r.matched && r.real === null) { r.real = 2; r.free = { Main: 1, Alt: 1, Farm: 0 }; }
       state.stock.note = r.linked ? 'Saved. Orders for this offer now count these items.' : 'Back to matching by the item name.'; state.stock.noteFor = data.offer;
     }
-    if (type === 'teamOffer') {
-      const t = state.team;
-      t.data.offers = t.data.offers.filter(x => x !== data.offer).concat(data.on === '1' ? [data.offer] : []);
-      t.note = data.on === '1' ? 'New orders for this offer ring your team.' : 'Orders for this offer ring only you.'; t.noteFor = data.offer;
+    if (type === 'teamItems') {
+      const t = state.team, given = t.data.given, crew = ['7', '8'], of = id => given[id] === true ? crew : given[id] || [];
+      for (const id of data.add.split(',').filter(Boolean)) given[id] = [...new Set([...of(id), data.member])];
+      for (const id of data.remove.split(',').filter(Boolean)) given[id] = of(id).filter(m => m !== data.member);
+      t.note = 'Saved. New orders ring the right phones.'; t.noteFor = data.offer;
     }
     if (type === 'teamPerson') { state.team.data.members.find(m => m.id === data.member).person = data.person || null; state.team.note = 'Saved'; state.team.noteFor = ''; }
     if (type === 'autoSet') {
@@ -390,6 +401,8 @@
       setTimeout(() => { Object.assign(draft, { price: '0.02', market: 'Cheapest seller with real stock: ArcDepot at $0.03, 75,074 in stock. 24 offers in all.', pictureNote: '', picture: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="#090b1b"/><circle cx="48" cy="50" r="26" fill="#7fb2e8"/></svg>') }); window.managerState(state); }, 250);
     }
     if (type === 'stockCreate') { state.stock.made = [state.rivals.draft.held.toLowerCase().replace(/[^a-z0-9]/g, '')]; state.rivals.draft = null; state.rivals.noteTab = 'stock'; state.rivals.note = `${data.title.split(' x1')[0]} is listed at $${(+data.price).toFixed(2)} with ${data.quantity} in stock. It shows on Offers after the next read.`; }
+    if (type === 'draftAdd') state.rivals.drafts = state.rivals.drafts.concat({ key: data.key, name: data.name, offer: data.offer, added: Date.now() / 1000, note: '' });
+    if (type === 'draftRemove') state.rivals.drafts = state.rivals.drafts.filter(x => x.key !== data.key);
     if (type === 'rivDraftClear') state.rivals.draft = null;
     if (type === 'rivCreate') { state.rivals.draft = null; state.rivals.note = `${data.title.split(' x1')[0]} is listed at $${(+data.price).toFixed(2)} with ${data.quantity} in stock. It shows on Offers after the next read.`; }
     const desk = state.requests.data;

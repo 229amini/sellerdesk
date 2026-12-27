@@ -13,16 +13,17 @@ const MAX_BULK = 50;
 // The five places in the rail and the pages inside each. The keys are the host's own names for the pages.
 const GROUPS = [
   ['today', 'Today', ['home']],
-  ['orders', 'Orders', ['orders', 'requests', 'customers']],
+  ['orders', 'Orders', ['orders', 'requests']],
   ['offers', 'Offers', ['offers', 'stock', 'rivals']],
   ['money', 'Money', ['sales', 'finance']],
-  ['insights', 'Insights', ['insights']],
+  ['insights', 'Insights', ['insights', 'customers']],
 ];
-const TAB_NAMES = { home: 'Today', orders: 'Orders', requests: 'Requests', customers: 'Customers', offers: 'Offers', stock: 'Stock', rivals: 'Ideas', sales: 'Sales', finance: 'Finance', insights: 'Insights' };
+const TAB_NAMES = { home: 'Today', orders: 'Orders', requests: 'Requests', customers: 'Customers', offers: 'Offers', stock: 'Stock', rivals: 'Ideas', sales: 'Sales', finance: 'Finance', insights: 'Your shop' };
 const SVG = 'http://www.w3.org/2000/svg';
 // Currency offers carry no image of their own.
 const COIN = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect width="200" height="200" fill="#16181d"/><circle cx="100" cy="100" r="66" fill="#f2b632"/><circle cx="100" cy="100" r="50" fill="none" stroke="#a8740f" stroke-width="7"/><rect x="92" y="68" width="16" height="64" fill="#a8740f"/></svg>');
 
+const DARK_STORE = 'darkTheme';
 let state = { theme: 'dark', sort: 'attention', offers: [], orders: [], notices: [], sales: { days: 30, ready: false }, best: [], back: [], order: null };
 let tab = 'home';
 let view = 'live';
@@ -30,11 +31,11 @@ let filter = '';
 let selected = null;
 let pickedOrder = null;
 let ordersShown = 'open';
+let ordersAsked = false;  // false: the page picks what is waiting, or the last 30 days when nothing is
 let orderFilter = '';
 let marketShown = 'missing';
 let bulk = null;      // { game, percent, promise, ask } while the bulk panel is open
 let asking = null;    // the order action waiting for its second click: 'deliver' or 'extend'
-let settingPrice = null; // the offer whose Home "Set" waits for its second click
 let extendTime = 'Minute15';
 let extendReason = 'WaitingForBuyer';
 let editing = null;   // the field being typed in, which a redraw must leave alone
@@ -209,7 +210,7 @@ const OFFER_PAGE_SORTS = {
 };
 function offerHead(col, label, tip) {
   const on = state.sort === col;
-  return h('th', { scope: 'col', class: col === 'name' ? null : col === 'site' ? 'c-place' : 'n', title: tip || null, 'aria-sort': headSort(on, state.descending) },
+  return h('th', { scope: 'col', class: col === 'name' ? null : col === 'site' ? 'c-place' : col === 'cost' || col === 'stock' ? 'mid' : 'n', title: tip || null, 'aria-sort': headSort(on, state.descending) },
     h('button', { type: 'button', class: 'sort-head' + (on ? ' on' : ''), 'data-do': 'offerSort', 'data-col': col }, h('span', {}, label), sortMark(on, state.descending)));
 }
 const setOfferSort = next => { store(OFFER_SORT_STORE, next); send('sortBy', next); };
@@ -371,23 +372,23 @@ function checked() {
 // Those numbers are for reading: everything that sends a change from them stays off until the fresh ones are in.
 const stale = part => !!(state.stale && state.stale[part]);
 const TAB_PARTS = {
-  home: ['offers', 'market', 'pricing', 'orders', 'sales', 'insights'], offers: ['offers', 'market', 'pricing', 'orders'], orders: ['orders', 'handover'],
-  requests: ['requests'], rivals: ['rivals'], sales: ['sales'], customers: ['orders'], finance: ['finance', 'orders'],
+  home: ['offers', 'market', 'pricing', 'orders', 'sales', 'insights'], offers: ['offers', 'market', 'pricing', 'orders', 'stock'], orders: ['orders', 'handover'],
+  requests: ['requests'], rivals: ['rivals', 'stock', 'offers', 'insights'], sales: ['sales'], customers: ['orders'], finance: ['finance', 'orders'],
   insights: ['insights', 'pricing', 'orders'], stock: ['stock', 'offers'],
 };
 const act = names => names.split(' ').map(n => `[data-do="${n}"]`).join(',');
 const LEDGER_FIELDS = '[data-cost],[data-offer-each],[data-each-order],[data-buyer-note],[data-fee-field],[data-fin="units"],[data-fin="giveOther"]';
 const HOLD = {
-  offers: act('step toggle reopen retry retryAll match confirm undo cancelPrice discard useSuggested setAsk dragSave bulk bulkPriceYes bulkDeliveryYes stockDraft stockCreate lowOpen') + ',[data-edit],[data-bundle]',
-  pricing: act('match useSuggested setAsk'),
+  offers: act('step toggle reopen retry retryAll match confirm undo cancelPrice discard useSuggested priceTip dragSave bulk bulkPriceYes bulkDeliveryYes stockDraft stockCreate lowOpen') + ',[data-edit],[data-bundle]',
+  pricing: act('match useSuggested priceTip'),
   orders: act('quickAssign giveAll giveHalf giveRest shareStep saveShares clearShares settle addPayment saveFees personImage exportPerson exportAll') + ',[data-offer-each],[data-fin="units"],[data-fin="giveOther"]',
   finance: act('quickAssign giveAll giveHalf giveRest shareStep saveShares clearShares settle addPayment saveFees personImage exportPerson exportAll deletePayment addPerson newPerson editPerson savePerson archivePerson addFee removeFee') + ',' + LEDGER_FIELDS,
   handover: act('handoverDone'),
-  requests: act('reqSend reqEdit reqAdjust reqHide reqSkip reqWithdraw reqBlock reqUnblock reqMode reqLive reqSetup reqSave reqAi reqTry reqTrySample'),
-  rivals: act('oppAdd oppPrice oppRemove oppRemoveAsk oppRestore oppStar oppDraft oppCreate') + ',[data-opp="name"]',
+  requests: act('reqSend reqAdjust reqHide reqSkip reqWithdraw reqBlock reqUnblock reqMode reqLive reqSetup reqSave reqAi reqTry reqTrySample'),
+  rivals: act('oppAdd oppRemove oppRemoveAsk oppRestore oppStar oppDraft oppCreate') + ',[data-opp="name"]',
   autoprice: act('autoToggle') + ',[data-auto]',
   stock: act('stockUnlink stockDraft stockCreate') + ',[data-stock-link]',
-  team: act('teamToggle') + ',[data-team-member]',
+  team: act('teamGive teamPick teamSave') + ',[data-team-member],[data-team-give],[data-team-item]',
 };
 const HOLD_ORDER = act('deliverAsk deliverYes extendAsk extendYes');
 
@@ -427,7 +428,7 @@ function choice(attrs, items, value) {
 
 // Goes to the server's page: what a page that needs one says when there is none.
 const needsServer = (what, text) => empty('look', `${what} needs your shared server`, text,
-  h('div', {}, h('p', {}, 'Add its address under Settings, Eldorado key, Shared server.'), h('button', { type: 'button', class: 'solid', 'data-do': 'settings' }, 'Open Settings')));
+  h('div', {}, h('p', {}, 'Add its address under Settings, Connections.'), h('button', { type: 'button', class: 'solid', 'data-do': 'settings' }, 'Open Settings')));
 
 // ---------- the frame ----------
 
@@ -463,7 +464,8 @@ function rail() {
     h('div', { class: 'foot' },
       state.alarms ? tool(state.ring ? 'bell' : 'mute', state.ring ? 'Alarm on' : 'Alarm off', { class: state.ring ? 'rail-tool' : 'rail-tool off', 'data-do': 'ring', 'aria-pressed': String(!!state.ring),
         title: state.ring ? 'New orders ring on this PC. Click to stay silent, for example when another app already rings for them.' : 'This PC stays silent for new orders. Click to ring again.' }) : null,
-      tool('refresh', 'Check now', { 'data-do': 'refresh' }),
+      tool('refresh', checking() ? 'Checking' : 'Check now', { 'data-do': 'refresh', class: checking() ? 'rail-tool busy' : 'rail-tool', 'aria-busy': checking() ? 'true' : null,
+        title: 'Reads your offers, orders and prices again now' }),
       tool(light ? 'moon' : 'sun', light ? 'Dark' : 'Light', { 'data-do': 'flipTheme', 'aria-label': light ? 'Dark mode' : 'Light mode' }),
       tool('settings', 'Settings', { 'data-do': 'settings' }),
       state.version ? h('small', { class: 'version' }, state.version) : null),
@@ -473,12 +475,13 @@ function rail() {
 // The line over every page: where you are, and at its end the one place for alerts.
 function pageHead() {
   const [, label, tabs] = groupOf(tab);
-  const pages = tabs.filter(key => key !== 'stock' || stockOn() || tab === 'stock');
+  // Offers and Stock are one page: the stock lists are views of the same table, under the Offers tab.
+  const pages = tabs.filter(key => key !== 'stock'), at = tab === 'stock' ? 'offers' : tab;
   return h('header', { class: 'head' },
     pages.length > 1
       ? h('div', { class: 'pages', role: 'tablist', 'aria-label': label }, pages.map(key => {
         const count = tabCount(key);
-        return h('button', { type: 'button', role: 'tab', class: 'page-tab', 'aria-selected': String(tab === key), 'data-do': 'tab', 'data-value': key, 'data-key': 't' + key },
+        return h('button', { type: 'button', role: 'tab', class: 'page-tab', 'aria-selected': String(at === key), 'data-do': 'tab', 'data-value': key, 'data-key': 't' + key },
           TAB_NAMES[key], count ? h('span', { class: key === 'orders' ? 'ping' : 'count' }, count) : null);
       }))
       : h('h1', {}, label),
@@ -590,23 +593,102 @@ let moreColumns = stored(COLUMN_STORE) === true;
 const MARKET_SORTS = ['price', 'lowest', 'soldat', 'mine'];
 const SORT_WAY = { name: ['A to Z', 'Z to A'] };
 
+// One row of views for everything you sell or could sell. The first five are what you use daily; the rest of the
+// inventory sits behind one button, which says when something in there needs you.
+function shopBar(tail) {
+  const inStock = tab === 'stock', d = stockOn() ? stockData() : null;
+  const count = test => state.offers.filter(test).length;
+  const live = count(isLive), paused = count(o => o.stateText === 'Paused'), closed = count(isClosed);
+  const items = d ? stockJoined(d) : [];
+  const views = [['view', 'live', `Live ${live}`]];
+  if (d) views.push(['stockShown', 'low', `Running low ${stockLow(d, items).filter(x => x.short).length}`], ['stockShown', 'unlisted', `Not listed ${items.filter(notListed).length}`]);
+  if (paused) views.push(['view', 'paused', `Paused ${paused}`]);
+  if (closed) views.push(['view', 'closed', `Closed ${closed}`]);
+  if (view === 'slipped') views.push(['view', 'slipped', 'Slipped']);
+  if (view === 'empty') views.push(['view', 'empty', 'Out of stock']);
+  const deep = [['items', 'Everything you hold'], ['fix', 'Needs fixing'], ['report', 'Gained and lost']];
+  const at = inStock && deep.find(x => x[0] === stockShown), fixes = d ? stockOverCount() : 0, open = menu === 'inventory';
+  return h('div', { class: 'bar shop-bar' },
+    h('div', { class: 'seg', role: 'tablist', 'aria-label': 'Show offers' }, views.map(([act, key, label]) => h('button', {
+      type: 'button', role: 'tab', 'data-key': key, 'data-do': act, 'data-value': key, 'aria-selected': String(inStock ? act === 'stockShown' && stockShown === key : act === 'view' && view === key),
+    }, label))),
+    d ? h('div', { class: 'menu-wrap', 'data-menu': 'inventory', 'data-key': 'inventory' },
+      h('button', { type: 'button', class: at ? 'line on' : 'line', 'data-do': 'menu', 'data-value': 'inventory', 'aria-haspopup': 'menu', 'aria-expanded': String(open) }, at ? at[1] : 'Inventory',
+        fixes ? h('span', { class: 'pill note', title: `${fixes} to fix` }, fixes, h('span', { class: 'sr' }, ' to fix')) : null, ico('down')),
+      open ? h('div', { class: 'pop menu', role: 'menu' }, deep.map(([key, label]) => h('button', { type: 'button', role: 'menuitem', class: 'menu-item', 'data-key': key, 'data-do': 'stockShown', 'data-value': key },
+        label, key === 'fix' && fixes ? h('span', { class: 'count' }, fixes) : null))) : null) : null,
+    tail);
+}
+
 function offersBar() {
-  const counts = { live: state.offers.filter(isLive).length, paused: state.offers.filter(o => o.stateText === 'Paused').length, closed: state.offers.filter(isClosed).length };
-  const views = VIEWS.filter(([key]) => key === 'live' || counts[key]).map(([key, label]) => [key, `${label} ${counts[key]}`]);
-  if (view === 'slipped') views.push(['slipped', 'Slipped']);
-  if (view === 'empty') views.push(['empty', 'Out of stock']);
   const [up, down] = SORT_WAY[state.sort] || ['Low to high', 'High to low'];
-  return h('div', { class: 'bar' },
-    segment('Show offers', views, view, 'view'),
+  return shopBar([
     searchBox({ id: 'filter', 'data-filter': '1', value: filter, placeholder: 'Find an offer', title: 'Ctrl+F', 'aria-label': 'Find an offer' }),
     h('div', { class: 'end' },
       h('div', { class: 'joined' },
-        h('label', { class: 'sortby' }, h('span', {}, 'Order by'), choice({ 'data-sort-pick': '1' }, SORTS, state.sort)),
-        state.sort === 'attention' ? null : h('button', { type: 'button', class: 'line', 'data-do': 'sortFlip' }, state.descending ? down : up)),
+        h('label', { class: 'sortby' }, h('span', { class: 'sr' }, 'Order by'), choice({ 'data-sort-pick': '1', title: 'Order by' }, SORTS, state.sort)),
+        state.sort === 'attention' ? null : h('button', { type: 'button', class: 'line flip' + (state.descending ? ' down' : ''), 'data-do': 'sortFlip', 'aria-label': state.descending ? down : up, title: state.descending ? down : up }, triangle(!state.descending))),
       moreColumns ? ask('cols', 'the extra columns') : null,
-      h('button', { type: 'button', class: 'line', 'data-do': 'moreColumns', 'aria-pressed': String(moreColumns) }, ico('columns'), moreColumns ? 'Fewer columns' : 'More columns'),
-      h('button', { type: 'button', class: 'line', 'data-do': 'bulk', 'aria-pressed': String(!!bulk) }, 'Change many')),
-    moreColumns ? askNote('cols', 'Price rank is your place when the list goes cheapest first. Others sold at is the typical price other sellers got this week: green means your price is in the usual range, amber means outside it. You sold at is your own last sale in 30 days and the highest price that still sold: amber means you ask more than you ever got.') : null);
+      h('button', { type: 'button', class: 'line', 'data-do': 'moreColumns', 'aria-pressed': String(moreColumns), title: 'Price rank, Lowest, Others sold at, You sold at' }, ico('columns'), h('span', {}, 'Columns')),
+      h('button', { type: 'button', class: 'line', 'data-do': 'bulk', 'aria-pressed': String(!!bulk) }, 'Bulk edit')),
+    moreColumns ? askNote('cols', 'Price rank is your place when the list goes cheapest first. Others sold at is the typical price other sellers got this week: green means your price is in the usual range, amber means outside it. You sold at is your own last sale in 30 days and the highest price that still sold: amber means you ask more than you ever got.') : null]);
+}
+
+// What your game accounts hold for an offer, next to what it lists. Null until the inventories are read.
+let heldFor = null, heldBook = null;
+function heldOf(o) {
+  const d = stockOn() ? stockData() : null;
+  if (!d) return null;
+  if (heldFor !== state) { heldFor = state; heldBook = Object.fromEntries(stockRead(d, stockJoined(d)).map(x => [x.o.id, x])); }
+  return heldBook[o.id] || null;
+}
+function heldCell(o) {
+  const x = heldOf(o), n = v => v.toLocaleString('en-US');
+  if (!x || x.held === null || x.held === undefined) return h('td', { class: 'n quiet h-held', title: 'No inventory item is tied to this offer. See Inventory, Needs fixing' }, '-');
+  const over = x.r && x.r.over && isLive(o), each = Object.entries(x.each || {}).map(([a, v]) => `${a} ${n(v)}`).join(', ');
+  return h('td', { class: 'n h-held' }, h('span', { class: over ? 'held-n over' : 'held-n', 'data-held': o.id, 'aria-label': [n(x.held), each, over ? 'you list more' : ''].filter(Boolean).join(', ') }, n(x.held)));
+}
+
+// Point at the number: who has how many, and how old each count is. It lives outside the page, so a redraw or the
+// list's own scrolling never cuts it. The panel shows the same for the picked offer, for the keyboard.
+let heldTip = null, heldTipFor = '', heldTipTimer = 0;
+function closeHeldTip() {
+  clearTimeout(heldTipTimer);
+  heldTipFor = '';
+  if (heldTip) { heldTip.remove(); heldTip = null; }
+}
+function openHeldTip(id) {
+  const at = document.querySelector(`[data-held="${CSS.escape(id)}"]`), o = state.offers.find(v => v.id === id), x = o && heldOf(o), d = x && stockData();
+  if (!at || !x || !d) return closeHeldTip();
+  const n = v => v.toLocaleString('en-US'), from = x.r && x.r.from, make = from ? [from.craft ? `${n(from.craft)} to craft` : '', from.buy ? `${n(from.buy)} to buy` : ''].filter(Boolean).join(', ') : '';
+  if (heldTip) heldTip.remove();
+  heldTip = h('div', { class: 'held-tip', role: 'tooltip' },
+    h('table', {}, h('tbody', {}, d.accounts.map(a => { const v = (x.each || {})[a.label] || 0; return h('tr', { class: v ? null : 'none' }, h('th', { scope: 'row' }, a.label), h('td', { class: 'n' }, n(v)), h('td', { class: stockStale(a) ? 'fall' : null }, stockAgo(a.updated))); }))),
+    make ? h('p', {}, '+ ' + make) : null,
+    x.r && x.r.over && isLive(o) ? h('p', { class: 'over' }, 'You list more than you hold') : null);
+  document.body.append(heldTip);
+  const r = at.getBoundingClientRect(), box = heldTip.getBoundingClientRect(), below = r.bottom + 8 + box.height <= innerHeight - 8;
+  heldTip.style.left = Math.max(8, Math.min(r.right + 14 - box.width, innerWidth - box.width - 8)) + 'px';
+  heldTip.style.top = (below ? r.bottom + 8 : r.top - 8 - box.height) + 'px';
+}
+document.addEventListener('pointerover', e => {
+  const cell = e.target.closest && e.target.closest('td.h-held'), at = cell && cell.querySelector('[data-held]'), id = at ? at.dataset.held : '';
+  if (id === heldTipFor) return;
+  const open = !!heldTip;
+  closeHeldTip();
+  heldTipFor = id;
+  if (id) heldTipTimer = setTimeout(openHeldTip, open ? 0 : 120, id);
+});
+document.addEventListener('pointerleave', closeHeldTip);
+for (const type of ['scroll', 'keydown', 'pointerdown']) document.addEventListener(type, closeHeldTip, true);
+window.addEventListener('blur', closeHeldTip);
+
+// In the panel: each account with its count and how old that count is.
+function heldBox(o) {
+  const x = heldOf(o), d = x && stockData();
+  if (!x || !x.each) return null;
+  return h('section', { class: 'held' }, h('h3', {}, 'In your accounts'), h('div', { class: 'held-row' }, d.accounts.map(a => h('div', { 'data-key': a.label },
+    h('small', {}, a.label), h('b', {}, (x.each[a.label] || 0).toLocaleString('en-US')), h('small', { class: stockStale(a) ? 'fall' : null }, stockAgo(a.updated))))));
 }
 
 const rankText = o => o.listed ? o.rank : '';
@@ -620,18 +702,20 @@ function sortedBy(o) {
   return h('small', {}, text);
 }
 
+const sendingNote = () => h('small', { class: 'sending', title: 'It goes out 6 seconds after your last change. Enter sends it now, Esc cancels.' }, 'Enter sends');
+
 function offerTable(list, pick) {
   if (!list.length) {
     if (filter) return empty('look', 'No offer matches that', `Nothing here has “${filter}” in its name.`);
     return state.offers.length ? empty('sleep', 'Nothing here right now') : state.checked ? empty('look', 'This account has no offers yet', 'Offers you make on Eldorado show up here by themselves.') : empty('look', 'Reading your offers', 'The first read takes about a minute.');
   }
-  // The market columns come after the usual five, so turning them on moves nothing you were about to click.
-  const cols = moreColumns ? ['offer', 'place', 'price', 'stock', 'sold', 'rank', 'low', 'soldat', 'mine'] : ['offer', 'place', 'price', 'stock', 'sold'];
+  // The market columns come after the usual ones, so turning them on moves nothing you were about to click.
+  const cols = ['offer', 'place', 'price', 'stock', ...(stockOn() && stockData() ? ['held'] : []), 'sold', ...(moreColumns ? ['rank', 'low', 'soldat', 'mine'] : [])];
   const has = c => cols.includes(c);
-  return h('div', { class: 'scroll' }, h('table', { class: moreColumns ? 'offers full' : 'offers' },
+  return h('div', { class: 'scroll' }, h('table', { class: moreColumns ? 'offers lined full' : 'offers lined' },
     h('colgroup', {}, cols.map(c => h('col', { class: 'c-' + c }))),
     h('thead', {}, h('tr', {}, offerHead('name', 'Offer'), offerHead('site', 'Place', 'Where buyers find it in the site’s own order'),
-      offerHead('cost', 'Price'), offerHead('stock', 'Stock'), offerHead('sold', 'Sold 30\u00a0d'),
+      offerHead('cost', 'Price'), offerHead('stock', 'Stock'), has('held') ? h('th', { scope: 'col', class: 'n h-held' }, 'You hold') : null, offerHead('sold', 'Sold 30\u00a0d'),
       has('rank') ? [offerHead('price', 'Price rank'), offerHead('lowest', 'Lowest'),
         offerHead('soldat', 'Others sold at', 'The typical price other sellers sold this item for this week. Green: your price is in the usual range. Amber: it is outside it.'),
         offerHead('mine', 'You sold at', 'Your own last sale in 30 days, and the highest price that still sold. Amber: your price is above every price you have sold at.')] : null)),
@@ -643,13 +727,15 @@ function offerTable(list, pick) {
       },
         h('td', {}, h('div', { class: 'it' }, picture(o, 'thumb'), h('div', { class: 'named' }, titled(o.title), sortedBy(o)))),
         h('td', { class: 'place' }, h('div', {}, gate(o), move(o)), o.site !== null ? h('small', {}, siteNote(o)) : null),
-        h('td', { class: 'n' }, quick(o, 'price', 'Price', o.priceDraft, o.pendingPrice),
-          o.pendingPrice && !o.checking && !o.unsaved ? h('small', { class: 'sending' }, 'Enter sends, Esc cancels')
+        h('td', { class: 'mid' }, quick(o, 'price', 'Price', o.priceDraft, o.pendingPrice),
+          o.pendingPrice && !o.checking && !o.unsaved ? sendingNote()
             : o.checking ? h('small', { class: 'checking' }, 'Checking it stuck')
-              : overBest(o, Number(o.priceDraft)) ? h('small', { class: 'over' }, `Above your ${fit(mineOf(o).top)}`)
+              : priceTip(o) ? tipButton(o, priceTip(o))
+              : overBest(o, Number(o.priceDraft)) ? h('small', { class: 'over', title: `Above your ${fit(mineOf(o).top)}, the most it sold for in 30 days` }, `${moreColumns ? 'Over' : 'Above'} your ${fit(mineOf(o).top)}`)
                 : rule && rule.on ? h('small', {}, 'Auto price') : null),
-        h('td', { class: 'n' }, quick(o, 'stock', 'Stock', o.stockDraft, o.pendingStock),
-          o.pendingStock && !o.unsaved ? h('small', { class: 'sending' }, 'Enter sends, Esc cancels') : isLive(o) && Number(o.stockDraft) === 0 ? h('small', { class: 'over' }, 'Out of stock') : null),
+        h('td', { class: 'mid' }, quick(o, 'stock', 'Stock', o.stockDraft, o.pendingStock),
+          o.pendingStock && !o.unsaved ? sendingNote() : isLive(o) && Number(o.stockDraft) === 0 ? h('small', { class: 'over' }, 'Out of stock') : null),
+        has('held') ? heldCell(o) : null,
         h('td', { class: o.soldUnits ? 'n' : 'n quiet' }, (o.soldUnits || 0).toLocaleString('en-US'), o.sold ? h('small', {}, plural(o.sold, 'order')) : null),
         has('rank') ? [h('td', { class: 'n' }, rankText(o)), h('td', { class: 'n' }, lowestCell(o)), h('td', { class: 'n' }, soldAtCell(o)), h('td', { class: 'n' }, mineCell(o))] : null),
       o.unsaved ? unsavedLine(o, cols.length) : null].filter(Boolean);
@@ -657,6 +743,23 @@ function offerTable(list, pick) {
 }
 
 const priceOf = o => (state.pricing || {})[o.id] || null;
+
+// One suggested price per offer, shown under its price box: what recent sales support, or else what the shops you
+// watch ask. Auto price already moves its offers, so those get none. A price under your cost, or one that would
+// halve or double yours, rests on too little to be a one-click button.
+function priceTip(o) {
+  const rule = ((autoData() || {}).rules || {})[o.id];
+  if ((rule && rule.on) || o.currency !== 'USD' || !(o.livePrice > 0)) return null;
+  const read = priceOf(o), p = read && ['low', 'high', 'fair'].includes(read.verdict) ? read : null;   // too few sales say nothing
+  const watched = rivalsData() && rivalsData().items.find(i => i.ours && i.ours.offer === o.id && (i.action === 'raise' || i.action === 'lower'));
+  const price = p ? (p.verdict === 'fair' ? null : p.suggest) : watched ? watched.suggest : null;
+  if (!price || fit(price) === fit(o.livePrice) || price > o.livePrice * 2 || price < o.livePrice / 2 || belowCost(o, price)) return null;
+  const up = price > o.livePrice;
+  if (up && overBest(o, price)) return null;
+  return { price: fit(price), up, why: p ? `This week’s sales were at ${fit(p.from)} to ${fit(p.to)}` : `From the shops you watch: ${watched.low !== null ? `cheapest ${eachText(watched.low)}` : `sold at ${eachText(watched.soldEach)}`} for one` };
+}
+const tipButton = (o, tip) => h('button', { type: 'button', class: 'sub tip ' + (tip.up ? 'up' : 'down'), 'data-do': 'priceTip', 'data-value': String(tip.price), title: `${tip.why}. Click to use it, Esc cancels.`,
+  'aria-label': `${tip.up ? 'Raise' : 'Lower'} ${nameOf(o.title)} to ${tip.price}` }, `${tip.up ? 'Raise' : 'Lower'} ${moreColumns ? '' : 'to '}${offerPriceText(tip.price).slice(1)}`);
 
 // Profit needs the shared ledger: your cost per unit is kept there, beside Eldorado's fee rates from your sales export.
 const costOf = o => { const c = ledger() && (ledger().costs || {})[o.id]; return c ? c.cost : null; };
@@ -708,7 +811,7 @@ function soldAtCell(o) {
   const p = priceOf(o);
   if (!p) return h('span', { class: 'quiet' }, o.kind === 'Currency' ? '' : 'No data');
   if (!p.soldAt) return h('span', { class: 'quiet' }, 'No sales');
-  return h('span', { class: 'sold-at ' + (p.verdict || '') }, fit(p.soldAt), h('small', {}, `${plural(p.sales, 'sale')} this week`));
+  return h('span', { class: 'sold-at ' + (p.verdict || '') }, fit(p.soldAt), h('small', { title: 'This week' }, plural(p.sales, 'sale')));
 }
 
 // Your own sales by price, from your orders. The highest price that sold is the line to price under.
@@ -719,8 +822,8 @@ const overBest = (o, price) => { const b = bestOf(o); return b !== null && Numbe
 function mineCell(o) {
   const m = mineOf(o);
   if (!m || !m.orders) return h('span', { class: 'quiet' }, state.yourSales ? 'No sales' : '');
-  const more = m.top !== m.last ? `up to ${fit(m.top)}, ` : '';
-  return h('span', { class: 'mine' + (overBest(o, o.livePrice) ? ' over' : '') }, fit(m.last), h('small', {}, `${more}${plural(m.orders, 'sale')}`));
+  const sales = plural(m.orders, 'sale'), more = m.top !== m.last ? `up to ${fit(m.top)}` : '';
+  return h('span', { class: 'mine' + (overBest(o, o.livePrice) ? ' over' : '') }, fit(m.last), h('small', { title: [more, sales].filter(Boolean).join(', ') + ' in 30 days' }, more || sales));
 }
 
 // Each price this offer sold at or sat at, so a raise that sold nothing shows as plainly as one that did.
@@ -845,10 +948,10 @@ function actions(o) {
   const p = priceOf(o), suggest = p && p.suggest && o.listed && Math.abs(p.suggest - o.livePrice) > 0.00001 && !belowCost(o, p.suggest) ? p.suggest : null;
   const canMatch = o.lowest !== null && o.lowest !== o.livePrice;
   return [canMatch && belowCost(o, o.lowest) ? h('p', { class: 'note fall' }, `${fit(o.lowest)}, the lowest, is below your cost.`) : null, h('div', { class: 'acts' },
-    suggest ? h('button', { type: 'button', class: 'solid', 'data-do': 'useSuggested', 'data-value': String(suggest) }, `Set price to ${fit(suggest)}`) : null,
-    h('button', { type: 'button', class: suggest || belowCost(o, o.lowest) ? 'line' : 'solid', 'data-do': 'match', disabled: !canMatch }, canMatch ? `Match lowest, ${fit(o.lowest)}` : 'Match lowest'),
-    o.showUndo ? h('button', { type: 'button', class: 'line', 'data-do': 'undo' }, 'Undo price') : null,
-    o.canToggle ? h('button', { type: 'button', class: 'line', 'data-do': 'toggle' }, o.toggleText) : null)];
+    suggest ? h('button', { type: 'button', class: 'solid', 'data-do': 'useSuggested', 'data-value': String(suggest), title: `Set the price to ${fit(suggest)}, what this week’s sales support` }, `Set to ${fit(suggest)}`) : null,
+    h('button', { type: 'button', class: suggest || belowCost(o, o.lowest) ? 'line' : 'solid', 'data-do': 'match', disabled: !canMatch, title: canMatch ? `Match the lowest price, ${fit(o.lowest)}` : null }, canMatch ? `Match ${fit(o.lowest)}` : 'Match lowest'),
+    o.showUndo ? h('button', { type: 'button', class: 'line', 'data-do': 'undo', title: 'Put the last price back' }, 'Undo') : null,
+    o.canToggle ? h('button', { type: 'button', class: 'line', 'data-do': 'toggle', title: o.toggleText }, o.toggleText.replace(' offer', '')) : null)];
 }
 
 // The seller list a buyer sees on the item's page, in the site's own two orders. It is read when you open an offer,
@@ -895,9 +998,9 @@ function rivals(o) {   // closed and paused offers too: that is when you pick th
   const more = list && (rows.length > sellersShown || list.more);
   const skips = auto.bar && top.some(r => !r.you && r.stock < auto.bar);
   return h('section', { class: 'rivals' },
-    h('div', { class: 'row-head' }, h('h3', {}, list && list.total ? `All offers (${list.total.toLocaleString('en-US')})` : 'All offers'),
+    h('div', { class: 'row-head' }, h('h3', {}, list && list.total ? plural(list.total, 'seller') : 'Sellers'),
       h('div', { class: 'seg small', role: 'radiogroup', 'aria-label': 'Order of the sellers' },
-        [['site', 'Recommended'], ['price', 'Cheapest first']].map(([key, label]) => h('button', {
+        [['site', 'Recommended'], ['price', 'Cheapest']].map(([key, label]) => h('button', {
           type: 'button', role: 'radio', 'data-do': 'sellersOrder', 'data-value': key, 'aria-checked': String(sellersOrder === key),
         }, label)))),
     rows.length ? h('table', { class: 'tiny', 'aria-busy': list.busy ? 'true' : null },
@@ -954,17 +1057,20 @@ function gaps(o) {
 
 // One offer. What you compare, what it sells for, and what runs by itself each have their own view, so none of
 // them is ever eight sections down. The buttons that change the offer stay in sight at the foot.
+let tabRoom = { id: null, px: 0 };   // height kept under a short tab, so switching to it doesn't pull the panel up
 const OFFER_TABS = [['sellers', 'Sellers'], ['sales', 'Sales'], ['rules', 'Cost and auto']];
 
 function panel(o) {
   const about = [o.game, promise(o.delivery) && 'promises ' + promise(o.delivery)].filter(Boolean).join(', ');
   return h('aside', { 'aria-label': 'Selected offer' },
-    h('div', { class: 'aside-body', 'data-key': 'body' + o.id + offerTab },
+    h('div', { class: 'aside-body', 'data-key': 'body' + o.id },
       h('div', { class: 'aside-head' }, picture(o, 'thumb big'), h('div', {}, h('h2', {}, o.title), about ? h('small', {}, about) : null)),
       where(o),
       marketFacts(o),
+      heldBox(o),
       segment('About this offer', OFFER_TABS, offerTab, 'offerTab'),
-      offerTab === 'sellers' ? [rivals(o), gaps(o)] : offerTab === 'sales' ? [priceBand(o), ladder(o)] : [profitBox(o), autoBox(o), teamBox(o)]),
+      h('div', { class: 'tab-body', 'data-min': tabRoom.id === o.id ? tabRoom.px : null },
+        h('div', { class: 'tab-body', 'data-key': 'tab-' + offerTab }, offerTab === 'sellers' ? [rivals(o), gaps(o)] : offerTab === 'sales' ? [priceBand(o), ladder(o)] : [profitBox(o), autoBox(o), teamBox(o)]))),
     h('div', { class: 'aside-foot' }, o.note ? h('p', { class: 'note', role: 'status' }, o.note) : h('p', { class: 'note', role: 'status', hidden: true }), actions(o)));
 }
 
@@ -1027,37 +1133,94 @@ function autoBox(o) {
     note);
 }
 
-// Team orders: a ticked offer's orders also ring the team on your alert server. The first member to take one gets
-// it in Finance. Nothing shows until that server has teams.
+// Team orders: every offer has the members who deliver it. Its orders ring their phones and yours, and the first of
+// them to take one gets it in Finance. Nothing shows until your alert server has a team.
 const teamData = () => (state.team && state.team.data) || null;
 const teamNote = about => state.team.noteFor === about && state.team.note ? h('p', { class: 'note', role: 'status' }, state.team.note) : null;
+const crew = () => teamData() ? teamData().members.filter(m => !m.owner) : [];
+const canGive = () => !!(teamData() && teamData().given);   // a server older than 2.1 knows no items per member
+// The members who deliver an offer. Before 2.1 an offer rang the whole team, and it still does until you change it.
+function deliverers(id) {
+  const to = canGive() ? teamData().given[id] : null;
+  return to === true ? crew() : crew().filter(m => (to || []).includes(m.id));
+}
+const bySold = (a, b) => (b.soldUnits || 0) - (a.soldUnits || 0) || a.title.localeCompare(b.title);
+const soldText = o => o.soldUnits ? `${o.soldUnits.toLocaleString('en-US')} sold in 30 days` : isClosed(o) ? 'Closed' : 'No sales in 30 days';
 
 function teamBox(o) {
-  const data = teamData();
-  if (!data || (!data.members.length && !data.offers.includes(o.id))) return null;
-  const on = data.offers.includes(o.id);
+  if (!canGive() || !crew().length) return null;
+  const mine = deliverers(o.id);
   return h('section', { class: 'profit team' },
-    h('div', { class: 'row-head' }, h('h3', {}, 'Ring the team'),
-      toggle(on, { 'data-do': 'teamToggle', 'data-id': o.id, 'data-on': on ? '0' : '1', disabled: state.team.busy, 'aria-label': `Ring the team ${on ? 'on' : 'off'}` })),
-    teamNote(o.id) || h('p', { class: 'hint' }, 'Members see the title and the quantity. Whoever takes an order first gets it in Finance.'));
+    h('h3', {}, 'Who delivers it'),
+    h('div', { class: 'tags' }, crew().map(m => {
+      const on = mine.includes(m);
+      return h('button', { type: 'button', class: on ? 'chip usual' : 'chip', 'data-do': 'teamGive', 'data-id': o.id, 'data-member': m.id, 'data-on': on ? '0' : '1', 'data-key': 'd' + m.id,
+        'aria-pressed': String(on), disabled: state.team.busy }, m.name);
+    })),
+    teamNote(o.id) || h('p', { class: 'hint' }, mine.length ? 'Its orders ring their phones and yours. Whoever takes one first gets it in Finance.' : 'Nobody yet, so its orders ring only you.'));
 }
 
-function teamView() {
-  const data = teamData();
+let teamPick = null;   // the member whose items are being picked: { member, on: Set of offer ids, find }
+
+const personOptions = m => {
   const options = [['', 'Nobody, leave to assign'], ...people(false).map(p => [p.id, p.name])];
-  return h('div', { class: 'fees-view' },
-    h('section', { class: 'sheet' },
-      h('header', {}, h('h3', {}, 'Team'), h('span', {}, 'Who gets the orders each member takes')),
-      data.members.length ? h('table', { class: 'mini team-list' },
-        h('thead', {}, h('tr', {}, ['Member', 'Person in Finance'].map(t => h('th', { scope: 'col' }, t)))),
-        h('tbody', {}, data.members.map(m => {
-          const hidden = m.person && !options.some(([id]) => id === m.person) ? [[m.person, personName(m.person)]] : [];
-          return h('tr', { 'data-key': 'member' + m.id }, h('td', {}, m.name),
-            h('td', {}, choice({ 'data-team-member': m.id, 'aria-label': `Person for ${m.name}`, disabled: state.team.busy }, options.concat(hidden), m.person || '')));
-        }))) : h('p', { class: 'hint' }, 'No team yet. Make one on your alert server and its members show up here.'),
-      data.members.length ? h('p', { class: 'hint' }, 'A change counts for orders taken from now on. An order you already gave to someone stays as it is.') : null,
-      data.problem ? h('p', { class: 'note bad' }, data.problem) : null,
-      teamNote('')));
+  return choice({ 'data-team-member': m.id, 'aria-label': `Person in Finance for ${m.name}`, disabled: state.team.busy },
+    m.person && !options.some(([id]) => id === m.person) ? options.concat([[m.person, personName(m.person)]]) : options, m.person || '');
+};
+
+// One column a member: what they deliver, and who they are in Finance. The last column is what nobody has yet.
+function teamView() {
+  const data = teamData(), owner = data.members.find(m => m.owner);
+  if (!crew().length) return empty('look', 'No team yet', 'Make one on your alert server and its members show up here.');
+  const row = (o, about, end) => h('div', { class: 'job', 'data-key': o.id }, picture(o, 'thumb'), h('span', { class: 'named' }, h('b', { title: o.title }, nameOf(o.title)), h('small', {}, about)), end);
+  const column = m => {
+    const items = state.offers.filter(o => deliverers(o.id).includes(m)).sort(bySold), picking = !!teamPick && teamPick.member === m.id;
+    return h('section', { class: 'sheet person-col', 'data-key': 'm' + m.id, 'aria-label': m.name },
+      h('div', { class: 'aside-head' }, avatar(m.name), h('span', { class: 'who' }, h('b', {}, m.name), h('small', {}, plural(items.length, 'item')))),
+      h('label', { class: 'member-person' }, h('span', {}, 'In Finance'), personOptions(m)),
+      canGive() ? h('button', { type: 'button', class: picking ? 'line small on' : 'line small', 'data-do': 'teamPick', 'data-value': m.id, 'aria-pressed': String(picking) }, plus(), 'Pick items') : null,
+      items.length ? h('div', { class: 'scroll' }, items.map(o => {
+        const also = deliverers(o.id).filter(x => x !== m).map(x => x.name);
+        return row(o, also.length ? 'Also ' + also.join(', ') : soldText(o),
+          h('button', { type: 'button', class: 'x', 'data-do': 'teamGive', 'data-id': o.id, 'data-member': m.id, 'data-on': '0', disabled: state.team.busy, title: `Take it off ${m.name}`, 'aria-label': `Take ${nameOf(o.title)} off ${m.name}` }, cross()));
+      })) : h('p', { class: 'hint' }, canGive() ? 'Nothing to deliver yet, so no order rings them.' : 'Update your SellerDesk server to 2.1 to give items to members.'));
+  };
+  const free = canGive() ? state.offers.filter(o => !isClosed(o) && !deliverers(o.id).length).sort(bySold) : [];
+  return h('div', { class: 'team-page' },
+    data.problem ? h('p', { class: 'note bad' }, data.problem) : null,
+    h('div', { class: 'person-cols team-cols' }, crew().map(column),
+      free.length ? h('section', { class: 'sheet person-col', 'data-key': 'free', 'aria-label': 'Nobody yet' },
+        h('div', { class: 'aside-head' }, h('span', { class: 'who' }, h('b', {}, 'Nobody yet'), h('small', {}, `${plural(free.length, 'item')}, only you hear these orders`))),
+        h('div', { class: 'scroll' }, free.map(o => row(o, soldText(o),
+          h('select', { class: 'chip', 'data-team-give': o.id, disabled: state.team.busy, 'aria-label': `Give ${nameOf(o.title)} to`, 'data-value': '' }, h('option', { value: '' }, 'Give to'), crew().map(m => h('option', { value: m.id }, m.name))))))) : null),
+    owner || teamNote('') ? h('div', { class: 'team-foot' }, owner ? h('label', { class: 'member-person' }, h('span', {}, 'Orders you take yourself go to'), personOptions(owner)) : null, teamNote('')) : null);
+}
+
+// All your offers with a tick for the ones this member delivers; nothing changes until Save.
+function itemsPanel() {
+  const m = crew().find(x => x.id === teamPick.member);
+  const word = teamPick.find.trim().toLowerCase();
+  const all = state.offers.filter(o => !isClosed(o) || teamPick.on.has(o.id)).sort(bySold), list = all.filter(o => o.title.toLowerCase().includes(word));
+  const change = itemsChange();
+  return h('aside', { 'aria-label': `Items for ${m.name}` },
+    h('div', { class: 'aside-body', 'data-key': 'items' + m.id },
+      h('div', { class: 'aside-head' }, avatar(m.name, 'big'), h('div', {}, h('h2', {}, `Items for ${m.name}`), h('small', {}, 'Their phone rings for the ones you tick')), sideClose()),
+      searchBox({ 'data-team-find': '1', type: 'search', value: teamPick.find, placeholder: 'Find an item', 'aria-label': 'Find an item' }),
+      list.length ? h('div', { class: 'team-items' }, list.map(o => {
+        const others = deliverers(o.id).filter(x => x !== m).map(x => x.name);
+        return h('label', { class: 'job', 'data-key': o.id }, h('input', { type: 'checkbox', 'data-team-item': o.id, checked: teamPick.on.has(o.id) }), picture(o, 'thumb'),
+          h('span', { class: 'named' }, h('b', { title: o.title }, nameOf(o.title)), h('small', {}, others.length ? others.join(', ') + (others.length === 1 ? ' has it too' : ' have it too') : soldText(o))));
+      })) : h('p', { class: 'hint' }, `No item matches “${teamPick.find.trim()}”.`)),
+    h('div', { class: 'aside-foot' },
+      h('p', { class: 'note' }, `${plural(teamPick.on.size, 'item')} picked`),
+      h('div', { class: 'acts' },
+        h('button', { type: 'button', class: 'solid', 'data-do': 'teamSave', disabled: state.team.busy || !(change.add.length + change.remove.length) }, 'Save'),
+        h('button', { type: 'button', class: 'line', 'data-do': 'closeSide' }, 'Cancel'))));
+}
+
+function itemsChange() {
+  const had = new Set(state.offers.filter(o => deliverers(o.id).some(m => m.id === teamPick.member)).map(o => o.id));
+  return { add: [...teamPick.on].filter(id => !had.has(id)), remove: [...had].filter(id => !teamPick.on.has(id)) };
 }
 
 function offerEachBox(o) {
@@ -1077,9 +1240,9 @@ function bulkPanel() {
   const valid = Number.isFinite(percent) && percent !== 0 && Math.abs(percent) <= MAX_BULK;
   const example = targets[0];
   const offers = targets.length === 1 ? '1 offer' : `${targets.length} offers`;
-  return h('aside', { 'aria-label': 'Change many offers' },
+  return h('aside', { 'aria-label': 'Bulk edit' },
     h('div', { class: 'aside-body' },
-      h('div', { class: 'aside-head' }, h('div', {}, h('h2', {}, 'Change many'), h('small', {}, `${offers} live in this game`)),
+      h('div', { class: 'aside-head' }, h('div', {}, h('h2', {}, 'Bulk edit'), h('small', {}, `${offers} live in this game`)),
         h('button', { type: 'button', class: 'x', 'data-do': 'bulk', 'aria-label': 'Close' }, cross())),
       games.length > 1 ? h('label', { class: 'field' }, 'Game', choice({ 'data-bulk': 'game' }, games, bulk.game)) : null,
       h('section', {},
@@ -1145,6 +1308,7 @@ function orderRow(o, pick, cols) {
 }
 
 function ordersPage() {
+  if (!ordersAsked) ordersShown = openOrders().length ? 'open' : handoverOn() && handoverOrders().length ? 'handover' : 'all';
   const list = shownOrders();
   const pick = list.find(o => o.id === pickedOrder) || list[0] || null;
   // A confirm armed for one order must never carry over to the next one the panel moves to.
@@ -1162,7 +1326,7 @@ function ordersPage() {
       h('div', { class: 'list' }, list.length ? h('div', { class: 'scroll' }, h('table', { class: 'orders' + (cols.includes('review') ? ' full' : '') },
         h('colgroup', {}, cols.map(c => h('col', { class: 'd-' + c }))),
         h('thead', {}, h('tr', {}, cols.map(col => handing && col === 'state' ? h('th', { scope: 'col' }, 'Handed over?')   // only Done buttons there
-          : sortHead('orders', ORDER_COLS, col, handing && col === 'due' ? 'Delivered' : ORDER_HEADS[col], ['qty', 'each', 'total'].includes(col) ? { class: 'n' } : null)))),
+          : sortHead('orders', ORDER_COLS, col, col === 'due' && ordersShown !== 'open' ? handing ? 'Delivered' : 'Time' : ORDER_HEADS[col], ['qty', 'each', 'total'].includes(col) ? { class: 'n' } : null)))),
         h('tbody', {}, list.map(o => orderRow(o, pick, cols))))) : blank),
       pick ? orderPanel(pick) : null)];
 }
@@ -1357,7 +1521,8 @@ function hourChart(data) {
     h('div', { class: 'legend' }, h('span', {}, h('i', {}), 'Sold'), h('span', {}, h('i', { class: 'late' }), 'Cancelled late'), h('span', { class: 'zone' }, 'Your local time, last ' + data.days + ' days')));
 }
 
-function moveList(moves) {
+function moveList(all) {
+  const moves = all.filter(m => m.kind === 'fix' || m.kind === 'note');   // prices are on Ideas and stock on Running low
   const labels = { fix: 'Fix', price: 'Price', stock: 'Stock', note: 'Note' };
   return h('section', { class: 'sheet jobs' }, sheetHead('Worth doing', h('span', {}, 'Suggestions only')),
     moves.length ? moves.map(m => {
@@ -1449,7 +1614,6 @@ function insightsPage() {
       [h('b', {}, `${data.again} of ${data.buyers}`), ' buyers came back. '],
       [h('b', {}, `${data.good} good`), ` and ${data.bad} bad reviews, ${plural(data.unreviewed, 'sale')} without one.`]),
     h('div', { class: 'duo' }, moveList(data.moves), hourChart(data)),
-    marketCard(data.market),
     changeCard(data.changes));
 }
 
@@ -1459,10 +1623,10 @@ const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateStrin
 
 const webPicture = src => src ? h('img', { class: 'thumb', src, alt: '', draggable: 'false' }) : h('span', { class: 'thumb none' });
 
-// Two questions: what do I do now, and what changed. The first is a list of jobs, the second the shelf; money and
-// the market come under them.
+// Two questions: what do I do now, and what changed. The first is a list of jobs, the second the shelf, with money
+// under them. A job only points at the page that does the work, so nothing here is worked on in two places.
 function homePage() {
-  return h('div', { class: 'scroll page-body today' }, doNow(openOrders()), shelf(), till(), opportunities(), moversCard());
+  return h('div', { class: 'scroll page-body today' }, doNow(openOrders()), shelf(), till());
 }
 
 // The offers as they stand on the site: each picture in the bay of the page buyers find it on, in its real order.
@@ -1489,7 +1653,8 @@ function shelf() {
           type: 'button', class: 'standing' + (o.move < 0 ? ' down' : o.move > 0 ? ' up' : ''), 'data-key': o.id, 'data-do': 'openOffer', 'data-offer': o.id, 'aria-label': words(o), title: words(o),
         }, picture(o, 'thumb'), h('span', { 'data-flip': String(o.site) }, o.move ? triangle(o.move > 0) : null, o.site))),
         here.length > seen.length ? h('button', { type: 'button', class: 'standing more', 'data-key': 'more', 'data-do': 'tab', 'data-value': 'offers' }, `+${here.length - seen.length}`) : null));
-    })) : state.checked ? empty('sleep', 'No live offers on the shelf', 'Put an offer on sale and it stands here at its real place.') : empty('look', 'Finding your offers on the site'),
+    })) : state.offline ? empty('sleep', 'The shelf is empty while you are offline', 'Go online on Eldorado and your offers stand here at their real places.')
+      : state.checked ? empty('sleep', 'No live offers on the shelf', 'Put an offer on sale and it stands here at its real place.') : empty('look', 'Finding your offers on the site'),
     moved.length ? h('div', { class: 'moved' }, moved.slice(0, 4).map(o => h('button', { type: 'button', class: 'plain', 'data-key': 'mv' + o.id, 'data-do': 'openOffer', 'data-offer': o.id },
       h('b', { title: o.title }, nameOf(o.title)), h('span', { class: o.move < 0 ? 'over' : 'rise' }, triangle(o.move > 0), `${o.move < 0 ? 'down' : 'up'} ${Math.abs(o.move)}, now #${o.site}`)))) : null);
 }
@@ -1516,7 +1681,7 @@ function till() {
 }
 
 // Everything that costs money if it waits, most urgent first. The first job has the one yellow button.
-const JOBS_SHOWN = 6;
+const JOBS_SHOWN = 7;
 function doNow(open) {
   const jobs = [];
   const add = (key, tone, pic, title, text, attrs, button) => jobs.push({ key, tone, pic, title, text, attrs, button });
@@ -1533,42 +1698,26 @@ function doNow(open) {
   const low = state.offers.filter(o => isLive(o) && o.kind !== 'Currency' && o.sold >= 2 && Number(o.stockDraft) > 0)
     .map(o => ({ o, days: Number(o.stockDraft) / (o.sold / 30) })).filter(x => x.days < 5).sort((a, b) => a.days - b.days);
   for (const { o, days } of low) add('l' + o.id, '', picture(o, 'thumb'), `${nameOf(o.title)}: ${o.stockDraft} left`, `Lasts about ${Math.max(1, Math.round(days))} ${Math.round(days) <= 1 ? 'day' : 'days'} at this pace`, { 'data-do': 'openOffer', 'data-offer': o.id }, 'Restock');
+  const d = stockOn() ? stockData() : null;
+  if (d) {
+    // The whole list has a view of its own; here it is one job with the best sellers' names.
+    for (let i = jobs.length - 1; i >= 0; i--) if (/^[el]/.test(jobs[i].key)) jobs.splice(i, 1);
+    const out = stockLow(d, stockJoined(d)).filter(x => x.short);
+    if (out.length) add('low', '', picture(out[0].o, 'thumb'), `${plural(out.length, 'best seller')} running low`, out.slice(0, 3).map(x => nameOf(x.o.title)).join(', '), { 'data-do': 'stockShown', 'data-value': 'low' }, 'Restock');
+  }
+  const asked = reqData() ? reqData().requests.filter(r => reqToAnswer(r) && (r.quote || {}).price != null) : [];
+  if (asked.length) add('req', '', h('span', { class: 'thumb badge' }, ico('message')), `${plural(asked.length, 'request')} you can price`, `From ${[...new Set(asked.map(r => r.buyer))].slice(0, 3).join(', ')}`, { 'data-do': 'tab', 'data-value': 'requests' }, 'Answer');
+  const ideas = stockData() ? oppCount() : null;
+  const loose = ledger() ? finOpenOrders() : [];
+  if (loose.length) add('fin', '', h('span', { class: 'thumb badge' }, ico('money')), `${plural(loose.length, 'order')} to assign`, 'Say whose stock was sold', { 'data-do': 'tab', 'data-value': 'finance' }, 'Assign');
+  if (d && stockOverCount()) add('fix', '', h('span', { class: 'thumb badge' }, ico('orders')), `${plural(stockOverCount(), 'stock count')} to fix`, 'Listed more than you hold, or not matched to an item', { 'data-do': 'stockShown', 'data-value': 'fix' }, 'Fix');
+  if (ideas) add('idea', '', h('span', { class: 'thumb badge' }, ico('bolt')), `${plural(ideas, 'item')} you hold could be selling`, 'Other shops sell them and you don’t list them', { 'data-do': 'tab', 'data-value': 'rivals' }, 'Look');
   const first = !!(jobs[0] && jobs[0].tone);
   return h('section', { class: 'sheet jobs now' }, sheetHead('Do now', jobs.length ? h('span', { class: 'count' }, jobs.length) : null),
     jobs.length ? jobs.slice(0, JOBS_SHOWN).map((j, i) => h('div', { class: ('job ' + j.tone).trim(), 'data-key': j.key }, j.pic,
       h('div', { class: 'named' }, h('b', {}, j.title), h('small', {}, j.text)),
       h('button', Object.assign({ type: 'button', class: i === 0 && first ? 'solid' : 'line small', 'aria-label': `${j.button}: ${j.title}` }, j.attrs), j.button))) : empty('happy', 'All done', 'Orders to deliver, empty offers and changes that failed show up here.'),
     jobs.length > JOBS_SHOWN ? h('p', { class: 'hint' }, `And ${jobs.length - JOBS_SHOWN} more, on Orders and Offers.`) : null);
-}
-
-// Offers priced away from where sales happen. Below the range leaves money behind, above it loses buyers.
-function opportunities() {
-  const list = state.offers.filter(o => o.listed).map(o => ({ o, p: priceOf(o) }))
-    .filter(x => x.p && (x.p.verdict === 'low' || x.p.verdict === 'high') && x.p.suggest)
-    .map(x => Object.assign(x, { gain: (x.p.suggest - x.o.livePrice) * Math.max(x.o.sold, 1) }))
-    .sort((a, b) => Math.abs(b.gain) - Math.abs(a.gain)).slice(0, 6);
-  const open = o => h('button', { type: 'button', class: 'line small', 'data-do': 'openOffer', 'data-offer': o.id }, 'Open');
-  return h('section', { class: 'sheet jobs' }, sheetHead('Price checks', h('span', {}, 'against this week’s sales')),
-    list.length ? list.map(({ o, p }) => h('div', { class: 'job', 'data-key': 'p' + o.id, 'data-id': o.id }, picture(o, 'thumb'),
-      h('div', { class: 'named' }, h('b', { title: o.title }, nameOf(o.title)), h('small', {}, `${p.verdict === 'low' ? 'Too low' : 'Too high'}: you ${fit(o.livePrice)}, sales ${fit(p.from)} to ${fit(p.to)}`),
-        belowCost(o, p.suggest) ? h('small', { class: 'fall' }, `${fit(p.suggest)} is below your cost`) : overBest(o, p.suggest) ? h('small', { class: 'over' }, `Your highest sale was ${fit(bestOf(o))}`) : null),
-      h('div', { class: 'acts' },
-        // One click from here would reprice a live offer, so Set asks once more before it sends.
-        belowCost(o, p.suggest) ? open(o)
-          : settingPrice === String(o.id)
-          ? [h('button', { type: 'button', class: 'go small', 'data-do': 'useSuggested', 'data-value': String(p.suggest) }, 'Send ' + fit(p.suggest)),
-             h('button', { type: 'button', class: 'line small', 'data-do': 'setNo' }, 'Cancel')]
-          : [h('button', { type: 'button', class: 'line small', 'data-do': 'setAsk', 'data-value': o.id }, 'Set ' + fit(p.suggest)), open(o)])))
-      : Object.keys(state.pricing || {}).length ? empty('happy', 'All prices are in range') : h('p', { class: 'hint' }, 'Waiting for market data.'));
-}
-
-function moversCard() {
-  const rows = ((state.insights && state.insights.market && state.insights.market.rows) || []).filter(r => !r.offer).slice(0, 6);
-  return h('section', { class: 'sheet jobs' }, sheetHead('Selling, not in your shop', h('span', {}, 'last 7 days')),
-    rows.length ? rows.map(r => h('div', { class: 'job', 'data-key': 'm' + r.key }, webPicture(r.picture),
-      h('div', { class: 'named' }, h('b', {}, r.name), h('small', {}, `${plural(r.drops, 'sale')}${r.soldAt ? ', typically $' + r.soldAt : ''}`)),
-      r.topLink ? h('button', { type: 'button', class: 'line small', 'data-do': 'openTop', 'data-url': r.topLink }, 'See offer') : null))
-      : h('p', { class: 'hint' }, 'Waiting for market data.'));
 }
 
 // ---------- customers ----------
@@ -1637,6 +1786,7 @@ function customersPage() {
 // ---------- finance ----------
 
 let financeShown = 'open';     // open: still has unassigned units
+let financeSettled = false;    // false until there was something to assign or a view was picked: then an empty To assign opens All
 let financePick = null;        // { kind: 'order' | 'person' | 'new', id }
 let financeFix = null;         // with a person picked: the order of theirs opened under its row to change
 const assignDraft = {};        // orderId -> { personId: units }
@@ -1693,12 +1843,15 @@ function rankedPeople(o) {
     const total = x.shares.reduce((a, s) => a + s.units, 0) || 1;
     for (const s of x.shares) score[s.person] = (score[s.person] || 0) + 100 * s.units / total / (1 + i / 4);
   });
+  const hands = o.offer ? [...new Set(deliverers(o.offer).map(m => m.person).filter(Boolean))] : [];
+  for (const id of hands) score[id] = (score[id] || 0) + 1000;   // the item's own members come before its history
   const ranked = list.map((p, i) => ({ p, i, s: (score[p.id] || 0) + (recent[p.id] || 0) / 1000 }))
     .sort((a, b) => b.s - a.s || a.i - b.i).map(r => r.p);
   let usual = null;
-  if (same.length >= 2 && ranked.length && score[ranked[0].id]) {
+  if (hands.length === 1 && ranked.length && ranked[0].id === hands[0]) usual = { id: hands[0], why: 'They deliver this item.' };
+  else if (same.length >= 2 && ranked.length && score[ranked[0].id]) {
     const got = same.filter(x => x.shares.some(s => s.person === ranked[0].id)).length;
-    if (got / same.length >= 0.6) usual = { id: ranked[0].id, got, of: same.length };
+    if (got / same.length >= 0.6) usual = { id: ranked[0].id, why: `They got ${got} of the last ${same.length} orders of this item.` };
   }
   return { ranked, usual };
 }
@@ -1770,8 +1923,10 @@ function personCard(p) {
   const on = financePick && financePick.kind === 'person' && financePick.id === p.id;
   return h('button', { type: 'button', class: on ? 'person on' : 'person', 'data-do': 'pickPerson', 'data-value': p.id, 'data-key': 'p' + p.id, 'aria-pressed': String(!!on) },
     avatar(p.name),
-    h('span', { class: 'named' }, h('b', {}, p.name), h('small', { title: `${fmtCount(b.units)} units` }, `Sold ${dollars(feesOn() ? soldBy(p.id) : b.earned)}`)),
-    h('span', { class: b.balance > 0.004 ? 'owed' : b.balance < -0.004 ? 'owed ahead' : 'owed clear' }, h('small', {}, b.balance > 0.004 ? 'You owe' : b.balance < -0.004 ? 'Paid ahead' : 'Settled'), h('b', {}, dollars(Math.abs(b.balance)))));
+    h('span', { class: 'named' }, h('b', { class: 'clip' }, p.name), h('small', {}, `Sold ${dollars(feesOn() ? soldBy(p.id) : b.earned)}`)),
+    b.balance > 0.004 ? h('span', { class: 'owed' }, h('span', { class: 'sr' }, 'You owe '), h('b', {}, dollars(b.balance)))
+      : b.balance < -0.004 ? h('span', { class: 'owed ahead' }, h('b', {}, dollars(-b.balance)), h('small', {}, 'Paid ahead'))
+        : h('span', { class: 'owed clear' }, h('small', {}, 'Settled')));
 }
 
 function sharesCell(o) {
@@ -1796,7 +1951,7 @@ function assignCell(o, picked) {
     partial ? l.shares.map(s => h('span', { class: 'pill' }, `${personName(s.person)} ${fmtUnits(s.units)}`)) : null,
     shown.map((p, i) => h('button', {
       type: 'button', class: usual && usual.id === p.id ? 'chip usual' : 'chip', 'data-do': 'quickAssign', 'data-order': o.id, 'data-person': p.id,
-      title: `Give ${what} to ${p.name} and save` + (usual && usual.id === p.id ? `. They got ${usual.got} of the last ${usual.of} orders of this item.` : ''),
+      title: `Give ${what} to ${p.name} and save` + (usual && usual.id === p.id ? '. ' + usual.why : ''),
       'data-key': 'g' + p.id,
     }, picked ? h('kbd', { 'aria-hidden': 'true' }, String(i + 1)) : null, partial ? `Rest to ${p.name}` : p.name)),
     rest.length ? h('select', { class: 'chip more', 'data-fin': 'giveOther', 'data-order': o.id, 'data-do': 'stay', 'aria-label': `Give ${what} to someone else`, 'data-key': 'more' },
@@ -1823,10 +1978,30 @@ function personColumn(p, pickOrder) {
       : h('p', { class: 'hint' }, 'Nothing assigned in the last 90 days.'));
 }
 
+// The panel beside Finance closes with its x, Esc, or a second click on the same row.
+let sideShut = false;   // To assign opens its first order by itself, but not after you closed the panel
+const sideClose = () => h('button', { type: 'button', class: 'x', 'data-do': 'closeSide', 'aria-label': 'Close', title: 'Close (Esc)' }, cross());
+
+function closeSide() {
+  if (tab === 'finance' && financeShown === 'team' && teamPick) {
+    teamPick = null;
+    draw();
+    return true;
+  }
+  if (tab !== 'finance' || !financePick) return false;
+  if (financePick.kind === 'person' && financeFix) financeFix = null;
+  else {
+    financePick = null;
+    sideShut = true;
+  }
+  draw();
+  return true;
+}
+
 function assignPanel(o) {
   return h('aside', { 'aria-label': 'Assign order' },
     h('div', { class: 'aside-body', 'data-key': 'a' + o.id },
-      h('div', { class: 'aside-head' }, orderPicture(o), h('div', {}, h('h2', {}, o.title), h('small', {}, `${o.buyer}, ${dayOf(o.placed)}`))),
+      h('div', { class: 'aside-head' }, orderPicture(o), h('div', {}, h('h2', {}, o.title), h('small', {}, `${o.buyer}, ${dayOf(o.placed)}`)), sideClose()),
       h('dl', { class: 'facts' },
         h('dt', {}, 'Units'), h('dd', {}, o.quantity),
         h('dt', {}, 'Order total'), h('dd', {}, o.total),
@@ -1941,7 +2116,7 @@ function personList(p) {
         const others = o.shares.filter(s => s.person !== p.id);
         return [h('tr', { 'data-key': id, 'data-do': 'fixFinOrder', 'data-order': id, tabindex: 0, class: open ? 'on' : null, 'aria-expanded': String(open) },
           h('td', { class: 'quiet' }, dayOf(Date.parse(o.placed))),
-          h('td', {}, h('div', { class: 'it' }, orderPicture(order), h('div', { class: 'named' }, titled(o.title)))),
+          h('td', {}, h('div', { class: 'it' }, orderPicture(order), h('div', { class: 'named' }, titled(o.title), h('small', { class: 'when' }, `${order.buyer}, ${dayOf(Date.parse(o.placed))}`)))),
           h('td', {}, h('div', { class: 'clip' }, order.buyer)),
           h('td', { class: 'n' }, theirs < o.quantity - UNIT_EPS ? `${fmtUnits(theirs)} of ${o.quantity}` : fmtUnits(theirs)),
           h('td', { class: 'n' }, dollars((feesOn() ? baseOf(o) : payOf(o)) * theirs / Math.max(1, o.quantity)), isEstimate(o) ? h('small', {}, 'estimate') : null),
@@ -2087,7 +2262,7 @@ function personPanel(p) {
   const renaming = finDraft.editName !== null;
   const cell = (label, value, cls) => h('div', { class: cls || null }, h('small', {}, label), h('b', {}, value));
   return h('aside', { 'aria-label': 'Person' }, h('div', { class: 'aside-body', 'data-key': 'pp' + p.id },
-    h('div', { class: 'aside-head' }, avatar(p.name, 'big'), h('div', {}, h('h2', {}, p.name), p.note ? h('small', {}, p.note) : null)),
+    h('div', { class: 'aside-head' }, avatar(p.name, 'big'), h('div', {}, h('h2', {}, p.name), p.note ? h('small', {}, p.note) : null), sideClose()),
     h('div', { class: 'balance' }, cell(feesOn() ? 'Earned after fees' : 'Earned', dollars(b.earned)), cell('Paid', dollars(b.paid)),
       cell(b.balance > 0.004 ? 'You owe' : b.balance < -0.004 ? 'Paid ahead' : 'Settled', dollars(Math.abs(b.balance)), b.balance > 0.004 ? 'due' : '')),
     settleSection(p),
@@ -2116,7 +2291,7 @@ function personPanel(p) {
 
 function newPersonPanel() {
   return h('aside', { 'aria-label': 'Add person' }, h('div', { class: 'aside-body' },
-    h('div', { class: 'aside-head' }, h('div', {}, h('h2', {}, 'Add person'), h('small', {}, 'Someone whose stock you sell'))),
+    h('div', { class: 'aside-head' }, h('div', {}, h('h2', {}, 'Add person'), h('small', {}, 'Someone whose stock you sell')), sideClose()),
     h('label', { class: 'field' }, 'Name', h('input', { 'data-fin': 'name', value: finDraft.name, autocomplete: 'off' })),
     h('label', { class: 'field' }, 'Note', h('input', { 'data-fin': 'note', value: finDraft.note, placeholder: 'Optional, like how you pay them', autocomplete: 'off' })),
     h('div', { class: 'acts' }, h('button', { type: 'button', class: 'solid', 'data-do': 'addPerson', disabled: state.finance.busy }, 'Add person')),
@@ -2165,8 +2340,9 @@ function feesView() {
 function financePage() {
   if (!state.hub) return needsServer('Finance', 'It keeps whose stock was sold and what you owe each person, the same on every PC.');
   if (!state.finance.ready) return empty('look', 'Reading the ledger', state.finance.note);
-  const list = financeOrders();
   const open = sales90().filter(o => leftOf(o) > UNIT_EPS).length;
+  if (!financeSettled) { financeShown = open ? 'open' : 'all'; financeSettled = open > 0; }
+  const list = financeOrders();
   // An order that got fully assigned leaves "To assign"; the panel moves to the row that took its place
   // (the next one), or closes when none are left.
   if (financeShown === 'open' && financePick && financePick.kind === 'order') {
@@ -2174,25 +2350,28 @@ function financePage() {
     if (at >= 0) financePick.at = at;
     else { const next = list[Math.min(financePick.at || 0, list.length - 1)]; financePick = next ? { kind: 'order', id: next.id, at: list.indexOf(next) } : null; }
   }
-  if (!financePick || (financePick.kind === 'person' && !people(true).some(p => p.id === financePick.id))) financePick = list[0] ? { kind: 'order', id: list[0].id } : null;
+  if (!financePick || (financePick.kind === 'person' && !people(true).some(p => p.id === financePick.id))) financePick = list[0] && financeShown === 'open' && !sideShut ? { kind: 'order', id: list[0].id } : null;
   if (financeShown === 'team' && !teamData()) financeShown = 'open';
   const byPerson = financeShown === 'people';
   const feeView = financeShown === 'fees', teamShown = financeShown === 'team';
   if ((feeView || teamShown) && financePick && financePick.kind === 'order') financePick = null;
+  if (teamPick && (!teamShown || financePick || !canGive() || !crew().some(m => m.id === teamPick.member))) teamPick = null;
   const pickOrder = financePick && financePick.kind === 'order' ? state.orders.find(o => o.id === financePick.id) : null;
   const pickPerson = financePick && financePick.kind === 'person' ? people(true).find(p => p.id === financePick.id) : null;
   const adding = !!(financePick && financePick.kind === 'new');
   const owed = (ledger().summary || []).reduce((a, s) => a + Math.max(0, s.balance), 0);
   // Per person with nothing picked gives the columns the whole width instead of an empty panel.
-  const side = pickPerson ? personPanel(pickPerson) : adding ? newPersonPanel() : pickOrder ? assignPanel(pickOrder) : null;
+  const side = pickPerson ? personPanel(pickPerson) : adding ? newPersonPanel() : pickOrder ? assignPanel(pickOrder) : teamPick ? itemsPanel() : null;
   return [
-    // The people wrap in even rows however many there are; the total and the buttons keep their own column.
-    h('div', { class: 'people' },
-      h('div', { class: 'owed-all' }, h('small', {}, 'You owe in total'), h('b', {}, dollars(owed))),
-      h('div', { class: 'cards' }, people(false).map(personCard)),
-      h('div', { class: 'end' },
+    h('div', { class: 'fin' },
+    // Whom you owe stays in sight on the left, the biggest debt first; the orders have the whole height beside it.
+    h('section', { class: 'people', 'aria-label': 'People you share with' },
+      h('div', { class: 'owed-all' }, h('small', {}, 'You owe'), h('b', {}, dollars(owed))),
+      h('div', { class: 'acts' },
         h('button', { type: 'button', class: 'line small', 'data-do': 'newPerson', 'data-key': 'add', 'aria-pressed': String(adding) }, plus(), 'Add person'),
-        h('button', { type: 'button', class: 'line small', 'data-do': 'exportAll' }, 'Export everyone'))),
+        h('button', { type: 'button', class: 'line small', 'data-do': 'exportAll', 'aria-label': 'Export everyone' }, 'Export')),
+      h('div', { class: 'scroll cards' }, people(false).map((p, i) => [p, balanceOf(p.id).balance, i]).sort((x, y) => y[1] - x[1] || x[2] - y[2]).map(([p]) => personCard(p)))),
+    h('div', { class: 'fin-main' },
     h('div', { class: 'bar' }, segment('Show orders', [['open', `To assign ${open}`], ['people', 'Per person'], ['all', 'All, 90 days'], ['fees', 'Fees']].concat(teamData() ? [['team', 'Team']] : []), pickPerson ? null : financeShown, 'financeShown'),
       byPerson && !pickPerson && !pickOrder ? h('span', { class: 'quiet' }, 'Click an order to change whose units it is.')
         : financeShown === 'open' && !pickPerson && list.length ? h('span', { class: 'quiet' }, 'Keys 1 to 5 give the picked order to that person.') : null),
@@ -2207,101 +2386,145 @@ function financePage() {
             'data-key': o.id, 'data-do': 'pickFinOrder', 'data-order': o.id, tabindex: 0,
             class: pickOrder && o.id === pickOrder.id ? 'on' : null,
           },
-            h('td', { class: 'quiet' }, dayOf(o.placed)), h('td', {}, h('div', { class: 'it' }, orderPicture(o), h('div', { class: 'named' }, titled(o.title)))), h('td', {}, h('div', { class: 'clip' }, o.buyer)),
+            h('td', { class: 'quiet' }, dayOf(o.placed)), h('td', {}, h('div', { class: 'it' }, orderPicture(o), h('div', { class: 'named' }, titled(o.title), h('small', { class: 'when' }, `${o.buyer}, ${dayOf(o.placed)}`)))), h('td', {}, h('div', { class: 'clip' }, o.buyer)),
             h('td', { class: 'n' }, o.quantity), totalCell(o), h('td', {}, financeShown === 'open' ? assignCell(o, pickOrder && o.id === pickOrder.id) : sharesCell(o)))))))
           : financeShown === 'open' ? empty('happy', 'All assigned', 'Every order of the last 90 days has its people.') : empty('look', 'No orders here')),
-      side)];
+      side)))];
 }
 
 // ---------- opportunities ----------
-// The shops your server reads every hour, and what their stock falls say: items worth adding, prices worth
-// moving. The server works it out; a price click goes through the same path as a price typed on Offers.
+// The shops your server reads every hour, and what their stock falls say, joined with what your accounts hold.
+// Sell now: you hold it and nobody can buy it from you. Worth farming: it sells well and you hold none.
 
-const OPP_ACTIONS = { add: ['Add', 'up'], raise: ['Raise', 'up'], lower: ['Lower', 'note'], keep: ['Keep', ''] };
-let oppShown = 'todo';      // todo | add | raise | lower | all | shops
+let oppShown = 'sell';      // sell | farm | drafts | market | shops
+let oppAll = false;         // the list past its first rows
 let oppName = '';           // the username or link being typed on the Shops view
 let oppRemoving = null;     // the shop whose Remove waits for its second click
 let oppOpen = null;         // the starred shop whose sales list is open
-let oppSending = null;      // the offer whose suggested price was just clicked, until its row settles
 let oppForm = null;         // the new offer being filled in, copied once from the window's draft
+const OPP_ROWS = 40;
 
 const rivalsData = () => (state.rivals && state.rivals.data) || null;
 const eachText = v => v === null || v === undefined ? '' : '$' + (v >= 0.1 ? v.toFixed(2) : String(+v.toPrecision(2)));
 const offerPriceText = v => '$' + (v >= 0.01 ? v.toFixed(2) : String(+v.toFixed(5)));
-const oppCount = () => { const d = rivalsData(); return d ? d.items.filter(i => i.action && i.action !== 'keep').length : null; };
+const plainName = name => String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
-function oppRows(data) {
-  const all = data.items;
-  if (oppShown === 'all') return all;
-  if (oppShown === 'todo') return all.filter(i => i.action && i.action !== 'keep');
-  return all.filter(i => i.action === oppShown);
+// What one would go for: a little under what it sold at, and never over the cheapest watched shop. One odd sale
+// can sit at ten times the going price.
+const goesFor = i => Math.min(i.soldEach * 0.9, i.low === null ? Infinity : i.low);
+
+function oppSell() {
+  const d = stockData(), data = rivalsData();
+  if (!d || !data) return [];
+  const sold = {}, week = 7 / Math.max(1, data.days);
+  for (const i of data.items) if (i.units && i.soldEach) sold[plainName(i.name)] = i;
+  return stockJoined(d).filter(i => notListed(i) && !i.coins && sold[plainName(i.title)]).map(i => {
+    const idea = sold[plainName(i.title)], units = Math.round(idea.units * week), each = goesFor(idea);
+    return { i, idea, key: i.key, name: i.title, held: i.total, units, each, week: Math.min(units, i.total) * each };
+  }).sort((a, b) => b.week - a.week);
 }
 
-function oppSuggest(item) {
-  if (!item.suggest) return h('span', { class: 'quiet' }, item.action === 'keep' ? 'Fine as it is' : '');
-  const per = item.ours && item.ours.size > 1 ? h('small', { class: 'per' }, `for ${item.ours.size}`) : null;
-  return h('span', { title: `${eachText(item.suggestEach)} each` }, offerPriceText(item.suggest), per);
+function oppFarm() {
+  const data = rivalsData(), d = stockData();
+  if (!data) return [];
+  const week = 7 / Math.max(1, data.days);
+  const held = new Set(d ? stockItems(d).filter(i => i.total > 0).map(i => plainName(i.title)) : []);
+  // A key without a dash is a whole category ("Bundles", "Other"), not something to go and find.
+  return data.items.filter(i => i.action === 'add' && /^\d+-/.test(i.key) && i.soldEach && !held.has(plainName(i.name)))
+    .map(i => ({ idea: i, key: i.key, name: i.name, units: Math.round(i.units * week), each: goesFor(i), low: i.low, shops: i.shops }))
+    .filter(x => x.units > 1).sort((a, b) => b.units * b.each - a.units * a.each);
 }
+// The number on the tab: with inventories, what you could list today; without them, what the shops sell and you don't.
+const oppCount = () => !rivalsData() ? null : stockData() ? oppSell().length : oppFarm().length;
 
-function oppButton(item) {
-  if (item.action === 'add') {
-    if (oppForm && oppForm.key === item.key) return h('span', { class: 'quiet' }, 'Filling in');
-    return h('button', { type: 'button', class: 'line small', 'data-do': 'oppDraft', 'data-key': item.key, 'data-name': item.name || '', 'data-kind': item.kind || '', 'data-price': String(item.suggest || '') }, 'Add offer');
-  }
-  if (!item.suggest || !item.ours) return null;
-  const offer = state.offers.find(o => o.id === item.ours.offer);
-  if (!offer) return h('span', { class: 'quiet' }, 'Offer not loaded');
-  if (offer.checking || offer.pendingPrice || (oppSending === offer.id && Math.abs(offer.livePrice - item.suggest) > 1e-6 && !offer.note))
-    return h('span', { class: 'quiet' }, 'Sending');
-  if (offer.unsaved) return h('button', { type: 'button', class: 'line small', 'data-do': 'openOffer', 'data-offer': offer.id, title: offer.unsaved }, 'Not saved, open');
-  if (Math.abs(offer.livePrice - item.suggest) < 1e-6) return h('span', { class: 'pill up' }, 'Done');
-  return h('button', { type: 'button', class: 'line small', 'data-do': 'oppPrice', 'data-offer': offer.id, 'data-price': String(item.suggest) }, `Set ${offerPriceText(item.suggest)}`);
-}
+const SELL_COLS = { item: [x => x.name, 'text'], held: [x => x.held], sold: [x => x.units], price: [x => x.each], week: [x => x.week] };
+const FARM_COLS = { item: [x => x.name, 'text'], sold: [x => x.units], price: [x => x.each], shops: [x => x.shops || null] };
 
-function oppYours(item) {
-  const o = item.ours;
-  if (!o) return h('span', { class: 'quiet' }, 'None');
-  const state_ = o.state === 'Active' ? '' : `, ${o.state.toLowerCase()}`;
-  return h('button', { type: 'button', class: 'seller', 'data-do': 'openOffer', 'data-offer': o.offer, title: o.title },
-    h('span', {}, eachText(o.each)), h('small', {}, (o.size > 1 ? `${offerPriceText(o.price)} for ${o.size}` : 'each') + state_));
-}
-
-// Each column sorts by the number it shows: Sold by units, You per item, Suggested by the offer's price.
-const OPP_COLS = {
-  item: [i => i.name || i.key, 'text'],
-  sold: [i => i.units || null],
-  at: [i => i.soldEach || null],
-  low: [i => i.low],
-  yours: [i => i.ours ? i.ours.each : null],
-  suggest: [i => i.suggest || null],
-};
-
-function oppTable(data) {
-  const rows = oppRows(data);
-  const blank = !data.passes ? empty('look', 'The first hourly read is running', 'Sales show after two reads of the same shop.')
-    : oppShown === 'todo' ? empty('happy', 'Nothing to change right now') : empty('sleep', 'No items here');
+// One list of ideas. `cells` draws a row's numbers; the new-offer form opens right under the row it belongs to.
+function oppTable(table, cols, heads, rows, cells, formOf, line, blank) {
+  const all = sortRows(table, rows, cols), list = oppAll ? all : all.slice(0, OPP_ROWS);
+  const at = oppForm ? all.find(x => formOf(x)) : null;
+  if (at && !list.includes(at)) list.push(at);
   return h('section', { class: 'sheet items opp' },
-    sheetHead('What to add and what to reprice', ask('opp', 'ideas'), h('span', {}, `Last ${plural(Math.max(1, data.days), 'day')}, prices for one item`)),
-    askNote('opp', `Your server reads ${plural(data.sellers.filter(s => !s.removed).length, 'shop')} you watch. When a shop’s stock falls, that counts as a sale. Add: selling there, not in your shop. Raise: you are far under the cheapest shop. Lower: they sell, you don’t, and you cost more. Cheapest also says how many shops list the item.`),
-    rows.length ? h('table', {},
-      h('colgroup', {}, ['act', 'item', 'sold', 'at', 'low', 'yours', 'suggest', 'go'].map(c => h('col', { class: 'o-' + c }))),
-      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Idea'), sortHead('opp', OPP_COLS, 'item', 'Item'),
-        [['sold', 'Sold'], ['at', 'Sold at'], ['low', 'Cheapest'], ['yours', 'You'], ['suggest', 'Suggested']]
-          .map(([col, t]) => sortHead('opp', OPP_COLS, col, t, { class: 'n' })),
+    h('p', { class: 'list-line' }, line),
+    list.length ? h('table', { class: 'lined' },
+      h('colgroup', {}, ['item', ...heads.map(x => x[0]), 'go'].map(c => h('col', { class: 'o-' + c }))),
+      h('thead', {}, h('tr', {}, sortHead(table, cols, 'item', 'Item'), heads.map(([col, t]) => sortHead(table, cols, col, t, { class: 'n' })),
         h('th', { scope: 'col' }, h('span', { class: 'sr' }, 'Action')))),
-      h('tbody', {}, sortRows('opp', rows, OPP_COLS).map(i => {
-        const [word, tone] = OPP_ACTIONS[i.action] || ['', ''];
-        return h('tr', { 'data-key': i.key },
-          h('td', {}, word ? h('span', { class: ('pill ' + tone).trim() }, word) : null),
-          h('td', {}, h('div', { class: 'it' }, webPicture(i.picture), h('div', { class: 'named' }, h('b', {}, i.name || i.key), i.kind ? h('small', {}, i.kind) : null))),
-          h('td', { class: 'n' }, i.units ? h('span', {}, i.units.toLocaleString('en-US'), h('small', {}, `${dollars(i.usd)}${i.mineUnits ? `, you ${i.mineUnits.toLocaleString('en-US')}` : ''}`))
-            : h('span', { class: 'quiet' }, 'None seen', i.mineUnits ? h('small', {}, `you ${i.mineUnits.toLocaleString('en-US')}`) : null)),
-          h('td', { class: 'n' }, i.soldEach ? eachText(i.soldEach) : h('span', { class: 'quiet' }, '-')),
-          h('td', { class: 'n' }, i.low !== null ? h('span', {}, eachText(i.low), h('small', {}, plural(i.shops, 'shop'))) : h('span', { class: 'quiet' }, 'Nobody')),
-          h('td', { class: 'n' }, oppYours(i)),
-          h('td', { class: 'n' }, oppSuggest(i)),
-          h('td', { class: 'n' }, oppButton(i)));
-      }))) : blank);
+      h('tbody', {}, list.flatMap(x => [h('tr', { 'data-key': x.key }, cells(x)),
+        x === at ? h('tr', { class: 'inner-row', 'data-key': 'new:' + x.key }, h('td', { colspan: heads.length + 2 }, oppNew(oppForm, true))) : null].filter(Boolean)))) : blank,
+    all.length > list.length ? h('button', { type: 'button', class: 'line more', 'data-do': 'oppAll' }, `Show ${all.length - list.length} more`) : null);
+}
+
+const oppDrafts = () => (state.rivals && state.rivals.drafts) || [];
+const drafted = key => oppDrafts().some(x => x.key === key);
+const closedOffer = i => i.closed.find(o => state.offers.some(x => x.id === o.offerId));
+
+// Sell now's two ways out: onto the list for later, or the form right away.
+function sellAction(x, filling) {
+  if (filling || ((state.stock || {}).made || []).includes(x.key)) return stockAction(x.i, state.stock || {}, filling);
+  const closed = closedOffer(x.i), on = drafted(x.key);
+  return h('div', { class: 'opp-acts' },
+    h('button', on ? { type: 'button', class: 'link', 'data-do': 'draftRemove', 'data-key': x.key, title: 'Click to take it off the list', 'aria-label': `Take ${x.name} off the list` }
+      : { type: 'button', class: 'line small', 'data-do': 'draftAdd', 'data-key': x.key, 'data-name': x.name, 'data-offer': closed ? closed.offerId : '', 'aria-label': `Add ${x.name} to the list` }, on ? 'On the list' : 'Add to list'),
+    on ? null : closed ? h('button', { type: 'button', class: 'link', 'data-do': 'openOffer', 'data-offer': closed.offerId }, 'Reopen')
+      : h('button', { type: 'button', class: 'link', 'data-do': 'stockDraft', 'data-name': x.name, 'data-quantity': String(x.i.free || x.held), 'aria-label': `Fill in an offer for ${x.name}` }, 'Fill in'));
+}
+
+const DRAFT_COLS = { item: [x => x.name, 'text'], held: [x => x.held], price: [x => x.each], added: [x => x.d.added] };
+function oppDraftRows() {
+  const d = stockData(), byKey = {};
+  if (d) for (const i of stockJoined(d)) byKey[i.key] = i;
+  const sells = Object.fromEntries(oppSell().map(x => [x.key, x]));
+  return oppDrafts().map(x => ({ d: x, key: x.key, name: x.name, i: byKey[x.key] || null, idea: (sells[x.key] || {}).idea || null, held: byKey[x.key] ? byKey[x.key].total : null, each: (sells[x.key] || {}).each || null }));
+}
+
+function oppDraftTable() {
+  const st = state.stock || {}, rows = oppDraftRows(), mine = x => oppForm.tab === 'stock' && oppForm.held === x.name;
+  return oppTable('oppDrafts', DRAFT_COLS, [['held', 'You hold'], ['price', 'Goes for'], ['added', 'Added']], rows, x => {
+    const live = x.i && x.i.live.length > 0, filling = !!oppForm && mine(x), said = st.noteFor === 'item:' + x.name && st.note;
+    return [h('td', {}, h('div', { class: 'it' }, x.idea && x.idea.picture ? webPicture(x.idea.picture) : itemPicture(x.name), h('div', { class: 'named' }, h('b', { title: x.name }, x.name),
+        x.d.note ? h('small', { class: 'over', title: x.d.note }, x.d.note) : h('small', {}, live ? 'Already on sale' : x.i && x.i.closed.length ? 'Reopens your closed offer' : 'New offer')))),
+      h('td', { class: 'n' }, x.held === null ? '-' : x.held.toLocaleString('en-US')),
+      h('td', { class: 'n' }, x.each ? eachText(x.each) : '-'),
+      h('td', { class: 'n quiet' }, stockAgo(x.d.added)),
+      h('td', { class: 'n' }, h('div', { class: 'opp-acts' }, live || !x.i ? null : stockAction(x.i, st, filling),
+        filling ? null : h('button', { type: 'button', class: 'link', 'data-do': 'draftRemove', 'data-key': x.key, 'aria-label': `Remove ${x.name} from the list` }, 'Remove')),
+        said ? h('div', { class: 'stock-note', role: 'status' }, said) : null)];
+  }, mine, 'Saved to list later. Prices, stock and pictures are read again when an offer goes up.',
+  empty('sleep', 'Nothing saved yet', 'Press Add to list on Sell now, and the items wait here until they are checked and listed.'));
+}
+
+const oppItem = (pic, name, note) => h('td', {}, h('div', { class: 'it' }, pic, h('div', { class: 'named' }, h('b', { title: name }, name), note ? h('small', { title: note }, note) : null)));
+
+function oppSellTable() {
+  const st = state.stock || {}, rows = oppSell(), sum = rows.reduce((n, x) => n + x.week, 0);
+  const mine = x => oppForm.tab === 'stock' ? oppForm.held === x.name : oppForm.key === x.idea.key;
+  return oppTable('oppSell', SELL_COLS, [['held', 'You hold'], ['sold', 'Others sell a\u00a0week'], ['price', 'Goes for'], ['week', 'You\u2019d make a\u00a0week']], rows, x => {
+    const note = st.noteFor === 'item:' + x.name && st.note, filling = !!oppForm && mine(x);
+    return [oppItem(x.idea.picture ? webPicture(x.idea.picture) : itemPicture(x.name), x.name, x.i.closed.length ? 'Your offer is closed' : x.idea.kind),
+      h('td', { class: 'n' }, x.held.toLocaleString('en-US')),
+      h('td', { class: 'n' }, x.units.toLocaleString('en-US')),
+      h('td', { class: 'n' }, eachText(x.each)),
+      h('td', { class: 'n' }, h('b', {}, dollars(x.week))),
+      h('td', { class: 'n' }, sellAction(x, filling), note ? h('div', { class: 'stock-note', role: 'status' }, note) : null)];
+  }, mine,
+  ['You hold these and buyers can’t get them from you. All of it together: ', h('b', {}, `about ${dollars(sum)} a week`), ' before Eldorado’s fee.'],
+  empty('happy', 'Everything that sells is listed', 'Items you hold that other shops sell show up here.'));
+}
+
+function oppFarmTable(data) {
+  const inventories = !!stockData();
+  const blank = data.passes ? empty('sleep', 'Nothing to go after right now') : empty('look', 'The first hourly read is running', 'Sales show after two reads of the same shop.');
+  return oppTable('oppFarm', FARM_COLS, [['sold', 'Others sell a\u00a0week'], ['price', 'Goes for'], ['shops', 'Shops with it']], oppFarm(), x => [
+    oppItem(webPicture(x.idea.picture), x.name, x.idea.kind),
+    h('td', { class: 'n' }, x.units.toLocaleString('en-US')),
+    h('td', { class: 'n' }, eachText(x.each)),
+    h('td', { class: 'n' }, x.shops || h('span', { class: 'quiet' }, 'None now')),
+    h('td', { class: 'n' }, oppForm && oppForm.key === x.key ? h('span', { class: 'quiet' }, 'Filling in')
+      : h('button', { type: 'button', class: 'link', 'data-do': 'oppDraft', 'data-key': x.key, 'data-name': x.name || '', 'data-kind': x.idea.kind || '', 'data-price': String(fit(x.each)), 'aria-label': `Add an offer for ${x.name}` }, 'Add offer'))],
+  x => oppForm.tab !== 'stock' && oppForm.key === x.key,
+  inventories ? 'These sell well in the shops you watch and none of your accounts hold one. Best earners first.' : 'These sell in the shops you watch and you don’t list them. Best earners first.', blank);
 }
 
 const SHOP_SOLD_COLS = {
@@ -2431,7 +2654,7 @@ function oppNew(f, inRow) {
     h('p', { class: 'hint' }, f.from ? `Copied from your offer “${f.from}”, with the item changed. ` : '',
       `Delivery ${DELIVERY_LABELS[f.delivery] || f.delivery}, as on your other offers.`),
     h('div', { class: 'acts' },
-      h('button', { type: 'button', class: 'solid', 'data-do': inRow ? 'stockCreate' : 'oppCreate', disabled: busy, 'aria-disabled': waits ? 'true' : null }, busy ? 'Creating' : 'Create offer on Eldorado'),
+      h('button', { type: 'button', class: 'solid', 'data-do': f.tab === 'stock' ? 'stockCreate' : 'oppCreate', disabled: busy, 'aria-disabled': waits ? 'true' : null }, busy ? 'Creating' : 'Create offer on Eldorado'),
       h('button', { type: 'button', class: 'line', 'data-do': 'oppCancel', disabled: busy }, 'Cancel'),
       said ? h('span', { class: busy ? 'opp-wait quiet' : 'opp-wait', role: 'status' }, said) : null));
 }
@@ -2449,23 +2672,29 @@ function createOffer(type) {
 
 function rivalsPage() {
   const r = state.rivals;
-  if (!state.hub) return needsServer('Ideas', 'It reads the shops you watch every hour and says what to add and what to reprice.');
+  const market = state.insights && state.insights.market;
+  // The public market needs no server; the shops you watch do.
+  const open = market ? marketCard(market) : empty('look', 'Reading the market');
+  if (!state.hub) return h('div', { class: 'scroll page-body' }, open, h('section', { class: 'sheet' }, needsServer('More ideas', 'It reads the shops you watch every hour and says which items sell there.')));
   syncOppForm();
   const data = rivalsData();
-  if (!data) return empty('look', 'Reading the shops you watch', r && r.note);
+  if (!data) return h('div', { class: 'scroll page-body' }, h('section', { class: 'sheet' }, empty('look', 'Reading the shops you watch', r && r.note)), open);
   const shops = data.sellers.filter(s => !s.removed);
-  const count = a => data.items.filter(i => i.action === a).length;
-  const note = r.noteTab !== 'stock' && r.note || data.problem;
+  const inventories = !!stockData(), waiting = !inventories && stockOn();
+  const shown = (oppShown === 'sell' || oppShown === 'drafts') && !inventories && !waiting ? 'farm' : oppShown;
+  const note = !oppForm && r.note || data.problem;
+  const aside = shown === 'shops' || shown === 'market';
   return [
     h('div', { class: 'bar' },
-      oppShown === 'shops' ? h('button', { type: 'button', class: 'line', 'data-do': 'oppView', 'data-value': 'todo' }, 'Back to ideas')
-        : segment('Show', [['todo', `To do ${oppCount()}`], ['add', `Add ${count('add')}`], ['raise', `Raise ${count('raise')}`], ['lower', `Lower ${count('lower')}`], ['all', 'Everything']], oppShown, 'oppShown'),
+      aside ? h('button', { type: 'button', class: 'line', 'data-do': 'oppView', 'data-value': 'sell' }, 'Back to ideas')
+        : inventories || waiting ? segment('Show', [['sell', inventories ? `Sell now ${oppSell().length}` : 'Sell now'], ['farm', `Worth farming ${oppFarm().length}`], ['drafts', `To list ${oppDrafts().length}`]], shown, 'oppView') : null,
       h('div', { class: 'end' }, h('span', { class: 'quiet' }, data.checked ? `Read ${ago(Date.parse(data.checked))} ago${data.running ? ', reading now' : ''}` : 'First read running'),
-        oppShown === 'shops' ? null : h('button', { type: 'button', class: 'line', 'data-do': 'oppView', 'data-value': 'shops' }, `Shops you watch, ${shops.length}`))),
+        shown === 'market' ? null : h('button', { type: 'button', class: 'line', 'data-do': 'oppView', 'data-value': 'market' }, 'Whole market'),
+        shown === 'shops' ? null : h('button', { type: 'button', class: 'line', 'data-do': 'oppView', 'data-value': 'shops' }, `Shops you watch, ${shops.length}`))),
     h('div', { class: 'scroll page-body' },
       note ? h('p', { class: 'insight', role: 'status' }, note) : null,
-      oppForm && oppForm.tab !== 'stock' && oppShown !== 'shops' ? oppNew(oppForm) : null,
-      oppShown === 'shops' ? oppShops(data) : oppTable(data))];
+      shown === 'shops' ? oppShops(data) : shown === 'market' ? open : shown === 'farm' ? oppFarmTable(data) : shown === 'drafts' ? oppDraftTable()
+        : waiting ? h('section', { class: 'sheet' }, empty('look', 'Reading your inventories')) : oppSellTable())];
 }
 
 // ---------- drawing ----------
@@ -2516,34 +2745,38 @@ function stockItems(d) {
   }).sort((a, b) => b.total - a.total);
 }
 
-function stockPage() {
-  const st = state.stock || {};
-  if (st.off) return empty('look', 'Stock needs inventory files on your server', 'docs/stock.md in the project says how to set them up.');
-  const d = stockData();
-  if (!d) return empty('look', 'Reading your inventories');
-  const accounts = d.accounts.map(a => a.label);
-  if (stockAcct !== 'All' && !accounts.includes(stockAcct)) stockAcct = 'All';
+// Each item with its offers split into the ones on sale and the closed ones, which can be reopened.
+function stockJoined(d) {
   const byId = {};
   for (const r of d.offers) byId[r.offerId] = r;
-  // Each item with its offers split into the ones on sale and the closed ones, which can be reopened.
-  const items = stockItems(d).map(i => {
+  return stockItems(d).map(i => {
     const offers = i.offers.map(id => byId[id]).filter(Boolean);
     return Object.assign({}, i, { live: offers.filter(o => o.state !== 'Closed'), closed: offers.filter(o => o.state === 'Closed') });
   });
-  const unlisted = items.filter(i => !i.live.length && i.total > 0);
+}
+const notListed = i => !i.live.length && i.total > 0;
+
+function stockPage() {
+  const st = state.stock || {};
+  if (st.off) return [shopBar(null), empty('look', 'Stock needs inventory files on your server', 'docs/stock.md in the project says how to set them up.')];
+  const d = stockData();
+  if (!d) return [shopBar(null), empty('look', 'Reading your inventories')];
+  const accounts = d.accounts.map(a => a.label);
+  if (stockAcct !== 'All' && !accounts.includes(stockAcct)) stockAcct = 'All';
+  const items = stockJoined(d);
+  const unlisted = items.filter(notListed);
   const shown = stockShown === 'unlisted' ? unlisted : items.filter(i => i.live.length || i.total > 0);
   const low = stockLow(d, items);
   const inHead = accounts.length <= STOCK_ACCT_COLS && ['items', 'unlisted', 'low'].includes(stockShown);
   const lists = ['items', 'unlisted', 'low'].includes(stockShown);
   return [
-    h('div', { class: 'bar' },
-      segment('Show', [['items', 'All items'], ['low', `Running low ${low.filter(x => x.short).length}`], ['unlisted', `Not listed ${unlisted.length}`], ['fix', `Needs fixing ${stockOverCount()}`], ['report', 'Gained and lost']], stockShown, 'stockShown'),
+    shopBar([
       lists ? searchBox({ 'data-stock-find': '1', type: 'search', value: stockFind, placeholder: 'Find an item', title: 'Ctrl+F', 'aria-label': 'Find an item' }) : null,
       lists && stockShown !== 'low' && accounts.length > 1 ? choice({ 'data-stock-acct': '1', 'aria-label': 'Account' }, [['All', 'All accounts'], ...accounts.map(a => [a, `Held by ${a}`])], stockAcct) : null,
       h('div', { class: 'end' },
         // The item table says each inventory's age over its own column.
         inHead ? null : h('span', { class: 'quiet' }, 'Read ', d.accounts.map((a, i) => [i ? ', ' : '', h('span', { class: stockStale(a) ? 'fall' : null }, `${a.label} ${stockAgo(a.updated)}`)])),
-        h('button', { type: 'button', class: 'line', 'data-do': 'stockRead', title: 'Ask your server for the newest inventory now' }, 'Read again'))),
+        h('button', { type: 'button', class: 'line', 'data-do': 'stockRead', title: 'Ask your server for the newest inventory now' }, 'Read again'))]),
     h('div', { class: 'scroll page-body stock' },
       stockShown === 'report' ? stockReport(st) : stockShown === 'low' ? stockLowTable(low, d.accounts) : stockShown === 'fix' ? stockFix(d, accounts) : stockTable(d, shown, accounts))];
 }
@@ -2619,11 +2852,12 @@ const lowCols = accounts => Object.assign({
 }, ...accounts.map(a => ({ ['acct:' + a.label]: [x => (x.each && x.each[a.label]) || null] })));
 
 // Your offers that sell, with what is left on the offer and in your accounts. `short` = one of the two runs out soon.
-function stockLow(d, items) {
+const stockLow = (d, items) => stockRead(d, items).filter(x => x.o.sold >= LOW_ORDERS && x.o.soldUnits > 0 && (x.short || lowKept.has(x.o.id))).sort((a, b) => b.o.soldUnits - a.o.soldUnits);
+function stockRead(d, items) {
   const read = {}, itemOf = {};
   for (const r of d.offers) read[r.offerId] = r;
   for (const i of items) for (const id of i.offers) itemOf[id] = i;
-  return state.offers.filter(o => o.sold >= LOW_ORDERS && o.soldUnits > 0).map(o => {
+  return state.offers.map(o => {
     const r = read[o.id], i = itemOf[o.id], perDay = o.soldUnits / 30;
     const fill = r && r.matched && r.real !== null ? r.real : null;   // packs of this offer you could hand over
     const offerDays = (o.stockLive || 0) / perDay, heldDays = fill === null || r.unlimited ? null : fill / perDay;
@@ -2631,10 +2865,11 @@ function stockLow(d, items) {
     // Per account in the same unit as You hold: items, or this offer's packs for coins.
     const each = !i ? null : !i.coins ? i.held : Object.fromEntries(Object.entries(i.held).map(([a, n]) => [a, Math.floor(n / Math.max(1, r ? r.pack : 1))]));
     return { o, r, each, fill, held: i && !i.coins ? i.total : fill, offerDays, heldDays, offerLow, heldLow, short: offerLow || heldLow };
-  }).filter(x => x.short || lowKept.has(x.o.id)).sort((a, b) => b.o.soldUnits - a.o.soldUnits);
+  });
 }
 
 const lowDays = n => n < 1 ? 'less than a day' : plural(Math.round(n), 'day');
+const lowShort = n => n < 1 ? '<1 day' : plural(Math.round(n), 'day');
 
 // An account's column: its name to sort by, and how old its inventory is.
 function stockAcctHead(table, sorts, a) {
@@ -2647,10 +2882,10 @@ function stockLowTable(low, accounts) {
   const cols = lowCols(accounts), apart = accounts.length <= STOCK_ACCT_COLS;
   const word = stockFind.trim().toLowerCase();
   const list = sortRows('stockLow', low.filter(x => !word || x.o.title.toLowerCase().includes(word)), cols);
-  const head = (col, label) => sortHead('stockLow', cols, col, label, { class: col === 'item' ? null : 'n' });
+  const head = (col, label) => sortHead('stockLow', cols, col, label, { class: col === 'item' ? null : col === 'listed' || col === 'price' ? 'mid' : 'n' });
   return h('section', { class: 'sheet items stock-items stock-low' },
     h('p', { class: 'list-line' }, `What sells and lasts less than ${LOW_DAYS} days at the pace of the last 30. Change Listed right here.`),
-    list.length ? h('table', {},
+    list.length ? h('table', { class: 'lined' },
       h('colgroup', {}, ['item', 'sold', 'held', ...(apart ? accounts.map(() => 'acct') : ['who']), 'listed', 'price'].map(c => h('col', { class: 'l-' + c }))),
       h('thead', {}, h('tr', {}, head('item', 'Item'), head('sold', 'Sold 30\u00a0d'),
         head('held', 'You hold'), apart ? accounts.map(a => stockAcctHead('stockLow', cols, a)) : h('th', { scope: 'col', class: 'who' }, 'Who has it'), head('listed', 'Listed'), head('price', 'Price'))),
@@ -2667,21 +2902,24 @@ function stockLowRow(x, columns) {
   const why = [x.offerLow ? closed ? 'Closed' : o.stockLive ? `Offer lasts ${lowDays(x.offerDays)}` : 'Offer is empty' : null,
     o.stateText === 'Paused' ? 'Paused' : null,
     x.heldLow ? x.fill ? `You hold ${lowDays(x.heldDays)} of sales` : 'You hold none' : null].filter(Boolean);
+  // The same on one line: what is listed, then what you hold.
+  const brief = [o.stateText === 'Paused' ? 'Paused' : x.offerLow ? closed ? 'Closed' : o.stockLive ? `Listed ${lowShort(x.offerDays)}` : 'Offer is empty' : null,
+    x.heldLow ? x.fill ? `held ${lowShort(x.heldDays)}` : 'none held' : null].filter(Boolean).map((t, i) => i ? t : t[0].toUpperCase() + t.slice(1));
   return h('tr', { 'data-key': 'low:' + o.id, 'data-id': o.id, class: o.unsaved ? 'unsaved' : null },
     h('td', {}, h('button', { type: 'button', class: 'it stock-name', 'data-do': 'openOffer', 'data-offer': o.id, title: o.title }, picture(o, 'thumb'),
-      h('span', { class: 'low-name' }, h('b', { title: o.title }, nameOf(o.title)), h('small', {}, why.join('. ') || 'Enough for now')))),
+      h('span', { class: 'low-name' }, h('b', { title: o.title }, nameOf(o.title)), h('small', { title: why.join('. ') || null }, brief.join(', ') || 'Enough for now')))),
     h('td', { class: 'n' }, h('b', {}, n(o.soldUnits)), h('span', { class: 'sub' }, plural(o.sold, 'order'))),
     h('td', { class: 'n' + (x.heldLow ? ' bad' : '') }, x.held === null || x.held === undefined ? h('span', { class: 'quiet', title: 'No inventory item is tied to this offer. See Needs fixing' }, '-') : n(x.held),
-      make ? h('span', { class: 'sub' }, '+ ' + [make.craft ? `${n(make.craft)} to craft` : '', make.buy ? `${n(make.buy)} to buy` : ''].filter(Boolean).join(', ')) : null),
+      make ? h('span', { class: 'sub', title: [make.craft ? `${n(make.craft)} to craft` : '', make.buy ? `${n(make.buy)} to buy` : ''].filter(Boolean).join(', ') }, make.craft && make.buy ? `+ ${n(make.craft + make.buy)} to make` : make.craft ? `+ ${n(make.craft)} to craft` : `+ ${n(make.buy)} to buy`) : null),
     columns ? columns.map(a => { const v = x.each && x.each[a.label]; return h('td', { class: 'n acct' + (v ? '' : ' nil') }, v ? n(v) : '-'); })
       : h('td', { class: 'who' }, stockOwners(x.each || {})),
-    h('td', { class: 'n low-stock' }, quick(o, 'stock', 'Stock', o.stockDraft, o.pendingStock),
-      x.fill !== null && r && !r.unlimited && draft > x.fill ? h('span', { class: 'sub fall' }, x.fill ? `More than the ${n(x.fill)} you can fill` : 'You hold none') : null,
+    h('td', { class: 'mid low-stock' }, quick(o, 'stock', 'Stock', o.stockDraft, o.pendingStock),
+      x.fill !== null && r && !r.unlimited && draft > x.fill ? h('span', { class: 'sub fall' }, x.fill ? `You can fill ${n(x.fill)}` : 'You hold none') : null,
       o.unsaved ? h('div', { class: 'low-note', role: 'alert' }, h('b', {}, 'Not on Eldorado. '), o.unsaved, ' ',
         h('button', { type: 'button', class: 'line small', 'data-do': 'retry' }, 'Send again'), ' ', h('button', { type: 'button', class: 'line small', 'data-do': 'discard' }, 'Discard'))
         : lowKept.has(o.id) && o.note ? h('div', { class: 'low-note', role: 'status' }, o.note) : null),
-    h('td', { class: 'n low-price' }, pickPrice ? quick(o, 'price', 'Price', o.priceDraft, o.pendingPrice) : '$' + (o.livePrice >= 0.01 ? o.livePrice.toFixed(2) : fit(o.livePrice)),
-      auto && !pickPrice ? h('span', { class: 'sub' }, closed ? 'Opens at today’s price' : 'Auto price') : null,
+    h('td', { class: 'mid low-price' }, pickPrice ? quick(o, 'price', 'Price', o.priceDraft, o.pendingPrice) : '$' + (o.livePrice >= 0.01 ? o.livePrice.toFixed(2) : fit(o.livePrice)),
+      auto && !pickPrice ? h('span', { class: 'sub' }, closed ? 'Set when it opens' : 'Auto price') : null,
       pickPrice && drafted && !o.unsaved ? h('button', { type: 'button', class: 'solid small', 'data-do': 'lowOpen' }, `Open at $${o.priceDraft}`) : null));
 }
 
@@ -2884,7 +3122,8 @@ const PAGES = { home: homePage, offers: offersPage, orders: ordersPage, requests
 let sentTab = null;
 
 function draw() {
-  document.body.dataset.theme = state.theme === 'light' ? 'light' : 'dark';
+  document.body.dataset.theme = state.theme;
+  if (state.theme !== 'light') store(DARK_STORE, state.theme);
   if (state.finance) settlePending();
   lastIn[groupOf(tab)[0]] = tab;
   // The app reads requests faster while that tab is open, so it hears of every way the tab changes.
@@ -2894,14 +3133,35 @@ function draw() {
   }
   const [nav, foot] = rail();
   const next = h('div', { id: 'app' }, h('div', { class: 'shell' }, nav, h('div', { class: 'ticket-slot' }, ticket(state.order)), foot,
-    h('main', { class: 'main' }, pageHead(), h('div', { class: 'strips' }, strips()), h('div', { class: 'page p-' + tab, 'data-key': 'page-' + tab }, PAGES[tab]()))), undoToast());
+    h('main', { class: 'main' }, pageHead(), h('div', { class: 'strips' }, strips()), h('div', { class: 'page p-' + tab, 'data-key': 'page-' + tab }, PAGES[tab]()))), undoToast() || checkToast());
   holdOld(next);
   morph(document.getElementById('app'), next);
   // The page's security policy refuses style attributes, but not styles set from script.
   for (const node of document.querySelectorAll('[data-height]')) node.style.height = node.dataset.height + '%';
   for (const node of document.querySelectorAll('[data-width]')) node.style.width = node.dataset.width + '%';
+  for (const node of document.querySelectorAll('[data-min]')) node.style.minHeight = node.dataset.min + 'px';
   for (const node of document.querySelectorAll('[data-left]')) node.style.left = node.dataset.left + '%';
   tick();
+}
+
+// Check now: the click shows at once, then the host says when a read that began after it has ended.
+const CHECK_SHOWN = 6000;
+let checkAsked = 0;          // the click the host hasn't answered yet
+let checkHidden = 0;         // the finished read whose line was closed
+const checkState = () => state.refresh || {};
+const checking = () => !!checkState().busy || checkAsked > 0;
+const checkOver = () => !checking() && checkState().done > checkHidden && Date.now() - checkState().done < CHECK_SHOWN;
+
+function checkToast() {
+  if (checking()) {
+    return h('div', { class: 'toast', role: 'status', 'data-key': 'check' }, h('span', { class: 'turning', 'aria-hidden': 'true' }, ico('refresh')), h('span', {}, 'Reading your offers, orders and prices'));
+  }
+  if (!checkOver()) return null;
+  const failed = checkState().failed;
+  return h('div', { class: failed ? 'toast bad' : 'toast', role: 'status', 'data-key': 'check' },
+    failed ? warn() : ico('ok'),
+    h('span', {}, failed ? `Couldn't check. ${failed}` : state.checked ? `Offers and orders are up to date. Prices are from ${ago(state.checked)} ago.` : 'Offers and orders are up to date.'),
+    h('button', { type: 'button', class: 'x', 'data-do': 'checkClose', 'aria-label': 'Close' }, cross()));
 }
 
 // After a one-click give: what went where, with Undo, for ten seconds. A failed save shows its reason instead.
@@ -2924,6 +3184,8 @@ function tick() {
   // The pending gives and the Undo toast both run out on the clock, which needs a redraw.
   const pending = Object.keys(assignPending).length;
   if (state.finance && pending) settlePending();
+  const checkLine = document.querySelector('.toast[data-key=check]');
+  if (checkLine && !checking() && !checkOver()) return draw();
   if ((pending && Object.keys(assignPending).length !== pending) || (financeUndo && Date.now() > financeUndo.until)) {
     if (financeUndo && Date.now() > financeUndo.until) financeUndo = null;
     draw();
@@ -2956,8 +3218,22 @@ function lowEdit(node, price) {
 }
 
 const CLICKS = {
+  refresh() {
+    if (checking()) return;
+    checkAsked = Date.now();
+    send('refresh', {});
+    draw();
+  },
+  checkClose() {
+    checkHidden = checkState().done;
+    draw();
+  },
+  closeSide() {
+    closeSide();
+  },
   tab(target) {
     tab = target.dataset.value;
+    ordersAsked = false;
     bulk = null;
     draw();
   },
@@ -2972,8 +3248,17 @@ const CLICKS = {
     draw();
   },
   offerTab(target) {
+    const body = target.closest('.aside-body'), top = body.scrollTop;
     offerTab = target.dataset.value;
+    tabRoom = { id: null, px: 0 };
     draw();
+    const room = body.querySelector('.tab-body'), above = room.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop;
+    const px = Math.ceil(top + body.clientHeight - above - parseFloat(getComputedStyle(body).paddingBottom));
+    if (top > 0 && px > room.offsetHeight) {
+      tabRoom = { id: selected, px };
+      draw();
+    }
+    body.scrollTop = top;
   },
   moreColumns() {
     moreColumns = !moreColumns;
@@ -2983,6 +3268,7 @@ const CLICKS = {
   openOrderHere(target) {
     tab = 'orders';
     ordersShown = 'open';
+    ordersAsked = true;
     orderFilter = '';
     pickedOrder = target.dataset.order;
     asking = null;
@@ -2995,16 +3281,14 @@ const CLICKS = {
   },
   oppView(target) {
     oppShown = target.dataset.value;
+    oppAll = false;
     oppRemoving = null;
     draw();
   },
-  oppShown(target) {
-    oppShown = target.dataset.value;
-    draw();
-  },
-  oppPrice(target) {
-    oppSending = target.dataset.offer;
-    send('rivPrice', { id: target.dataset.offer, price: target.dataset.price });
+  draftAdd: target => send('draftAdd', { key: target.dataset.key, name: target.dataset.name, offer: target.dataset.offer }),
+  draftRemove: target => send('draftRemove', { key: target.dataset.key }),
+  oppAll() {
+    oppAll = true;
     draw();
   },
   oppAdd() {
@@ -3041,6 +3325,9 @@ const CLICKS = {
   },
   oppStar: target => send('rivStar', { id: target.dataset.id, on: target.dataset.on }),
   stockShown(target) {
+    tab = 'stock';
+    bulk = null;
+    menu = null;
     stockShown = target.dataset.value;
     lowKept = new Set();
     if (stockShown === 'report') askStockReport();
@@ -3078,7 +3365,22 @@ const CLICKS = {
     draw();
   },
   autoToggle: target => send('autoSet', { offer: target.dataset.id, title: target.dataset.title, field: 'on', value: target.dataset.on }),
-  teamToggle: target => send('teamOffer', { offer: target.dataset.id, on: target.dataset.on }),
+  teamGive(target) {
+    const on = target.dataset.on === '1';
+    send('teamItems', { member: target.dataset.member, add: on ? target.dataset.id : '', remove: on ? '' : target.dataset.id, offer: tab === 'offers' ? target.dataset.id : '' });
+  },
+  teamPick(target) {
+    const member = target.dataset.value;
+    teamPick = teamPick && teamPick.member === member ? null
+      : { member, find: '', on: new Set(state.offers.filter(o => deliverers(o.id).some(m => m.id === member)).map(o => o.id)) };
+    draw();
+  },
+  teamSave() {
+    const change = itemsChange();
+    send('teamItems', { member: teamPick.member, add: change.add.join(','), remove: change.remove.join(','), offer: '' });
+    teamPick = null;
+    draw();
+  },
   oppShopSales(target) {
     oppOpen = oppOpen === target.dataset.id ? null : target.dataset.id;
     draw();
@@ -3091,6 +3393,7 @@ const CLICKS = {
   handoverView() {
     tab = 'orders';
     ordersShown = 'handover';
+    ordersAsked = true;
     asking = null;
     draw();
   },
@@ -3098,6 +3401,7 @@ const CLICKS = {
     send('handoverDone', { id: target.dataset.id });
   },
   ordersShown(target) {
+    ordersAsked = true;
     ordersShown = target.dataset.value;
     asking = null;
     draw();
@@ -3117,7 +3421,7 @@ const CLICKS = {
     editing = null;
     send(target.dataset.field === 'price' ? 'stepPrice' : 'stepStock', { id: rowOf(target), dir: +target.dataset.dir, ...lowEdit(target, target.dataset.field === 'price') });
   },
-  flipTheme: () => send('theme', { value: state.theme === 'light' ? 'dark' : 'light' }),
+  flipTheme: () => send('theme', { value: state.theme === 'light' ? stored(DARK_STORE) || 'dark' : 'light' }),   // back to the dark colour you had
   sortFlip: () => setOfferSort({ value: state.sort, descending: !state.descending }),
   // Heading clicks: first click most first (A to Z for words), second turns it round, third clears it.
   tableSort(target) {
@@ -3142,16 +3446,16 @@ const CLICKS = {
   discard: target => send('cancel', { id: rowOf(target) }),
   retryAll: () => send('retryAll', {}),
   useSuggested(target) {
-    settingPrice = null;
     send('enterPrice', { id: rowOf(target), text: target.dataset.value });
   },
-  setAsk(target) {
-    settingPrice = target.dataset.value;
-    draw();
-  },
-  setNo() {
-    settingPrice = null;
-    draw();
+  // Types the suggested price into the row's own box: it goes out like a typed one, so Esc still cancels it.
+  priceTip(target) {
+    const id = rowOf(target), box = target.closest('tr').querySelector('[data-edit=price]');
+    if (box) {
+      box.focus();
+      box.value = target.dataset.value;
+    }
+    send('typedPrice', { id, text: target.dataset.value });
   },
   dragSave() {
     if (drag) send('enterPrice', { id: drag.id, text: String(drag.price) });
@@ -3167,8 +3471,10 @@ const CLICKS = {
     draw();
   },
   financeShown(target) {
+    financeSettled = true;
     financeShown = target.dataset.value;
     financePick = null;
+    sideShut = false;
     feeDraft = null;
     draw();
   },
@@ -3191,6 +3497,8 @@ const CLICKS = {
     feeDraft = null;
   },
   pickFinOrder(target) {
+    if (financeShown !== 'open' && financePick && financePick.kind === 'order' && financePick.id === target.dataset.order) return void closeSide();
+    sideShut = false;
     financePick = { kind: 'order', id: target.dataset.order };
     draw();
   },
@@ -3438,14 +3746,13 @@ let reqSetup = null;        // a working copy of the server's settings while Pri
 let reqStandard = {};       // per kind, the "Standard" sheet the presets scale: your sold prices, else your current ones
 let reqSetupError = '';
 let reqAskLive = false;     // Live waits for a second click
-let reqEditing = '';        // the card whose offer row is open
+let reqPicked = '', reqAt = 0;   // the request in the panel, and its place in the list
 const reqDraft = {};        // request id -> { price, delivery }
 
 const reqData = () => (state.requests && state.requests.data) || null;
 const reqNow = () => Date.now() / 1000;
 const reqOpen = r => r.state === 'Active' && !r.spam && !r.hidden && !r.skipped && !r.ruleSkip && !r.blocked;   // blocked ones live under Blocked only
 const reqSkipped = r => !!(r.skipped || r.ruleSkip) && !r.spam && !r.hidden;   // by you, or by your rules
-const reqHow = new Set();   // cards showing how their price was worked out
 const reqLost = r => !!(r.mine && r.mine.state === 'OfferLost');
 const reqSent = r => !!(r.mine && r.mine.offerId) && !reqLost(r);
 const reqWon = r => !!(r.mine && r.mine.state === 'OfferWon');
@@ -3455,13 +3762,13 @@ const reqFailed = r => !!(r.mine && r.mine.error) && !reqSent(r) && !reqWon(r) &
 const reqSimulated = r => !!(r.mine && r.mine.by === 'simulate') && !reqSent(r) && !reqWon(r) && !reqLost(r);
 // What each filter holds, said once above the cards, so a status never needs guessing.
 const REQ_SHOWS = [
-  ['open', 'To answer', reqToAnswer, 'New requests you haven’t answered. Send your price from the card, or let Live send it.'],
-  ['setup', 'Needs a price', reqNeedsPrice, 'No price of yours covers these. Add one in Edit prices, or type a price on the card.'],
+  ['open', 'To answer', reqToAnswer, 'New requests you haven’t answered. Send your price, or let Live send it.'],
+  ['setup', 'Needs a price', reqNeedsPrice, 'No price of yours covers these. Add one in Edit prices, or type a price in the panel.'],
   ['sent', 'Sent', r => !r.spam && ((reqSent(r) && !reqWon(r)) || reqSimulated(r)), 'Your offer is out and the buyer hasn’t picked yet. In Simulate, what would have gone out.'],
   ['won', 'Won', reqWon, 'The buyer bought your offer.'],
-  ['lost', 'Lost', reqLost, 'The buyer picked another seller. Each card shows the offer that won.'],
-  ['failed', 'Failed', reqFailed, 'Eldorado turned the offer down. It is never sent again by itself: send it from the card.'],
-  ['skipped', 'Skipped', r => reqSkipped(r) && !r.blocked, 'You skipped these, or one of your rules did. The card says which. You can still answer by hand.'],
+  ['lost', 'Lost', reqLost, 'The buyer picked another seller. The panel shows the offer that won.'],
+  ['failed', 'Failed', reqFailed, 'Eldorado turned the offer down. It is never sent again by itself: send it from the panel.'],
+  ['skipped', 'Skipped', r => reqSkipped(r) && !r.blocked, 'You skipped these, or one of your rules did. The panel says which. You can still answer by hand.'],
   ['blocked', 'Blocked', r => !!r.blocked && !r.spam && !r.hidden, 'Buyers you blocked. Nothing goes to them by itself. Unblock them in Edit prices, step 4.'],
   ['spam', 'Spam and hidden', r => r.spam || r.hidden, 'Ads from other bots, and requests you hid.'],
   ['all', 'All', r => !r.spam && !r.hidden, 'Every request from the past week, open and closed.'],
@@ -3516,29 +3823,24 @@ function reqChips(r) {
   return q.sure ? null : pill('note', 'Check it');
 }
 
-// The one price on a card: your offer, or the price waiting to go. A click opens the row to change it.
-function reqOfferChip(r) {
-  const mine = r.mine || {};
-  const q = r.quote || {};
-  const open = r.state === 'Active' && !r.spam;
-  const line = (what, price, delivery) => [h('small', {}, what, delivery ? `, ${deliveryLabel(delivery)}` : ''), h('b', {}, price)];
-  let label = null;
-  if ((reqSent(r) || reqWon(r) || reqLost(r)) && mine.price != null) label = line('Your offer', dollars(Number(mine.price)), mine.delivery);
-  else if (reqLost(r)) label = line('Your offer', '-');
-  else if (mine.by === 'simulate') label = line('Would send', dollars(Number(mine.price)), mine.delivery);
-  else if (q.price != null) label = line('Your price', dollars(q.price), q.delivery);
-
-  if (!label) return null;
-  if (!open || reqWon(r)) return h('span', { class: 'offer-chip still' }, h('span', {}, label));
-  return h('button', { type: 'button', class: 'offer-chip', 'data-do': 'reqEdit', 'data-id': r.id, 'aria-expanded': String(reqEditing === r.id), title: 'Change price and delivery time' }, h('span', {}, label), ico('pen'));
+// The one price of a request: your offer, or the price waiting to go. [what it is, the price, the delivery time]
+function reqPrice(r) {
+  const mine = r.mine || {}, q = r.quote || {};
+  if ((reqSent(r) || reqWon(r) || reqLost(r)) && mine.price != null) return ['Your offer', dollars(Number(mine.price)), mine.delivery];
+  if (reqLost(r)) return null;
+  if (mine.by === 'simulate') return ['Would send', dollars(Number(mine.price)), mine.delivery];
+  return q.price != null ? ['Your price', dollars(q.price), q.delivery] : null;
 }
+
+const reqSaid = r => r.fields.filter(([label]) => ['request description', 'provide any additional information'].includes(label.toLowerCase())).map(([, v]) => v).join(' ');
+const reqName = r => `${r.category || 'Request'}${reqLevels(r) ? ' ' + reqLevels(r) : ''}`;
 
 function reqFacts(r) {
   const skip = new Set(['platform', 'completion method', 'request description', 'provide any additional information', 'current level', 'desired level']);
   const facts = r.fields.filter(([label]) => !skip.has(label.toLowerCase()));
-  const said = r.fields.filter(([label]) => ['request description', 'provide any additional information'].includes(label.toLowerCase())).map(([, v]) => v);
+  const said = reqSaid(r);
   return [
-    said.length ? h('blockquote', { class: 'req-said' }, said.join(' ')) : null,
+    said ? h('blockquote', { class: 'req-said' }, said) : null,
     facts.length ? h('div', { class: 'req-facts' }, facts.map(([label, value]) => h('span', {}, h('small', {}, label), ' ', value))) : null,
   ];
 }
@@ -3556,53 +3858,102 @@ function reqEditRow(r) {
   const base = reqDefaults(r);
   const price = draft.price !== undefined ? draft.price : base.price;
   const delivery = draft.delivery !== undefined ? draft.delivery : base.delivery;
-  return h('div', { class: 'req-edit', 'data-key': 'e' + r.id },
+  return h('div', { class: 'req-edit two', 'data-key': 'e' + r.id },
     h('label', { class: 'field' }, 'Price, $', h('input', { 'data-req': 'price', 'data-id': r.id, value: price, inputmode: 'decimal', placeholder: '0.00', autocomplete: 'off', 'aria-label': 'Your price in USD' })),
-    h('label', { class: 'field' }, 'Ready in', choice({ 'data-req': 'delivery', 'data-id': r.id, 'aria-label': 'Delivery time' }, deliveryChoices(), delivery)),
-    h('button', { type: 'button', class: 'go', 'data-do': 'reqSend', 'data-id': r.id, disabled: state.requests.busy || !typed(price) }, reqSent(r) ? 'Update offer' : 'Send this offer'),
-    h('button', { type: 'button', class: 'line', 'data-do': 'reqEditCancel' }, 'Cancel'));
+    h('label', { class: 'field' }, 'Ready in', choice({ 'data-req': 'delivery', 'data-id': r.id, 'aria-label': 'Delivery time' }, deliveryChoices(), delivery)));
 }
 
-// One request: what they want and what they wrote at the left, your one price and what to do with it at the right.
-// How the price came about sits behind Details, and everything rare (block, hide, withdraw) behind the dots.
-function reqCard(r, i) {
-  const q = r.quote || {};
-  const mine = r.mine || {};
+// A request in the list: what they want, who asks, and your price. Everything else is in the panel beside it.
+function reqRow(r, pick) {
+  const q = r.quote || {}, price = reqPrice(r), said = reqSaid(r), on = pick && pick.id === r.id;
+  const close = /Close: (.+)$/.exec(q.why || ''), ready = reqToAnswer(r) && q.price != null;
+  const title = said && /^custom/i.test(r.category || '') ? said : reqName(r);
+  return h('tr', { 'data-key': 'r' + r.id, 'data-do': 'reqPick', 'data-request': r.id, tabindex: 0, class: on ? 'on' : null, 'aria-selected': String(!!on) },
+    h('td', {}, h('div', { class: 'named' }, h('b', { class: 'clip', title }, title),
+      h('small', { class: said && title !== said || close ? 'clip' : 'clip where' }, [title === said ? '' : said, close ? `Close to ${close[1]}` : '', r.platform].filter(Boolean).join(', ')), h('small', { class: 'clip who-when' }, `${r.buyer}, ${reqAge(r)}`))),
+    h('td', { class: 'r-buyer' }, h('div', { class: 'named' }, h('span', { class: 'clip' }, r.buyer), h('small', { class: r.buyerSeller || r.blocked ? 'warn-text' : null }, r.blocked ? 'Blocked by you' : r.buyerSeller ? 'Also a seller' : r.buyerOrders ? plural(r.buyerOrders, 'review') : 'No reviews yet'))),
+    h('td', { class: 'n quiet r-age' }, reqAge(r).replace(' ago', '')),
+    h('td', { class: 'n' }, ready
+      ? h('button', { type: 'button', class: 'go small', 'data-do': 'reqSend', 'data-id': r.id, 'data-quick': '1', disabled: state.requests.busy, title: q.sure ? null : 'Read it first: the price is a guess', 'aria-label': `Send offer ${dollars(q.price)} to ${r.buyer}` }, `Send ${dollars(q.price)}`)
+      : price ? [h('b', {}, price[1]), h('small', {}, price[0])] : reqToAnswer(r) ? h('span', { class: 'quiet' }, 'No price') : reqChips(r)));
+}
+
+// The picked request in full. Price and time are always there to type in; what is rare (block, hide, withdraw)
+// sits behind the dots.
+function reqPanel(r) {
+  const q = r.quote || {}, mine = r.mine || {}, price = reqPrice(r);
   const open = r.state === 'Active' && !r.spam;
   const basis = q.kind === 'levels' || /^levels /.test(q.basis || '') ? '' : q.basis;   // the title already says 1 → 75
-  const fresh_ = open && !reqSent(r) && !reqWon(r), editingThis = reqEditing === r.id;
+  const waiting = open && !reqSent(r) && !reqWon(r), canEdit = open && !reqWon(r);
   const why = r.ruleSkip && !reqSent(r) && !r.skipped ? `Skipped: ${r.ruleSkip}` : '';
-  const shown = reqHow.has(r.id), steps = q.steps || [], menuKey = 'req:' + r.id;
+  const steps = q.steps || [], menuKey = 'req:' + r.id;
+  const draft = reqDraft[r.id] || {}, asks = draft.price !== undefined ? draft.price : reqDefaults(r).price;
   const item = (action, attrs, text, danger) => h('button', Object.assign({ type: 'button', role: 'menuitem', class: danger ? 'menu-item danger' : 'menu-item', 'data-do': action, 'data-key': action, 'data-id': r.id }, attrs), text);
-  return h('article', { class: 'req' + (r.state !== 'Active' ? ' closed' : ''), 'data-key': 'r' + r.id },
-    h('div', { class: 'req-what' },
-      h('div', { class: 'req-title' }, h('h3', {}, r.category || 'Request', reqLevels(r) ? ` ${reqLevels(r)}` : ''), reqChips(r), h('small', {}, [r.game, r.platform, reqAge(r)].filter(Boolean).join(', '))),
-      reqFacts(r),
-      h('p', { class: 'req-buyer' }, h('b', {}, r.buyer),
-        h('span', {}, r.buyerOrders ? `${plural(r.buyerOrders, 'review')}${r.buyerScore != null ? `, ${Math.round(r.buyerScore)}% positive` : ''}` : 'no reviews yet'),
-        r.buyerSeller ? h('span', { class: 'warn-text' }, 'also a seller') : null,
-        r.blocked ? h('span', { class: 'warn-text' }, 'blocked by you') : null,
-        buyerNote(r.buyer) ? h('span', { class: 'buyer-tag' }, buyerNote(r.buyer)) : null,
-        steps.length || basis || r.sellers || r.viewers ? h('button', { type: 'button', class: 'link', 'data-do': 'reqHow', 'data-id': r.id, 'aria-expanded': String(shown) }, shown ? 'Hide details' : 'Details') : null),
-      why || q.why ? h('p', { class: q.why && q.price != null ? 'note warn-text' : 'note' }, [why, q.why].filter(Boolean).join('. ')) : null,
-      mine.error ? h('p', { class: 'note bad' }, mine.error) : null,
-      reqLost(r) && r.winner ? reqWinnerLine(r) : null,
-      shown ? h('div', { class: 'req-more', 'data-key': 'h' + r.id }, basis ? h('p', {}, `Priced by: ${basis}`) : null, steps.length ? howList(steps, 'steps') : null,
-        r.sellers || r.viewers ? h('p', {}, [r.sellers ? `${r.sellers} sellers can see this` : '', r.viewers ? `${r.viewers} looking now` : ''].filter(Boolean).join(', ')) : null) : null),
-    h('div', { class: 'req-do' }, reqOfferChip(r),
-      h('div', { class: 'acts' },
-        fresh_ && !editingThis ? q.price != null
-          ? h('button', { type: 'button', class: i ? 'go' : 'solid', 'data-do': 'reqSend', 'data-id': r.id, 'data-quick': '1', disabled: state.requests.busy, 'aria-label': `Send offer ${dollars(q.price)} to ${r.buyer}` }, 'Send offer')
-          : h('button', { type: 'button', class: i ? 'go' : 'solid', 'data-do': 'reqEdit', 'data-id': r.id }, 'Type a price') : null,
-        fresh_ || r.skipped ? h('button', { type: 'button', class: 'line', 'data-do': 'reqSkip', 'data-id': r.id, 'data-skipped': String(!r.skipped) }, r.skipped ? 'Undo skip' : 'Skip') : null,
+  return h('aside', { class: 'req', 'aria-label': 'Selected request' },
+    h('div', { class: 'aside-body', 'data-key': 'rp' + r.id },
+      h('div', { class: 'aside-head' }, h('div', {}, h('h2', {}, reqName(r)), h('small', {}, [r.game, r.platform, reqAge(r)].filter(Boolean).join(', '))),
         h('div', { class: 'menu-wrap', 'data-menu': menuKey },
           h('button', { type: 'button', class: 'x', 'data-do': 'menu', 'data-value': menuKey, 'aria-haspopup': 'menu', 'aria-expanded': String(menu === menuKey), 'aria-label': `More for ${r.buyer}'s request` }, ico('dots')),
           menu === menuKey ? h('div', { class: 'pop menu', role: 'menu' },
             item('reqOpenSite', { 'data-url': `/boosting-request/${r.id}` }, 'Open on Eldorado'),
             reqSent(r) && open ? item('reqWithdraw', {}, 'Withdraw offer', true) : null,
             item('reqHide', { 'data-hidden': String(!r.hidden) }, r.hidden ? 'Show again' : 'Hide as spam'),
-            r.blocked ? null : item('reqBlock', { 'data-buyer': r.buyer }, `Block ${r.buyer}`, true)) : null))),
-    editingThis && open ? reqEditRow(r) : null);
+            r.blocked ? null : item('reqBlock', { 'data-buyer': r.buyer }, `Block ${r.buyer}`, true)) : null)),
+      h('div', { class: 'tags' }, reqChips(r)),
+      reqFacts(r),
+      h('p', { class: 'req-buyer' }, h('b', {}, r.buyer),
+        h('span', {}, r.buyerOrders ? `${plural(r.buyerOrders, 'review')}${r.buyerScore != null ? `, ${Math.round(r.buyerScore)}% positive` : ''}` : 'no reviews yet'),
+        r.buyerSeller ? h('span', { class: 'warn-text' }, 'also a seller') : null,
+        r.blocked ? h('span', { class: 'warn-text' }, 'blocked by you') : null,
+        buyerNote(r.buyer) ? h('span', { class: 'buyer-tag' }, buyerNote(r.buyer)) : null),
+      why || q.why ? h('p', { class: q.why && q.price != null ? 'note warn-text' : 'note' }, [why, q.why].filter(Boolean).join('. ')) : null,
+      mine.error ? h('p', { class: 'note bad' }, mine.error) : null,
+      reqLost(r) && r.winner ? reqWinnerLine(r) : null,
+      steps.length || basis || r.sellers || r.viewers ? h('div', { class: 'req-more', 'data-key': 'h' + r.id }, basis ? h('p', {}, `Priced by: ${basis}`) : null, steps.length ? howList(steps, 'steps') : null,
+        r.sellers || r.viewers ? h('p', {}, [r.sellers ? `${r.sellers} sellers can see this` : '', r.viewers ? `${r.viewers} looking now` : ''].filter(Boolean).join(', ')) : null) : null),
+    h('div', { class: 'aside-foot' },
+      price && !waiting ? h('p', { class: 'req-price' }, h('small', {}, price[0], price[2] ? `, ${deliveryLabel(price[2])}` : ''), h('b', {}, price[1])) : null,
+      canEdit ? reqEditRow(r) : null,
+      h('div', { class: 'acts' },
+        canEdit ? h('button', { type: 'button', class: 'solid', 'data-do': 'reqSend', 'data-id': r.id, disabled: state.requests.busy || !typed(asks) }, reqSent(r) ? 'Update offer' : typed(asks) ? `Send offer, ${dollars(typedNumber(asks))}` : 'Send offer') : null,
+        waiting || r.skipped ? h('button', { type: 'button', class: 'line', 'data-do': 'reqSkip', 'data-id': r.id, 'data-skipped': String(!r.skipped) }, r.skipped ? 'Undo skip' : 'Skip') : null)));
+}
+
+// To answer comes in three piles: what your rules price, what you have to read, and what you don't sell.
+const REQ_PILES = [
+  ['priced', 'You can price these', r => (r.quote || {}).price != null],
+  ['close', 'Close to something you sell', r => (r.quote || {}).kind === 'review' || /Close: /.test((r.quote || {}).why || '')],
+  ['other', 'Not one of your offers', () => true],
+];
+function reqPiles(list) {
+  const left = new Set(list);
+  return REQ_PILES.map(([key, label, test]) => {
+    const rows = [...left].filter(test);
+    for (const r of rows) left.delete(r);
+    return { key, label, rows };
+  }).filter(p => p.rows.length);
+}
+
+function reqInbox(d) {
+  const all = reqList(), piles = reqShown === 'open' ? reqPiles(all) : null;
+  // What you don't sell stays folded while there is something you do; one click opens it.
+  const folded = p => p.key === 'other' && piles.length > 1 && !opened.has('req-other');
+  const list = piles ? piles.filter(p => !folded(p)).flatMap(p => p.rows) : all;
+  let pick = list.find(r => r.id === reqPicked);
+  if (pick) reqAt = list.indexOf(pick);
+  else pick = list[Math.min(reqAt, list.length - 1)] || null;   // answered or skipped: the next one takes its place
+  reqPicked = pick ? pick.id : '';
+  const show = REQ_SHOWS.find(s => s[0] === reqShown) || REQ_SHOWS[0];
+  const rows = p => p.rows.map(r => reqRow(r, pick));
+  return h('div', { class: pick ? 'work' : 'work solo' },
+    h('div', { class: 'list' }, all.length ? h('div', { class: 'scroll', 'data-key': 'ri' + reqShown }, h('table', { class: 'requests' },
+      h('caption', {}, show[3], d.checked ? ` Checked ${ago(Date.parse(d.checked))} ago.` : ' First check is running.'),
+      h('colgroup', {}, ['what', 'buyer', 'age', 'price'].map(c => h('col', { class: 'q-' + c }))),
+      h('tbody', {}, piles ? piles.flatMap(p => [h('tr', { class: 'pile', 'data-key': 'pile' + p.key }, h('th', { colspan: 2, scope: 'colgroup' },
+        p.key === 'other' && piles.length > 1 ? h('button', { type: 'button', 'data-do': 'open', 'data-value': 'req-other', 'aria-expanded': String(!folded(p)) }, ico('right'), p.label, h('span', { class: 'count' }, p.rows.length))
+          : [p.label, h('span', { class: 'count' }, p.rows.length)]))].concat(folded(p) ? [] : rows(p))) : rows({ rows: all }))))
+      : reqShown === 'open' ? empty('sleep', 'Nothing waiting', 'New requests show up here within seconds.') : empty('look', 'Nothing here')),
+    pick ? reqPanel(pick) : null);
 }
 
 // "+10%" red when you were dearer than the winner, green when cheaper.
@@ -4248,14 +4599,10 @@ function requestsPage() {
   const d = reqData();
   if (!d) return empty('look', 'Reading requests', (state.requests && state.requests.note) || 'Your server looks for new ones every few seconds.');
   if (reqSetup) return h('div', { class: 'scroll page-body setup-page' }, reqSetupPanel());
-  const list = reqList();
-  const show = REQ_SHOWS.find(s => s[0] === reqShown) || REQ_SHOWS[0];
   return h('div', { class: 'desk' },
     h('div', { class: 'desk-side scroll' }, reqStatus(d), reqNav(d)),
-    h('div', { class: 'desk-main scroll', 'data-key': 'dm' + reqView + reqShown },
-      reqView === 'stats' ? reqStatsView(d) : reqView === 'losing' ? reqLosingView(d) : [
-        h('p', { class: 'list-line' }, show[3], h('small', {}, d.checked ? ` Checked ${ago(Date.parse(d.checked))} ago.` : ' First check is running.')),
-        list.length ? list.map(reqCard) : reqShown === 'open' ? empty('sleep', 'Nothing waiting', 'New requests show up here within seconds.') : empty('look', 'Nothing here')]));
+    reqView === 'feed' ? reqInbox(d)
+      : h('div', { class: 'desk-main scroll', 'data-key': 'dm' + reqView }, reqView === 'stats' ? reqStatsView(d) : reqLosingView(d)));
 }
 
 // ---------- stats ----------
@@ -4522,18 +4869,8 @@ Object.assign(CLICKS, {
     const blocked = reqData().settings.blocked.concat([target.dataset.buyer]);
     send('reqSettings', { settings: { blocked } });
   },
-  reqHow(target) {
-    const id = target.dataset.id;
-    if (reqHow.has(id)) reqHow.delete(id); else reqHow.add(id);
-    draw();
-  },
-  reqEdit(target) {
-    reqEditing = reqEditing === target.dataset.id ? '' : target.dataset.id;
-    draw();
-  },
-  reqEditCancel() {
-    if (reqEditing) delete reqDraft[reqEditing];
-    reqEditing = '';
+  reqPick(target) {
+    reqPicked = target.dataset.request;
     draw();
   },
   reqSend(target) {
@@ -4543,7 +4880,6 @@ Object.assign(CLICKS, {
     const draft = target.dataset.quick ? {} : reqDraft[r.id] || {};
     send('reqOffer', { id: r.id, price: draft.price !== undefined ? draft.price : base.price, delivery: draft.delivery !== undefined ? draft.delivery : base.delivery });
     delete reqDraft[r.id];
-    reqEditing = '';
   },
   reqOpenSite(target) {
     send('openUrl', { url: target.dataset.url });
@@ -4555,7 +4891,6 @@ Object.assign(CLICKS, {
     send('reqHide', { id: target.dataset.id, hidden: target.dataset.hidden });
   },
   reqSkip(target) {
-    if (reqEditing === target.dataset.id) reqEditing = '';
     send('reqSkip', { id: target.dataset.id, skipped: target.dataset.skipped });
   },
 });
@@ -4691,6 +5026,9 @@ document.addEventListener('input', event => {
       finDraft[node.dataset.fin] = node.value;
       if (node.dataset.fin === 'from' || node.dataset.fin === 'until') draw();   // the amount to settle follows the days
     }
+  } else if (node.dataset.teamFind && teamPick) {
+    teamPick.find = node.value;
+    draw();
   } else if (node.dataset.stockFind) {
     stockFind = node.value;
     draw();
@@ -4725,6 +5063,11 @@ document.addEventListener('change', event => {
     if (node.value.trim()) send('stockLink', { offer: node.dataset.stockLink, items: [node.value.trim()] });
   }
   else if (node.dataset.teamMember) send('teamPerson', { member: node.dataset.teamMember, person: node.value });
+  else if (node.dataset.teamGive) { if (node.value) send('teamItems', { member: node.value, add: node.dataset.teamGive, remove: '', offer: '' }); }
+  else if (node.dataset.teamItem && teamPick) {
+    if (node.checked) teamPick.on.add(node.dataset.teamItem); else teamPick.on.delete(node.dataset.teamItem);
+    draw();
+  }
   else if (node.dataset.auto) {
     editing = null;
     const rule = ((autoData() || {}).rules || {})[node.dataset.autoOffer] || {};
@@ -4934,7 +5277,8 @@ document.addEventListener('keydown', event => {
     // Esc drops an offer's unsent change only on Offers, from its row or its price and stock boxes.
     // Elsewhere it just leaves the box: Esc in a Finance note once threw away a refused price change.
     if (field || (tab === 'offers' && node.tagName === 'TR' && node.dataset.id)) send('cancel', { id: field ? rowOf(node) : selected });
-    if (typing) node.blur();
+    if (typing || node.tagName === 'TEXTAREA') node.blur();
+    else closeSide();
   } else if (event.key === 'Enter' && node.tagName === 'TR' && node.dataset.id) {
     selected = node.dataset.id;
     draw();
@@ -4951,6 +5295,7 @@ document.addEventListener('keydown', event => {
 
 window.managerState = next => {
   state = next;
+  if (checkState().busy || checkState().done >= checkAsked) checkAsked = 0;
   draw();
 };
 

@@ -117,10 +117,13 @@ class Dashboard(unittest.TestCase):
         self.assertEqual(self.call("PUT", "/api/team/offers/a-1", {"on": True}, manager=False)[0], 401)
         self.assertEqual(self.call("PUT", "/api/team/offers/a-1", {"on": True})[1]["offers"], ["a-1"])
         self.assertEqual(self.call("PUT", "/api/team/offers/a-1", {})[0], 400)
+        self.assertEqual(self.call("PUT", "/api/team/members/7/items", {"add": ["b-2"]}, manager=False)[0], 401)
+        self.assertEqual(self.call("PUT", "/api/team/members/7/items", {"add": ["b-2"]})[1]["given"], {"a-1": True, "b-2": ["7"]})
+        self.assertEqual(self.call("PUT", "/api/team/members/9/items", {"add": ["b-2"]})[0], 400)
         self.assertEqual(self.call("PUT", "/api/team/members/7", {"person": "ghost"})[0], 400)
         self.assertEqual(self.call("PUT", "/api/team/members/7", {"person": ann})[1]["members"],
                          [{"id": "7", "name": "Sam", "person": ann}])
-        self.assertEqual(self.call("GET", "/api/team")[1]["offers"], ["a-1"])
+        self.assertEqual(self.call("GET", "/api/team")[1]["offers"], ["a-1", "b-2"])
 
     def test_market(self):
         status, reply = self.call("GET", "/api/market")

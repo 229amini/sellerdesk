@@ -6,8 +6,8 @@ using System.Threading.Tasks;
 namespace SellerDesk
 {
     /// <summary>
-    /// Team orders: the offers whose orders also ring your team on your alert server, and the Finance person each
-    /// member stands for. Your server keeps both, so every PC shows the same; this window reads and changes them.
+    /// Team orders: the offers each member delivers, whose orders ring their phone through your alert server, and the
+    /// Finance person each member stands for. Your server keeps both, so every PC shows the same; this window reads and changes them.
     /// </summary>
     public partial class DashboardWindow
     {
@@ -72,11 +72,12 @@ namespace SellerDesk
 
         private bool HandleTeam(string type, Func<string, string> text)
         {
-            if (type == "teamOffer")
+            if (type == "teamItems")
             {
-                var offer = text("offer");
-                var on = text("on") == "1";
-                TeamChange(offer, () => hub.SetTeamOffer(offer, on), on ? "New orders for this offer ring your team." : "Orders for this offer ring only you.");
+                var member = text("member");
+                var add = Ids(text("add"));
+                var remove = Ids(text("remove"));
+                TeamChange(text("offer"), () => hub.SetTeamItems(member, add, remove), "Saved. New orders ring the right phones.");
                 return true;
             }
             if (type == "teamPerson")
@@ -88,6 +89,8 @@ namespace SellerDesk
             }
             return false;
         }
+
+        private static string[] Ids(string list) => list.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries);
 
         private async void TeamChange(string offer, Func<Dictionary<string, object>> call, string done)
         {

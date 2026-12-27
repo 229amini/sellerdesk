@@ -1,7 +1,6 @@
-"""Team orders: the offers whose orders also ring your team on your alert server, and who took each order.
+"""Team orders: which members deliver each offer, and who took each order.
 
-The alert server (WEBHOOK_URL) rings the members and decides who was first. SellerDesk tells it which orders are
-the team's, reads the claims back and gives each order to the member's Finance person. docs/channels.md has the
+The alert server (WEBHOOK_URL) rings the members and decides who was first. SellerDesk tells it whom an order is for, reads the claims back and gives each order to the member's Finance person. docs/channels.md has the
 messages. Everything here is in one file, so a claim read just before a restart is still used after it.
 """
 
@@ -12,19 +11,22 @@ import json
 import logging
 import math
 import os
+import re
 import threading
 import time
 
 log = logging.getLogger("sellerdesk")
 
+OFFER_ID = re.compile(r"[\w-]{1,100}")
 KEEP_ORDERS = 500
 MAX_ITEM = 200
+MAX_OFFERS = 1000        # offers in one change
 MEMBERS_SECONDS = 60     # how long a read of the member list is good for, the failed ones too
 
 
 class Team:
     def __init__(self, path: str, ledger, members, clock=time.time):
-        """members() reads [{"id", "name"}] from the alert server, or None when it has no teams."""
+        """members() reads [{"id", "name"}], with "owner" on your own row, from the alert server, or None when it has no teams."""
         self.path, self.ledger, self.clock = path, ledger, clock
         self._read_members = members
         self._lock = threading.Lock()
@@ -35,7 +37,8 @@ class Team:
     # ---- storage ----
 
     def _load(self) -> dict:
-        # since: how far the claims were read, on the alert server's clock. offers: the ticked ones, by offer id.
+        # since: how far the claims were read, on the alert server's clock. offers: by offer id, the ids of the
+        # members who deliver it, or True for the whole team (how every tick was kept before 2.1).
         # people: member id -> Finance person id. orders: what the ledger needs of each order that rang the team,
         # because it may have left Paid when its claim comes. claims: read, not yet in the ledger, by order id.
         # taken: order id -> the name of the member who has it now.
@@ -78,11 +81,11 @@ class Team:
             return self._data["since"]
 
     def ring(self, order) -> dict | None:
-        """What the team may see of an order on a ticked offer; None when the order is yours only."""
+        """What the team may see of an order and which members it is for; None when the order is yours only."""
         with self._lock:
-            ticked = order.offer_id in self._data["offers"]
+            given = copy.copy(self._data["offers"].get(order.offer_id))
         # A request order's title holds the buyer's own words, so it never goes to the team.
-        if not ticked or order.request_id:
+        if not given or order.request_id:
             return None
         facts = {"title": order.title, "placed": order.placed, "quantity": order.quantity, "total": order.price or 0.0,
                  "currency": order.currency, "category": order.category, "offer": order.offer_id}
@@ -96,7 +99,8 @@ class Team:
             self._change(edit)
         except OSError as error:    # ring anyway: an order nobody takes costs more than one to assign by hand
             log.warning("team: could not note order %s: %s", order.id, error)
-        return {"item": order.title[:MAX_ITEM], "quantity": order.quantity}
+        seen = {"item": order.title[:MAX_ITEM], "quantity": order.quantity}
+        return seen if given is True else {**seen, "members": given}
 
     def receive(self, claims: list[dict], since: float) -> None:
         """Keeps claims until the ledger has them. Raises when they can't be saved, so the caller reads them again."""
@@ -155,13 +159,17 @@ class Team:
             self._change(lambda data: data.update(members=members))
 
     def view(self) -> dict | None:
-        """The ticked offers and the members with their Finance person; None when the alert server has no teams."""
+        """Who delivers what, and the members with their Finance person; None when the alert server has no teams.
+
+        offers is for desktop apps older than 2.1, which know a tick per offer and no members."""
         self._refresh_members()
         if self._absent:
             return None
         with self._lock:
             data = copy.deepcopy(self._data)
-        return {"offers": sorted(data["offers"]), "problem": self._problem,
+        known = {m["id"] for m in data["members"]}
+        given = {offer: True if to is True else [m for m in to if m in known] for offer, to in data["offers"].items()}
+        return {"offers": sorted(data["offers"]), "given": given, "problem": self._problem,
                 "members": [{**m, "person": data["people"].get(m["id"])} for m in data["members"]]}
 
     def set_offer(self, offer_id: str, body: dict) -> dict | None:
@@ -172,6 +180,32 @@ class Team:
             self._change(lambda data: data["offers"].update({offer_id: True}))
         else:
             self._change(lambda data: data["offers"].pop(offer_id, None))
+        return self.view()
+
+    def set_items(self, member_id: str, body: dict) -> dict | None:
+        """Gives a member offers to deliver and takes others away: {"add": [offer ids], "remove": [offer ids]}."""
+        add, remove = body.get("add") or [], body.get("remove") or []
+        for ids in (add, remove):
+            if not isinstance(ids, list) or len(ids) > MAX_OFFERS or not all(isinstance(i, str) and OFFER_ID.fullmatch(i) for i in ids):
+                raise ValueError("add and remove must be lists of offer ids")
+
+        def edit(data):
+            known = [m["id"] for m in data["members"] if not m.get("owner")]
+            if member_id not in known:
+                raise ValueError("that member isn't in your team")
+            for offer in add:
+                to = data["offers"].get(offer, [])
+                if to is not True and member_id not in to:
+                    data["offers"][offer] = to + [member_id]
+            for offer in remove:
+                to = data["offers"].get(offer, [])
+                left = [m for m in (known if to is True else to) if m != member_id]
+                if left:
+                    data["offers"][offer] = left
+                else:
+                    data["offers"].pop(offer, None)
+
+        self._change(edit)
         return self.view()
 
     def set_person(self, member_id: str, body: dict) -> dict | None:

@@ -42,7 +42,7 @@ namespace SellerDesk
             ["reqSettings"] = new[] { "requests" }, ["reqTry"] = new[] { "requests" }, ["reqOffer"] = new[] { "requests" },
             ["reqWithdraw"] = new[] { "requests" }, ["reqHide"] = new[] { "requests" }, ["reqSkip"] = new[] { "requests" },
             ["rivAdd"] = new[] { "rivals" }, ["rivStar"] = new[] { "rivals" }, ["rivRemove"] = new[] { "rivals" },
-            ["rivPrice"] = new[] { "rivals" }, ["rivDraft"] = new[] { "rivals" }, ["rivCreate"] = new[] { "rivals" },
+            ["rivDraft"] = new[] { "rivals" }, ["rivCreate"] = new[] { "rivals" },
         };
 
         private PageCache cached;        // the last run's page, or null
