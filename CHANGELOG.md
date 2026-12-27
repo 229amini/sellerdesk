@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.1
+
+- The **Hand over** widget shows up right after an update or a restart. Its list could get stuck behind the open alarm connection, and an order already waiting then stayed out of sight for up to an hour.
+
 ## 2.1.0
 
 - **Settings > Colours** has six looks: Charcoal (the new default), Midnight, Plum, Graphite, Petrol and Light. Petrol is the 2.0.0 look. The alarm, the island and Settings follow your pick.
