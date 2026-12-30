@@ -29,6 +29,9 @@ namespace SellerDesk
         private readonly string url;
         private readonly string token;
         private readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+        // The pieces of the last answer per path, by hash. They are shared with what the callers hold: never change one.
+        private readonly Dictionary<string, Dictionary<string, object>> kept = new Dictionary<string, Dictionary<string, object>>();
+        private const int LongestHave = 6000;   // proxies refuse a header line over 8 KB
 
         public Hub(string url, string token)
         {
@@ -81,6 +84,10 @@ namespace SellerDesk
         /// <summary>A price per unit for one order, ahead of its offer's; null forgets it.</summary>
         public Dictionary<string, object> SetOrderEach(string orderId, double? each) =>
             Call("PUT", "/api/ledger/each/" + Uri.EscapeDataString(orderId), new Dictionary<string, object> { ["each"] = each });
+
+        /// <summary>Whether one person is counted at what the buyer paid on this order, not at a price you set.</summary>
+        public Dictionary<string, object> SetOrderSkip(string orderId, string person, bool skip) =>
+            Call("PUT", "/api/ledger/skip/" + Uri.EscapeDataString(orderId), new Dictionary<string, object> { ["person"] = person, ["skip"] = skip });
 
         /// <summary>A price per unit for one offer's orders from now on; known stamps the offer on older orders.</summary>
         public Dictionary<string, object> SetOfferEach(string offerId, double? each, Dictionary<string, object> known) =>
@@ -187,6 +194,71 @@ namespace SellerDesk
 
         private Dictionary<string, object> Call(string method, string path, object body, long? seen = null)
         {
+            if (method != "GET") return Send(method, path, body, seen, null);
+            Dictionary<string, object> held;
+            lock (kept) kept.TryGetValue(path, out held);
+            var have = held == null ? "-" : string.Join(",", held.Keys);
+            if (have.Length > LongestHave) have = "-";
+            var reply = Send(method, path, null, null, have);
+            if (!reply.ContainsKey("parts") || !reply.ContainsKey("new")) return reply;   // a server from before 2.1.2
+            var now = new Dictionary<string, object>();
+            var whole = Whole(reply, held, now);
+            if (whole == null)
+            {
+                lock (kept) kept.Remove(path);
+                return Send(method, path, null, null, null);
+            }
+            lock (kept) kept[path] = now;
+            return whole;
+        }
+
+        /// <summary>Puts an answer back together from its new pieces and the ones held; null when one is missing.</summary>
+        internal static Dictionary<string, object> Whole(Dictionary<string, object> reply, Dictionary<string, object> held, Dictionary<string, object> now)
+        {
+            if (!(reply["parts"] is Dictionary<string, object> parts) || !(reply["new"] is Dictionary<string, object> fresh)) return null;
+            bool Take(object hash, out object piece)
+            {
+                piece = null;
+                if (!(hash is string h)) return false;
+                if (!fresh.TryGetValue(h, out piece) && (held == null || !held.TryGetValue(h, out piece))) return false;
+                now[h] = piece;
+                return true;
+            }
+            var whole = new Dictionary<string, object>();
+            foreach (var part in parts)
+            {
+                if (!(part.Value is Dictionary<string, object> cut))
+                {
+                    if (!Take(part.Value, out var piece)) return null;
+                    whole[part.Key] = piece;
+                }
+                else if (cut.TryGetValue("list", out var chunks) && chunks is ArrayList lists)
+                {
+                    var all = new ArrayList();
+                    foreach (var hash in lists)
+                    {
+                        if (!Take(hash, out var piece) || !(piece is ArrayList rows)) return null;
+                        all.AddRange(rows);
+                    }
+                    whole[part.Key] = all;
+                }
+                else if (cut.TryGetValue("dict", out chunks) && chunks is ArrayList dicts)
+                {
+                    var all = new Dictionary<string, object>();
+                    foreach (var hash in dicts)
+                    {
+                        if (!Take(hash, out var piece) || !(piece is Dictionary<string, object> rows)) return null;
+                        foreach (var row in rows) all[row.Key] = row.Value;
+                    }
+                    whole[part.Key] = all;
+                }
+                else return null;
+            }
+            return whole;
+        }
+
+        private Dictionary<string, object> Send(string method, string path, object body, long? seen, string have)
+        {
             HttpWebRequest request;
             try
             {
@@ -201,6 +273,10 @@ namespace SellerDesk
             request.ReadWriteTimeout = 30000;   // the default is 5 minutes of a stalled reply
             request.UserAgent = "SellerDesk";
             request.Accept = "application/json";
+            request.AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate;
+            // Two per host is the default: two slow answers then hold up every small one until it times out.
+            request.ServicePoint.ConnectionLimit = 6;
+            if (have != null) request.Headers["X-Have"] = have;
             if (token.Length > 0) request.Headers[HttpRequestHeader.Authorization] = "Bearer " + token;
             if (seen != null) request.Headers[HttpRequestHeader.IfMatch] = "\"" + seen.Value.ToString(CultureInfo.InvariantCulture) + "\"";
             var bytes = method == "GET" ? new byte[0] : Encoding.UTF8.GetBytes(body == null ? "" : json.Serialize(body));

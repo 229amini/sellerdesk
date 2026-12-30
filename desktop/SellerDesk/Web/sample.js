@@ -274,7 +274,7 @@
   for (const o of state.orders) Object.assign(o, { amount: parseFloat(o.total), currency: 'USD', sale: o.state !== 'Canceled', category: o.title.includes('Coins') ? 'Currency' : 'CustomItem', request: o.id === 'o6' || o.id === 'o7', offer: ((state.offers || []).find(x => x.title === o.title) || {}).id || '' });
   // Fees, worked out like the server does: every order pays every fee. ?fees starts with them on.
   Object.assign(state.finance.ledger, {
-    feesOn: location.search.includes('fees'), orderEach: {}, offerEach: {}, offerEachLog: {},
+    feesOn: location.search.includes('fees'), orderEach: {}, offerEach: {}, offerEachLog: {}, orderSkip: {},
     fees: [{ id: 'eldorado', name: 'Eldorado', items: 0.15, currency: 0.1 }, { id: 'withdraw', name: 'Withdrawal', items: 0.02, currency: 0.02 }, { id: 'manage', name: 'Management', items: 0.05, currency: 0.05 }],
   });
   const reprice = book => {
@@ -284,9 +284,20 @@
       const live = state.orders.find(x => x.id === id);
       const each = book.orderEach[id] != null ? book.orderEach[id] : live && live.offer != null ? (book.offerEachLog[live.offer] || []).reduce((v, e) => (!e.from || Date.parse(e.from) <= Date.parse(o.placed) ? e.each : v), null) : null;
       const base = each != null ? each * o.quantity : o.total;
-      o.cuts = book.fees.map(f => ({ fee: f.id, name: f.name, rate: f.items, amount: +(base * f.items).toFixed(4) }));
-      o.base = base;
-      o.pay = +(base - o.cuts.reduce((a, c) => a + c.amount, 0)).toFixed(4);
+      const after = amount => {
+        const cuts = book.fees.map(f => ({ fee: f.id, name: f.name, rate: f.items, amount: +(amount * f.items).toFixed(4) }));
+        return { base: amount, cuts, pay: +(amount - cuts.reduce((a, c) => a + c.amount, 0)).toFixed(4) };
+      };
+      delete o.sale;
+      delete o.skip;
+      Object.assign(o, after(base));
+      if (Math.abs(base - o.total) > 1e-9) {
+        o.sale = after(o.total);
+        o.skip = o.shares.map(s => s.person).filter(who => {
+          const own = (book.orderSkip[id] || {})[who], p = book.people.find(x => x.id === who);
+          return own !== undefined ? own : ((p && p.saleLog) || []).reduce((on, e) => Date.parse(e.from) <= Date.parse(o.placed) ? e.on : on, false);
+        });
+      }
     }
   };
   reprice(state.finance.ledger);
@@ -357,8 +368,10 @@
     if (type === 'setCost') { if (data.cost.trim()) book.costs[data.offer] = { cost: +data.cost, title: data.title }; else delete book.costs[data.offer]; }
     if (type === 'saveFees') Object.assign(book, { fees: data.fees, feesOn: true });
     if (type === 'orderEach') { if (data.each) book.orderEach[data.order] = +data.each; else delete book.orderEach[data.order]; }
+    if (type === 'orderSkip') (book.orderSkip[data.order] = book.orderSkip[data.order] || {})[data.person] = data.skip;
+    if (type === 'editPerson' && 'salePrice' in data) { const p = book.people.find(x => x.id === data.person); p.salePrice = data.salePrice; (p.saleLog = p.saleLog || []).push({ from: new Date().toISOString(), on: data.salePrice }); }
     if (type === 'offerEach') { (book.offerEachLog[data.offer] = book.offerEachLog[data.offer] || [{ from: '', each: null }]).push({ from: new Date().toISOString(), each: data.each ? +data.each : null }); if (data.each) book.offerEach[data.offer] = +data.each; else delete book.offerEach[data.offer]; }
-    if (/^(saveFees|orderEach|offerEach)$/.test(type)) { reprice(book); state.finance.ledger = Object.assign({}, book, { revision: book.revision + 1 }); state.finance.note = 'Saved'; }
+    if (/^(saveFees|orderEach|offerEach|orderSkip|editPerson)$/.test(type)) { reprice(book); state.finance.ledger = Object.assign({}, book, { revision: book.revision + 1 }); state.finance.note = 'Saved'; }
     if (type === 'personImage') { window.lastPicture = data.png; state.finance.note = 'Picture copied: paste it in the chat with Ctrl+V; saved in Downloads.'; }
     if (type === 'buyerNote') { if (data.note.trim()) book.buyers[data.buyer.toLowerCase()] = { name: data.buyer, note: data.note.trim() }; else delete book.buyers[data.buyer.toLowerCase()]; }
     const watch = state.rivals.data;
@@ -426,7 +439,7 @@
         o.pendingStock = true;
         const auto = (state.autoprice.data.rules[o.id] || {}).on;
         o.askOpen = o.stateText === 'Closed' && !auto && Number(o.stockDraft) > 0;
-        o.note = o.stateText !== 'Closed' ? 'Sending when you stop' : auto ? "Opens at today's price in a few seconds. Set 0 to stop." : 'Auto price is off here. Check the price, then open it.';
+        o.note = o.stateText !== 'Closed' ? 'Sending when you stop' : auto ? "Opens at today's price in a few seconds" : 'Auto price is off here. Check the price, then open it.';
       } else if (o) {
         Object.assign(o, { stateText: 'Active', listed: true, stockLive: Number(o.stockDraft), pendingStock: false, askOpen: false, note: "Reopened. The next check confirms it's listed." });
       }

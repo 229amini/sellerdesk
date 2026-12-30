@@ -439,7 +439,7 @@ col.c-place { width: 84px; } col.c-price, col.c-stock { width: 134px; } col.c-he
    and number in a row sits on one line and all rows are the same height. */
 .lined td { padding-block: 6px; vertical-align: middle; line-height: 20px; }
 .lined td :is(small, .sub) { display: block; margin-top: 4px; overflow: hidden; font-size: 12px; font-weight: 500; line-height: 15px; white-space: nowrap; text-overflow: ellipsis; }
-.lined td:not(:first-child):not([colspan]):not(:has(small, .sub, .solid, .low-note))::after { content: '\a0'; display: block; margin-top: 4px; font-size: 12px; line-height: 15px; }
+.lined td:not(:first-child):not([colspan]):not(:has(small, .sub, .solid))::after { content: '\a0'; display: block; margin-top: 4px; font-size: 12px; line-height: 15px; }
 .lined td b { overflow-wrap: normal; }
 .lined .named small, .lined .low-name small { margin-top: 2px; }
 .lined .low-name { min-width: 0; } .lined .low-name b { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -652,7 +652,9 @@ col.t-who, col.l-who { width: 26%; }
 .desk-side { display: flex; flex-direction: column; gap: 14px; padding-bottom: 20px; }
 .auto-desk { display: grid; gap: 10px; padding: 14px; flex: none; }
 .auto-desk .seg { display: flex; }
-.auto-desk .seg button { flex: 1; padding-inline: 2px; text-align: center; }
+.auto-desk .seg button { flex: 1 1 auto; padding-inline: 8px; text-align: center; }
+.auto-desk .seg .asked { box-shadow: inset 0 0 0 2px var(--teal); color: var(--ink); }
+.auto-desk.saving .seg [aria-checked=true] { opacity: .75; }
 .auto-desk.live .seg [aria-checked=true] { background: var(--good); color: var(--sheet); }
 .auto-desk > small { color: var(--muted); }
 .auto-desk .ask-note { padding: 10px 12px; font-size: 12px; }
@@ -803,6 +805,11 @@ label.chip { gap: 8px; cursor: pointer; }
 .people { display: flex; flex-direction: column; min-height: 0; margin-bottom: 20px; padding: 14px 8px 0; border-radius: var(--r-l); background: var(--sheet); overflow: hidden; }
 .people > .acts { padding: 10px 8px 12px; border-bottom: 1px solid var(--line); flex-wrap: nowrap; }
 .people > .acts > * { flex: 1 1 auto; }
+/* Settle, Copy as image and Excel share one line at every panel width. */
+.settle { container-type: inline-size; }
+.settle > .acts { flex-wrap: nowrap; gap: 6px; }
+.settle > .acts > * { flex: 0 1 auto; padding-inline: 11px; white-space: nowrap; }
+@container (max-width: 300px) { .settle > .acts { gap: 5px; } .settle > .acts > * { padding-inline: 6px; font-size: 12px; } }
 .owed-all { display: grid; line-height: 1.2; padding: 0 8px; }
 .owed-all b { font-size: 28px; font-weight: 800; letter-spacing: -.02em; }
 .owed-all small { color: var(--muted); font-weight: 700; }
@@ -828,19 +835,46 @@ label.chip { gap: 8px; cursor: pointer; }
 .owed.clear b { color: var(--muted); }
 .owed.ahead b { color: var(--good); }
 col.f-placed { width: 74px; } col.f-buyer { width: 14%; } col.f-qty { width: 58px; } col.f-total { width: 128px; } col.f-whose { width: 26%; }
-.open col.f-whose { width: 30%; }
+.open col.f-whose { width: 384px; } .open col.f-total { width: 112px; } .open col.f-qty { width: 72px; }
 .finance td.n small { white-space: normal; }
+col.f-each { width: 92px; } .finance input.cost { width: 100%; min-width: 0; padding-inline: 8px; text-align: right; }
+/* The price box needs its room, so the date and the buyer go under the item earlier; under 700 px the box is in Split only. */
+@container (max-width: 960px) {
+  .finance.priced .when { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .finance.priced :is(col.f-placed, col.f-buyer), .finance.priced :is(th, td):is(:nth-child(1), :nth-child(3)) { display: none; }
+  .finance.priced .named > small:not(.when) { display: none; }
+}
+@container (max-width: 700px) { .finance.priced col.f-each, .finance.priced :is(th, td):nth-child(5) { display: none; } }
 .mine col.f-qty { width: 84px; } .mine col.f-total { width: 96px; }
-.give { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+@container (max-width: 460px) { .mine .thumb { display: none; } .mine col.f-qty { width: 66px; } .mine col.f-total { width: 82px; } .mine col.f-whose { width: 84px; } }
+.give { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.give > .chip { min-width: 0; } .give > .chip.quiet, .give > .menu-wrap { flex: none; }
+.chip.more { gap: 3px; padding-right: 7px; } .chip.more .icon { width: 14px; height: 14px; }
+.give-menu { position: fixed; inset: auto; margin: 0; border: 0; color: var(--ink); overflow: auto; overscroll-behavior: contain; transform-origin: top left; }
+.give-menu .menu-item { display: flex; align-items: center; gap: 10px; max-width: 280px; }
+.give-menu .avatar { width: 24px; height: 24px; border-radius: 8px; font-size: 12px; }
+.give-menu .menu-item:hover .avatar { background: var(--teal); color: #fff; }
+@container (max-width: 1100px) { .finance.open col.f-whose { width: 340px; } .finance.open col.f-buyer { width: 100px; } .chip.more span { display: none; } .chip.more { padding-inline: 7px; } }
+/* In a narrow table the third name goes first, then the second: More still has them. */
+@container (max-width: 860px) { .finance.open col.f-whose { width: 250px; } .give > .chip:nth-child(3):not(.quiet) { display: none; } }
+.finance .named > b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+@container (max-width: 440px) { .finance.open .thumb { display: none; } .finance.open col.f-total { width: 96px; } .finance.open col.f-qty { width: 58px; } }
+.give-bar { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.give-head { margin: 0; padding: 10px 8px 2px; overflow: hidden; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
+.give-head b { color: var(--ink); }
+.giving { display: flex; align-items: center; }
+.giving .person { flex: 1; } .giving .x { flex: none; width: 26px; color: var(--muted); }
+.giving .person:hover .avatar { background: var(--teal); color: #fff; }
 .chip.usual { background: var(--teal); color: #fff; }
 .chip.usual:hover { background: var(--lip); }
 .chip.quiet { background: none; color: var(--tealink); }
 tr.on .chip:not(.usual, .quiet) { background: var(--sheet); }
-.chip kbd { min-width: 16px; font: inherit; font-size: 12px; opacity: .75; }
-select.chip { width: 56px; min-height: 28px; padding: 2px 20px 2px 8px; box-shadow: none; background-color: var(--raised); background-position: right 6px center; background-size: 12px; }
+select.chip { min-height: 28px; padding: 2px 20px 2px 8px; box-shadow: none; background-color: var(--raised); background-position: right 6px center; background-size: 12px; }
 .shares { display: grid; }
 .share-row { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--line); }
-.share-head { display: flex; justify-content: space-between; }
+.share-add { margin-top: 4px; }
+.share-head { display: flex; align-items: center; gap: 8px; }
+.share-head b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .share-head small { color: var(--muted); }
 .share-ctl { display: flex; align-items: center; gap: 6px; }
 .share-ctl .quick { margin-right: auto; }
@@ -852,31 +886,25 @@ select.chip { width: 56px; min-height: 28px; padding: 2px 20px 2px 8px; box-shad
 .person-list { flex: 1; min-height: 0; display: flex; flex-direction: column; padding-top: 12px; }
 .person-list > .list-line { padding: 0 18px 8px; }
 .person-list > .scroll { flex: 1; padding: 0 8px 8px; container-type: inline-size; }
-.person-cols { flex: 1; min-height: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(270px, 1fr); gap: 0; overflow: auto; }
-.person-col { display: flex; flex-direction: column; min-height: 0; border-radius: 0; }
-.person-col + .person-col { border-left: 2px solid var(--line); }
-.person-col > .aside-head { padding-bottom: 10px; }
-.person-col .who { display: grid; }
+.person-list .list-line { white-space: normal; }
 .team-page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .team-page > .note { padding: 12px 18px 0; }
-.team-cols .job { cursor: default; } .team-cols .job:hover { background: none; }
-.team-cols .person-col > .line { align-self: flex-start; margin: 10px 0; }
-.team-cols select.chip { width: 88px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%237d9da1' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; }
-aside .aside-body > .find { width: auto; }
-.member-person { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px; align-items: center; color: var(--muted); }
-.member-person select { color: var(--ink); }
-.team-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 18px; padding: 12px 18px; border-top: 2px solid var(--line); }
-.team-foot .member-person { grid-template-columns: auto 220px; }
-.team-items { display: grid; }
-.team-items .job { cursor: pointer; }
-.person-col .who small { color: var(--muted); }
-.person-col .job { cursor: pointer; padding: 6px 8px; margin: 0 -8px; border-radius: 10px; }
-.person-col .job:hover { background: var(--raised); }
-.person-col .job.on { background: var(--tint); }
-.person-col .scroll { padding: 0 8px; margin: 0 -8px; }
-.job .units { font-weight: 700; white-space: nowrap; }
-.job .fix { color: var(--tealink); font-weight: 700; }
-.work:not(.solo) .person-col .fix { display: none; }
+.team-page > .scroll { flex: 1; padding: 0 8px 8px; }
+.team-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-height: 56px; padding: 10px 18px 8px; }
+.team-bar > :last-child { margin-left: auto; } .team-bar > .find { flex: 1 1 110px; max-width: 210px; }
+.team-bar > .note { flex: 1 1 70px; min-width: 0; margin: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.team-table col.t-member { width: 84px; }
+.team-table.tight :is(th, td):first-child { position: sticky; left: 0; z-index: 1; background: var(--sheet); } .team-table.tight th:first-child { z-index: 3 !important; } .team-table.tight tr.on > td:first-child { background: var(--tint); }
+.team-table.tight col.t-member { width: 66px; } .team-table.tight .team-name { font-size: 12px; }
+.team-table td { padding-block: 5px; } .team-table td.mid, .team-table th.mid { padding-inline: 4px; }
+.team-table .it { cursor: pointer; } .team-table .named { min-width: 0; } .team-table .named > b { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.team-table .named small { display: block; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.team-table .named small.free { color: var(--hurry); font-weight: 700; }
+.team-name { display: grid; justify-items: center; width: 100%; padding: 4px 2px; border-radius: 9px; font-weight: 700; }
+.team-name .clip { max-width: 100%; } .team-name small { font-weight: 500; white-space: nowrap; }
+.team-name:hover { background: var(--raised); } .team-name[aria-pressed=true] { background: var(--teal); color: #fff; } .team-name[aria-pressed=true] small { color: inherit; }
+.team-tick { display: inline-grid; place-items: center; width: 34px; height: 30px; border-radius: 10px; background: var(--raised); color: #fff; }
+.team-tick .icon { width: 18px; height: 18px; } .team-tick:hover { box-shadow: inset 0 0 0 2px var(--tealink); } .team-tick.on { background: var(--teal); }
 .balance { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.5px; border-radius: var(--r); overflow: hidden; }
 .balance > div { display: grid; align-content: start; padding: 8px 12px; background: var(--raised); }
 .balance small { color: var(--muted); }
@@ -923,9 +951,10 @@ td.acct.on { background: var(--tint); }
 .on-sale .icon { width: 15px; height: 15px; color: var(--muted); transition: transform .16s var(--out); }
 .open .on-sale .icon { transform: rotate(90deg); }
 .own { display: inline-block; margin-right: 12px; }
-.low-note { margin-top: 5px; font-size: 12px; }
-.unsaved .low-note { color: var(--wrong); display: grid; gap: 5px; }
-.low-price .solid, .low-price .small { margin-top: 5px; }
+.low-item { display: flex; align-items: center; gap: 10px; min-width: 0; } .low-item .stock-name { flex: 0 1 auto; min-width: 0; } .low-item .line { flex: none; }
+.low-name small.doing { color: var(--hurry); font-weight: 700; }
+.low-say > td { padding-top: 0; } .low-say .why { color: var(--ink); }
+tr:has(+ .low-say) > td { border-bottom: 0; }
 .stock-note { margin-top: 4px; font-size: 12px; }
 th.s-listed { width: 11%; } th.s-hold { width: 13%; } th.s-acct { width: 10%; } th.s-item { width: 24%; }
 .stock-shared li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px 12px; align-items: center; padding: 9px 0; border-top: 1px solid var(--line); }
@@ -1046,7 +1075,8 @@ th.s-listed { width: 11%; } th.s-hold { width: 13%; } th.s-acct { width: 10%; } 
   .fin { grid-template-columns: 196px minmax(0, 1fr); gap: 12px; } .person .avatar { display: none; }
   .fin .work:not(.solo) { grid-template-columns: minmax(0, 1fr) 280px; gap: 12px; } .people > .acts { padding-inline: 4px; gap: 6px; } .people > .acts .icon { display: none; } .balance > div { padding-inline: 9px; } .balance b { font-size: 14px; }
   .finance :is(th, td) { padding-inline: 6px; } .finance .thumb { display: none; }
-  .finance col.f-placed { width: 68px; } .finance col.f-buyer { width: 84px; } .finance col.f-qty { width: 48px; } .finance col.f-total { width: 88px; } .finance.open col.f-whose { width: 182px; }
+  .finance col.f-placed { width: 68px; } .finance col.f-buyer { width: 84px; } .finance col.f-qty { width: 48px; } .finance col.f-total { width: 88px; }
+  .giving .avatar { display: grid; width: 24px; height: 24px; border-radius: 8px; font-size: 12px; } .giving .owed { display: none; }
   .finance .give { gap: 4px; } .finance .chip { padding-inline: 8px; }
   .bar .sortby > span { display: none; }
   .find { width: 170px; }

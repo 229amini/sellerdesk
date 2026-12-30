@@ -55,6 +55,78 @@ class LedgerTests(unittest.TestCase):
         self.assertEqual(stored["net"], 8.5)  # 15 % fallback for items
         self.assertFalse(stored["netExact"])
 
+    def fees_on(self):
+        self.ledger.set_fees({"fees": [{"id": "e", "name": "Eldorado", "items": 0.1, "currency": 0.1}]})
+
+    def owed(self, person):
+        return next(r["earned"] for r in self.ledger.summary() if r["person"] == person["id"])
+
+    def shared(self, order_id="o1", placed="2026-11-01T10:00:00Z"):
+        self.ledger.put_order(order_id, order(total=12.0, quantity=10, placed=placed, shares=[
+            {"person": self.ann["id"], "units": 5}, {"person": self.bob["id"], "units": 5}]))
+
+    def test_one_person_counted_at_what_the_buyer_paid(self):
+        self.fees_on()
+        self.shared()
+        self.ledger.set_order_each("o1", {"each": 1.0})
+        self.assertEqual((self.owed(self.ann), self.owed(self.bob)), (4.5, 4.5))
+        self.ledger.set_order_skip("o1", {"person": self.ann["id"], "skip": True})
+        self.assertEqual((self.owed(self.ann), self.owed(self.bob)), (5.4, 4.5))   # $6 less 10%, Bob's stays
+        self.assertEqual(Ledger(self.path).snapshot()["orders"]["o1"]["skip"], [self.ann["id"]])
+        self.ledger.set_order_each("o1", {"each": None})    # no price of yours: nothing left to leave out
+        saved = self.ledger.snapshot()["orders"]["o1"]
+        self.assertTrue("sale" not in saved and "skip" not in saved)
+        self.assertEqual(self.owed(self.ann), 5.4)
+
+    def test_a_person_always_at_the_sale_price_from_now_on(self):
+        self.fees_on()
+        for name, day in (("old", 1), ("new", 3), ("later", 5)):
+            self.shared(name, f"2026-11-0{day}T10:00:00Z")
+            self.ledger.set_order_each(name, {"each": 1.0})
+        ann = self.ann["id"]
+        self.ledger.update_person(ann, {"salePrice": True}, now=parse_moment("2026-11-02T00:00:00Z"))
+        self.ledger.update_person(ann, {"salePrice": True, "note": "x"}, now=parse_moment("2026-11-02T01:00:00Z"))
+        self.ledger.update_person(ann, {"salePrice": False}, now=parse_moment("2026-11-04T00:00:00Z"))
+        skips = lambda: {k: o.get("skip", []) for k, o in self.ledger.snapshot()["orders"].items()}
+        self.assertEqual(skips(), {"old": [], "new": [ann], "later": []})
+        self.assertEqual(len(self.ledger.snapshot()["people"][0]["saleLog"]), 2)
+        self.ledger.set_order_skip("new", {"person": ann, "skip": False})       # the order comes first
+        self.ledger.set_order_skip("old", {"person": ann, "skip": True})
+        self.assertEqual(skips(), {"old": [ann], "new": [], "later": []})
+        self.ledger.set_order_skip("new", {"person": ann, "skip": None})
+        self.assertEqual(skips()["new"], [ann])
+
+    def test_the_offers_price_is_left_out_too(self):
+        self.fees_on()
+        self.ledger.set_offer_each("gun", {"each": 1.1}, now=parse_moment("2026-10-01T00:00:00Z"))
+        self.ledger.put_order("o1", {**order(total=12.0, quantity=10, shares=[
+            {"person": self.ann["id"], "units": 10}]), "offer": "gun"})
+        self.ledger.set_order_each("o1", {"each": 1.0})
+        self.ledger.set_order_skip("o1", {"person": self.ann["id"], "skip": True})
+        self.assertEqual(self.owed(self.ann), 10.8)
+
+    def test_a_settled_order_keeps_who_was_left_out(self):
+        self.fees_on()
+        self.shared()
+        self.ledger.set_order_each("o1", {"each": 1.0})
+        self.ledger.set_order_skip("o1", {"person": self.ann["id"], "skip": True})
+        self.ledger.add_payment({"person": self.ann["id"], "amount": 5.4, "date": "2026-11-02",
+                                 "from": "2026-11-01", "until": "2026-11-01"})
+        self.ledger.set_order_skip("o1", {"person": self.ann["id"], "skip": False})
+        self.ledger.set_order_each("o1", {"each": 0.5})
+        self.assertEqual((self.owed(self.ann), self.owed(self.bob)), (5.4, 4.5))
+        self.shared()       # saved over, like a changed split
+        self.assertEqual((self.owed(self.ann), self.owed(self.bob)), (5.4, 4.5))
+
+    def test_bad_exclusions(self):
+        for body in ({"person": self.ann["id"], "skip": 1}, {"skip": True}):
+            with self.assertRaises(ValueError):
+                self.ledger.set_order_skip("o1", body)
+        with self.assertRaises(NotFound):
+            self.ledger.set_order_skip("o1", {"person": "ghost", "skip": True})
+        with self.assertRaises(ValueError):
+            self.ledger.update_person(self.ann["id"], {"salePrice": "yes"})
+
     def test_part_of_a_unit(self):
         a, b = self.ann["id"], self.bob["id"]
         # A one-unit custom order split 70/30, given as decimals the way the percent box sends them.
@@ -167,7 +239,7 @@ class LedgerTests(unittest.TestCase):
             self.assertEqual(json.load(file)["revision"], 2)
         again = Ledger(self.path)
         self.assertEqual([p["name"] for p in again.snapshot()["people"]], ["Ann", "Bob"])
-        self.assertEqual(set(again.snapshot()), {"revision", "people", "orders", "payments", "summary", "feeRates", "costs", "buyers", "feesOn", "fees", "orderEach", "offerEach", "offerEachLog"})
+        self.assertEqual(set(again.snapshot()), {"revision", "people", "orders", "payments", "summary", "feeRates", "costs", "buyers", "feesOn", "fees", "orderEach", "offerEach", "offerEachLog", "orderSkip"})
 
     def test_missing_shares_is_refused(self):
         self.ledger.put_order("o1", order(shares=[{"person": self.ann["id"], "units": 1}]))

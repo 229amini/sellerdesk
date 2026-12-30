@@ -23,18 +23,19 @@ namespace SellerDesk
         }
 
         private const string Sealed = "P:", Plain = "W:";
-        private static readonly string CachePath = Path.Combine(Config.Home, "last-view.dat");
+        private const string LastView = "last-view.dat";
         private static readonly object gate = new object();
 
         public readonly Dictionary<string, Part> Parts = new Dictionary<string, Part>();
 
         /// <summary>Null when there is none, when it's locked, or when it belongs to another account or server.</summary>
-        public static PageCache Load(Config config)
+        public static PageCache Load(Config config, string name = LastView)
         {
+            var path = Path.Combine(Config.Home, name);
             try
             {
-                if (!File.Exists(CachePath)) return null;
-                var text = File.ReadAllText(CachePath);
+                if (!File.Exists(path)) return null;
+                var text = File.ReadAllText(path);
                 var mark = config.HasPassword ? Sealed : Plain;
                 if (!text.StartsWith(mark, StringComparison.Ordinal)) return null;
                 text = text.Substring(mark.Length);
@@ -61,14 +62,15 @@ namespace SellerDesk
             }
             catch (Exception error)   // a copy of what the servers hold: anything wrong with it means starting without it
             {
-                Config.Log("last view: " + error.Message);
+                Config.Log(name + ": " + error.Message);
                 return null;
             }
         }
 
         /// <summary>Safe from any thread. The parts must not change afterwards.</summary>
-        public void Save(Config config)
+        public void Save(Config config, string name = LastView)
         {
+            var path = Path.Combine(Config.Home, name);
             try
             {
                 var parts = new Dictionary<string, object>();
@@ -77,16 +79,16 @@ namespace SellerDesk
                 lock (gate)
                 {
                     if (!config.HasPassword)
-                        Config.WriteWhole(CachePath, Plain + Convert.ToBase64String(ProtectedData.Protect(packed, null, DataProtectionScope.CurrentUser)));
+                        Config.WriteWhole(path, Plain + Convert.ToBase64String(ProtectedData.Protect(packed, null, DataProtectionScope.CurrentUser)));
                     else if (Vault.IsOpenFor(config.PassCheck))
-                        Config.WriteWhole(CachePath, Sealed + Vault.Seal(Convert.ToBase64String(packed)));
-                    else if (File.Exists(CachePath) && !File.ReadAllText(CachePath).StartsWith(Sealed, StringComparison.Ordinal))
-                        File.Delete(CachePath);   // from before the password was set, so it must not outlive it
+                        Config.WriteWhole(path, Sealed + Vault.Seal(Convert.ToBase64String(packed)));
+                    else if (File.Exists(path) && !File.ReadAllText(path).StartsWith(Sealed, StringComparison.Ordinal))
+                        File.Delete(path);   // from before the password was set, so it must not outlive it
                 }
             }
             catch (Exception error)
             {
-                Config.Log("last view: " + error.Message);
+                Config.Log(name + ": " + error.Message);
             }
         }
 

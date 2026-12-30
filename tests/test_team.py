@@ -24,7 +24,9 @@ class AlertServer:
 
     def __init__(self, teams=True):
         self.events, self.claims, self.answers, self.sinces = [], [], [], []
+        self.handed = []
         self.members = [{"id": 1, "name": "Owner", "owner": True}, {"id": 7, "name": "Sam"}, {"id": 8, "name": "Kim"}]
+        self.renames, self.takes_names = [], True
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -42,6 +44,15 @@ class AlertServer:
                 outer.events.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
                 self.reply(200, {"id": 1})
 
+            def do_PUT(self):
+                names = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["names"]
+                if not (teams and outer.takes_names):
+                    return self.reply(404, {"error": "not found"})
+                outer.renames.append(names)
+                for member in outer.members:
+                    member["name"] = names.get(str(member["id"]), member["name"])
+                self.reply(200, {"members": outer.members})
+
             def do_GET(self):
                 path = urlsplit(self.path).path
                 if path == "/v1/events/answers":
@@ -50,6 +61,7 @@ class AlertServer:
                     found = {"now": 0, "answers": [a for a in outer.answers if a["at"] > since]}
                     if teams:
                         found["claims"] = [c for c in outer.claims if c["at"] > since]
+                        found["handed"] = [h for h in outer.handed if h["at"] > since]
                     self.reply(200, found)
                 elif path == "/v1/events/team" and teams:
                     self.reply(200, {"members": outer.members})
@@ -76,6 +88,7 @@ class AlertServer:
 
 class TeamCase(unittest.TestCase):
     teams = True
+    own = [mock.Mock(id="offer-1"), mock.Mock(id="offer-2")]
 
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -92,7 +105,8 @@ class TeamCase(unittest.TestCase):
         self.ledger = Ledger(os.path.join(self.dir.name, "ledger.json"))
         with mock.patch("sellerdesk.channels.time.time", return_value=at or self.clock.now):
             self.webhook = Webhook(self.hub.url, "key")
-        self.team = Team(os.path.join(self.dir.name, "team.json"), self.ledger, self.webhook.members, clock=self.clock)
+        self.team = Team(os.path.join(self.dir.name, "team.json"), self.ledger, self.webhook.members, clock=self.clock,
+                         offers=lambda: self.own, rename=self.webhook.rename)
         self.webhook.use_team(self.team)
         self.phone = Recorder()
         state = getattr(self, "engine", None) and json.loads(json.dumps(self.engine.state))
@@ -288,6 +302,21 @@ class Claims(TeamCase):
                 self.tick()
                 self.assertEqual(self.shares(order), [(self.sam, 3)])
 
+    def test_the_taker_goes_by_their_finance_name(self):
+        self.team.set_offer("offer-1", {"on": True})
+        self.api.paid = [self.order("o1")]
+        self.tick()
+        self.hub.claim("o1", 7, self.clock.now + 5)
+        self.tick()
+        hub_name = self.team.taken_by("o1")
+        self.assertTrue(hub_name)                       # not linked yet: the alert server's own name
+        self.team.set_person("7", {"person": self.kim})
+        self.assertEqual(self.team.taken_by("o1"), self.ledger.person_name(self.kim))
+        self.assertNotEqual(self.team.taken_by("o1"), hub_name)
+        self.hub.claim("o1", None, self.clock.now + 5)
+        self.tick()
+        self.assertEqual(self.team.taken_by("o1"), "")
+
     def test_given_back_and_taken_by_another_between_two_checks(self):
         self.paid()
         self.hub.claim("o1", 7, self.clock.now + 5)
@@ -295,6 +324,15 @@ class Claims(TeamCase):
         self.hub.claim("o1", 8, self.clock.now + 9)
         self.tick()
         self.assertEqual(self.shares(), [(self.kim, 3)])
+
+    def test_an_order_you_accept_yourself_stays_to_assign(self):
+        self.team.view()
+        self.team.set_person("1", {"person": self.sam})
+        self.paid()
+        self.hub.claim("o1", 1, self.clock.now + 5)
+        self.tick()
+        self.assertIsNone(self.shares())
+        self.assertEqual(self.team.taken_by("o1"), "")
 
     def test_reading_a_claim_twice_changes_nothing(self):
         self.paid()
@@ -336,10 +374,24 @@ class HandOver(TeamCase):
         self.assertEqual(self.reminders(), [])
         self.tick(60)
         sent = self.reminders()[0]
-        self.assertTrue(sent["body"].endswith("\nTaken by Sam"))
+        self.assertTrue(sent["body"].endswith("\nTaken by Sam P"))
         self.assertEqual((sent["title"], sent["key"], "team" in sent), ("Hand over", "h-o1", False))
         self.assertIn("Taken by Sam", self.phone.sent[-1].body)
-        self.assertEqual(self.phone.lists[-1]["orders"][0]["f"], "Taken by Sam")
+        self.assertEqual(self.phone.lists[-1]["orders"][0]["f"], "Taken by Sam P")
+
+    def test_the_widget_names_your_account_only_when_no_member_has_it(self):
+        self.engine._source = lambda order: "From Main 3"
+        self.deliver()
+        self.assertEqual(self.phone.lists[-1]["orders"][0]["f"], "Taken by Sam P")
+        self.hub.claim("o1", None, self.clock.now + 5)
+        self.tick()
+        self.assertEqual(self.phone.lists[-1]["orders"][0]["f"], "From Main 3")
+
+    def test_the_widget_names_your_account_when_you_took_it(self):
+        self.engine._source = lambda order: "From Main 3"
+        self.team.view()
+        self.deliver(claimed=1)
+        self.assertEqual(self.phone.lists[-1]["orders"][0]["f"], "From Main 3")
 
     def test_survives_a_restart(self):
         self.deliver()
@@ -353,6 +405,37 @@ class HandOver(TeamCase):
         self.tick(600)
         self.assertNotIn("aken by", self.reminders()[0]["body"])
         self.assertNotIn("f", self.phone.lists[-1]["orders"][0])
+
+    def done(self, at=5):
+        self.hub.handed.append({"key": "o1", "at": self.clock.now + at, "member": {"id": 7, "name": "Sam"}})
+
+    def test_the_members_done_is_the_owners_done(self):
+        self.deliver()
+        self.tick(300)
+        self.done()
+        self.tick(30)
+        self.assertEqual(self.engine.handover_view()["orders"], [])
+        self.assertIn({"key": "h-o1", "resolved": True}, self.hub.events)
+        self.tick(900)
+        self.assertEqual(self.reminders(), [])
+
+    def test_a_done_from_before_the_order_reads_as_delivered(self):
+        self.engine.tick()
+        self.paid()
+        self.hub.claim("o1", 7, self.clock.now + 5)
+        self.tick()
+        self.done()
+        self.tick()
+        self.api.paid, self.api.delivered = [], [self.order(delivered_at=self.clock.now)]
+        self.tick()
+        self.tick(900)
+        self.assertEqual((self.reminders(), self.engine.handover_view()["orders"]), ([], []))
+
+    def test_the_buyer_confirming_ends_the_members_question(self):
+        self.deliver()
+        self.api.delivered = []
+        self.tick()
+        self.assertIn({"key": "h-o1", "resolved": True}, self.hub.events)
 
     def test_an_order_nobody_claimed_reads_as_before(self):
         self.deliver(claimed=None)
@@ -411,6 +494,97 @@ class Restarts(TeamCase):
         self.start()
         self.assertEqual(self.team.view()["offers"], [])
         self.assertTrue(any(".bad-" in name for name in os.listdir(self.dir.name)))
+
+
+class Learning(TeamCase):
+    """A member gets the offers they have delivered, by themselves."""
+
+    def setUp(self):
+        super().setUp()
+        self.team.set_person("7", {"person": self.sam})
+        self.team.set_person("8", {"person": self.kim})
+
+    def given(self, offer="offer-1"):
+        return self.team.view()["given"].get(offer)
+
+    def test_what_they_delivered_before(self):
+        self.by_hand((self.sam, 2), (self.kim, 1))
+        self.tick()
+        self.assertIsNone(self.given())
+        self.tick(600)
+        self.assertEqual(self.given(), ["7", "8"])
+        self.assertIsNone(self.given("offer-2"))
+        self.api.paid = [self.order("o2")]
+        self.tick()
+        self.assertEqual(self.hub.orders()[-1]["team"]["members"], ["7", "8"])
+
+    def test_a_wrong_click_undone_in_time(self):
+        self.by_hand((self.sam, 3))
+        self.tick()
+        self.by_hand((self.kim, 3))
+        self.tick(600)
+        self.tick(600)
+        self.assertEqual(self.given(), ["8"])
+
+    def test_taken_away_stays_away(self):
+        self.by_hand((self.sam, 3))
+        self.tick()
+        self.tick(600)
+        self.team.set_items("7", {"remove": ["offer-1"]})
+        self.start()
+        self.tick()
+        self.tick(600)
+        self.assertIsNone(self.given())
+
+    def test_taken_away_before_it_was_learned(self):
+        self.team.set_items("7", {"add": ["offer-1"]})
+        self.team.set_items("7", {"remove": ["offer-1"]})
+        self.by_hand((self.sam, 3))
+        self.tick()
+        self.tick(600)
+        self.assertIsNone(self.given())
+
+    def test_an_offer_for_everyone_stays_so(self):
+        self.team.set_offer("offer-1", {"on": True})
+        self.by_hand((self.sam, 3))
+        self.tick()
+        self.tick(600)
+        self.assertIs(self.given(), True)
+
+    def test_an_offer_that_is_not_yours_any_more(self):
+        self.own = [mock.Mock(id="offer-2")]
+        self.by_hand((self.sam, 3))
+        self.tick()
+        self.tick(600)
+        self.assertIsNone(self.given())
+
+
+class Names(TeamCase):
+    def test_the_alert_server_gets_the_finance_names(self):
+        self.team.set_person("7", {"person": self.sam})
+        self.tick()
+        self.tick(61)
+        self.assertEqual(self.hub.renames, [{"7": "Sam P"}])
+        self.assertEqual([m["name"] for m in self.team.view()["members"]], ["Owner", "Sam P", "Kim"])
+
+    def test_one_that_takes_no_names_is_asked_once(self):
+        self.hub.takes_names = False
+        self.team.set_person("7", {"person": self.sam})
+        with mock.patch.object(self.webhook, "rename", wraps=self.webhook.rename) as rename:
+            self.team._rename = rename
+            self.tick()
+            self.tick(61)
+        self.assertEqual(rename.call_count, 1)
+
+    def test_a_failed_send_goes_again(self):
+        self.team.set_person("7", {"person": self.sam})
+        self.team._rename = mock.Mock(side_effect=[OSError("down"), True])
+        self.tick()
+        self.tick()
+        self.assertEqual(self.team._rename.call_count, 1)
+        self.tick(61)
+        self.assertEqual(self.team._rename.call_count, 2)
+        self.assertEqual(self.team._data["members"][1]["name"], "Sam P")
 
 
 class SettingsView(TeamCase):

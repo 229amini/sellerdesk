@@ -58,7 +58,42 @@ namespace SellerDesk
         public bool NeedsConfirm { get => needsConfirm; set => Set(ref needsConfirm, value); }
 
         /// <summary>Why your edit isn't on Eldorado. The row stays red, with your value kept, until it is.</summary>
-        public string Unsaved { get => unsaved; set => Set(ref unsaved, value); }
+        public string Unsaved
+        {
+            get => unsaved;
+            set
+            {
+                ParkedAt = null;
+                Set(ref unsaved, value);
+            }
+        }
+
+        /// <summary>When Eldorado refused the edit because you were offline. It goes out by itself once you are back.</summary>
+        public DateTime? ParkedAt { get; private set; }
+        public double? ParkedLowest { get; private set; }   // the lowest price then: a price of yours is only sent into the same market
+
+        public double? ParkedPrice { get; private set; }    // and the offer as it was, so nothing undoes a change made elsewhere since
+        public int? ParkedStock { get; private set; }
+
+        public void Park()
+        {
+            Unsaved = "You're offline on Eldorado, so this waits until you are back.";
+            ParkedAt = DateTime.UtcNow;
+            ParkedLowest = LowestValue;
+            ParkedPrice = LivePrice;
+            ParkedStock = Offer.Quantity;
+            Note = "Sends when you're online";
+        }
+
+        /// <summary>Park for a change kept from before a restart, with what it was made against then.</summary>
+        public void Unpack(double at, double? lowest, double? price, int? stock)
+        {
+            Park();
+            ParkedAt = DateTimeOffset.FromUnixTimeMilliseconds((long)at).UtcDateTime;
+            ParkedLowest = lowest;
+            ParkedPrice = price;
+            ParkedStock = stock;
+        }
 
         /// <summary>A price Eldorado accepted, kept until a later read of your offers shows it.</summary>
         public double? SentPrice;
@@ -213,7 +248,8 @@ namespace SellerDesk
             ["rivals"] = RivalsToWeb(),
             ["pendingPrice"] = PendingPrice != null,
             ["pendingStock"] = PendingQuantity != null,
-            ["unsaved"] = unsaved,
+            ["unsaved"] = ParkedAt == null ? unsaved : null,
+            ["parked"] = ParkedAt != null,
             ["checking"] = SentPrice != null,
             ["picture"] = Offer.Picture,
             ["largePicture"] = Offer.LargePicture.Length > 0 ? Offer.LargePicture : Offer.Picture,

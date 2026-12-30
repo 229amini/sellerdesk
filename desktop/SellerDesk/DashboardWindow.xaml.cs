@@ -60,6 +60,7 @@ namespace SellerDesk
         private readonly HashSet<string> dismissed = new HashSet<string>();
         private readonly List<Job> outbox = new List<Job>();   // writes to Eldorado, one at a time, oldest first
         private bool sending;
+        private readonly DateTime autoSoon = DateTime.UtcNow.AddMinutes(3);   // by then a server that has Auto price has answered
         private volatile bool writing;   // the refresh loop holds off while the outbox has work
         private DateTime outboxHeld;     // UTC; the outbox waits until then after Eldorado asked for fewer requests
         private int slowDowns;           // in a row, so each wait is longer than the last
@@ -118,6 +119,7 @@ namespace SellerDesk
             redraw.Tick += (_, __) =>
             {
                 redraw.Stop();
+                KeepUnsent();
                 Push();
             };
             Closing += (_, e) =>
@@ -125,6 +127,7 @@ namespace SellerDesk
                 if (Replaced) return;
                 if (waiting.Count == 0 && outbox.Count == 0)
                 {
+                    KeepUnsent();
                     KeepView();
                     return;
                 }
@@ -351,7 +354,8 @@ namespace SellerDesk
                 ["offline"] = rows.Any(r => r.State == "Offline"),
                 ["problem"] = problem,
                 ["closeNote"] = CloseNote(),
-                ["unsaved"] = rows.Count(r => r.Unsaved != null),
+                ["unsaved"] = rows.Count(r => r.Unsaved != null && r.ParkedAt == null),
+                ["parked"] = rows.Count(r => r.ParkedAt != null),
                 ["checked"] = Stamp(pricesChecked),
                 ["refresh"] = new Dictionary<string, object> { ["busy"] = checkAsked != null, ["done"] = Stamp(checkDone), ["failed"] = checkFailed },
                 ["siteChecked"] = Stamp(siteChecked ?? pricesChecked),
@@ -746,6 +750,7 @@ namespace SellerDesk
         {
             if (locked || Replaced || settingsOpen || !config.HasPassword || DateTime.UtcNow - lastActive < TimeSpan.FromMinutes(IdleLockMinutes)) return;
             if (waiting.Count > 0 || outbox.Count > 0 || updateStarting) return;   // a change still on its way: lock once it's sent
+            KeepUnsent();
             KeepView();
             Vault.Close();
             Config.Log("locked after " + IdleLockMinutes + " idle minutes");
@@ -978,6 +983,7 @@ namespace SellerDesk
                             book.Note(rows, DateTime.UtcNow);
                             book.Save();
                         }
+                        SendParked(readAt);
                         Resort();
                         CheckEnded(readAt, problem);
                         Later();
@@ -1063,6 +1069,7 @@ namespace SellerDesk
             }
             rows.RemoveAll(r => offers.All(o => o.Id != r.Offer.Id));
             offersRead = true;
+            RestoreUnsent();
             Later();
         }
 
@@ -1346,6 +1353,50 @@ namespace SellerDesk
             if (row.PendingQuantity != null) SendQuantity(row);
         }
 
+        /// <summary>
+        /// Sends what waited, while Eldorado had you offline or SellerDesk was closed, after a read that shows you online.
+        /// It goes only while the offer is as it was, and a price only while the lowest price is still the one you set it
+        /// against; an offer on Auto price asks your server for today's price first. Anything else turns red and asks.
+        /// </summary>
+        private void SendParked(DateTime readAt)
+        {
+            if (rows.Any(r => r.State == "Offline") || !rows.Any(r => r.IsListed)) return;
+            foreach (var row in rows.Where(r => r.ParkedAt != null && r.ParkedAt < readAt).ToList())
+            {
+                if (waiting.Keys.Any(key => key.StartsWith(row.Offer.Id, StringComparison.Ordinal))) continue;   // you are typing in it
+                var closed = row.State == "Closed";
+                if (row.PendingQuantity != null && row.ParkedStock != null && row.ParkedStock != row.Offer.Quantity && row.PendingQuantity != row.Offer.Quantity)
+                {
+                    row.Unsaved = $"The stock went from {row.ParkedStock} to {row.Offer.Quantity} while this waited. Check yours, then send it.";
+                    continue;
+                }
+                if (closed && hub != null && autoData == null && DateTime.UtcNow < autoSoon) continue;   // Auto price isn't read yet
+                if (closed && row.PendingQuantity > 0 && hub != null && AutoPriced(row.Offer.Id))
+                {
+                    row.Unsaved = null;
+                    OpenAtMarket(row);
+                    continue;
+                }
+                if (closed || row.PendingPrice != null)
+                {
+                    double? then = row.ParkedLowest, now = row.LowestValue;
+                    if (row.PendingPrice != null && row.ParkedPrice != null && Math.Abs(row.ParkedPrice.Value - row.LivePrice) >= 0.00001)
+                    {
+                        row.Unsaved = $"Your price on Eldorado went from {OfferRow.FormatPrice(row.ParkedPrice.Value)} to {OfferRow.FormatPrice(row.LivePrice)} while this waited. Check it, then send it.";
+                        continue;
+                    }
+                    if (then == null || now == null || Math.Abs(then.Value - now.Value) >= 0.00001)
+                    {
+                        row.Unsaved = then != null && now != null
+                            ? $"The lowest price went from {OfferRow.FormatPrice(then.Value)} to {OfferRow.FormatPrice(now.Value)} while this waited. Check your price, then send it."
+                            : "The market may have moved while this waited. Check the price, then send it.";
+                        continue;
+                    }
+                }
+                Retry(row);
+            }
+        }
+
         private void RetryAll()
         {
             foreach (var row in rows.Where(r => r.Unsaved != null).ToList()) Retry(row);
@@ -1624,7 +1675,8 @@ namespace SellerDesk
                         Config.Log("market write: " + error.Message);
                         var why = Plain(error.Message);
                         job.Row.Note = why;
-                        if (job.Keep) job.Row.Unsaved = why;
+                        if (job.Keep && error.Message.IndexOf("offline mode", StringComparison.OrdinalIgnoreCase) >= 0) job.Row.Park();
+                        else if (job.Keep) job.Row.Unsaved = why;
                     }
                     catch (Exception error)   // a surprise must not leave this change stuck first in line, with every later one behind it
                     {

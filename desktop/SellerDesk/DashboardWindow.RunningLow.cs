@@ -42,7 +42,7 @@ namespace SellerDesk
                 OpenAtMarket(row);
                 return;
             }
-            row.Note = "Opens at today's price in a few seconds. Set 0 to stop.";
+            row.Note = "Opens at today's price in a few seconds";
             Wait(row, "reopen", () => OpenAtMarket(row));
         }
 

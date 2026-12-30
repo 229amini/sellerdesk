@@ -68,6 +68,7 @@ namespace SellerDesk
                     if (message.ContainsKey("name")) change["name"] = text("name").Trim();
                     if (message.ContainsKey("note")) change["note"] = text("note").Trim();
                     if (message.ContainsKey("archived")) change["archived"] = text("archived") == "True" || text("archived") == "true";
+                    if (message.ContainsKey("salePrice")) change["salePrice"] = text("salePrice") == "True" || text("salePrice") == "true";
                     var person = text("person");
                     var seenPerson = Seen(text("changed"), Items(ledger ?? new Dictionary<string, object>(), "people").FirstOrDefault(p => Str(p, "id") == person));
                     Change(() => hub.EditPerson(person, change, seenPerson), "Saved");
@@ -108,6 +109,12 @@ namespace SellerDesk
                     }
                     var eachOrder = text("order");
                     Change(() => hub.SetOrderEach(eachOrder, one), one == null ? "Price per unit removed" : "Price per unit saved");
+                    return true;
+                case "orderSkip":
+                    var skipOrder = text("order");
+                    var skipPerson = text("person");
+                    var skipOn = text("skip") == "True" || text("skip") == "true";
+                    Change(() => hub.SetOrderSkip(skipOrder, skipPerson, skipOn), "Saved");
                     return true;
                 case "offerEach":
                     double? all = null;
@@ -365,6 +372,11 @@ namespace SellerDesk
         /// <summary>The share base of a ledger order: pay, else net (a server older than fee rules).</summary>
         private static double Pay(Dictionary<string, object> o) => o.ContainsKey("pay") ? Num(o, "pay") : Num(o, "net");
 
+        /// <summary>The numbers a person's part comes from: what the buyer paid when your own price leaves them out.</summary>
+        private static Dictionary<string, object> NumbersFor(Dictionary<string, object> o, string person) =>
+            o.TryGetValue("sale", out var sale) && sale is Dictionary<string, object> sold
+            && o.TryGetValue("skip", out var skip) && skip is IEnumerable people && !(skip is string) && people.Cast<object>().Contains(person) ? sold : o;
+
         private List<Sheet> Workbook(List<Dictionary<string, object>> people, DateTime from, DateTime until)
         {
             var ledgerOrders = Part(ledger, "orders");
@@ -402,14 +414,15 @@ namespace SellerDesk
                         var mine = Num(share, "units");
                         var quantity = Math.Max(1, (int)Num(o, "quantity"));
                         var part = mine / quantity;
-                        var exact = Pay(o) * part;
-                        var baseAmount = o.ContainsKey("base") ? Num(o, "base") : Num(o, "total");
+                        var numbers = NumbersFor(o, id);
+                        var exact = Pay(numbers) * part;
+                        var baseAmount = numbers.ContainsKey("base") ? Num(numbers, "base") : Num(o, "total");
                         units += mine;
                         earned += exact;   // the total rounds once, like the server's balance and the Settle button
                         sales += baseAmount * part;
                         // Their part of each fee, like their part of the order.
                         var cuts = new object[feeNames.Count];
-                        foreach (var cut in Items(o, "cuts"))
+                        foreach (var cut in Items(numbers, "cuts"))
                         {
                             var at = feeNames.IndexOf(Str(cut, "name"));
                             if (at < 0) continue;

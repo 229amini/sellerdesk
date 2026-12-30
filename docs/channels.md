@@ -81,7 +81,8 @@ Answers can also flow the other way. If your server answers `GET <WEBHOOK_URL>/a
 
 Your alert server can ring other people for the orders you choose, and tell SellerDesk who took each one. Three additions make that work, all with the same token:
 
-- `GET <WEBHOOK_URL>/team` answers `{"members": [{"id": 1, "name": "You", "owner": true}, {"id": 7, "name": "Sam"}]}`. Keep each `id` stable; names can change. `owner` marks your own row, which gets no items to deliver. On a 404 the app hides everything about teams.
+- `GET <WEBHOOK_URL>/team` answers `{"members": [{"id": 1, "name": "You", "owner": true}, {"id": 7, "name": "Sam"}]}`. Keep each `id` stable; names can change. `owner` marks your own row, which gets no items to deliver. On a 404 the app hides everything about teams. An optional `phone` holds the last digits of a member's number, shown beside their name in **Members**.
+- `PUT <WEBHOOK_URL>/team` with `{"names": {"7": "Sam"}}` is optional. It tells your server what you call each member in Finance, so its own notices can use that name. On a 404, 405 or 501 SellerDesk doesn't ask again until it restarts.
 - When you give an offer to members, each alert for its orders carries `"team": {"item": "1M Coins", "quantity": 3, "members": ["7"]}`. Ring only the `members` listed, whose ids come as text. Without `members` the order is for the whole team. Show members the item and the quantity. `title`, `body` and `link` are for you: they hold the price, the buyer's name and the order page.
 - The `/answers` reply gains `"claims": [{"key": "<order id>", "member": {"id": 7, "name": "Sam"}, "at": 1793976194.0}]`, with each order's latest claim after `since`. Send `"member": null` when someone gives the order back.
 

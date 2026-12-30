@@ -33,6 +33,7 @@ let pickedOrder = null;
 let ordersShown = 'open';
 let ordersAsked = false;  // false: the page picks what is waiting, or the last 30 days when nothing is
 let orderFilter = '';
+let personFind = '';           // the item search on Per person; it stays when you open someone else
 let marketShown = 'missing';
 let bulk = null;      // { game, percent, promise, ask } while the bulk panel is open
 let asking = null;    // the order action waiting for its second click: 'deliver' or 'extend'
@@ -42,7 +43,7 @@ let editing = null;   // the field being typed in, which a redraw must leave alo
 let updateNotes = false;   // the update's list of changes, opened from the strip
 let drag = null;      // { id, price, held }: a price picked on the sales line, not sent until Save price
 let fresh = null;     // a field just focused by the pointer, whose selection the click would clear
-let menu = null;      // the one small menu that is open: 'alerts', or 'req:<id>'
+let menu = null;      // the one small menu that is open: 'alerts', 'req:<id>' or 'give:<order id>'
 const opened = new Set();   // the folds and "?" notes the seller has open
 const lastIn = {};    // the page last used in each group, so going back to a group lands where you were
 let offerTab = 'sellers';   // the offer panel's view: sellers | sales | rules
@@ -377,18 +378,18 @@ const TAB_PARTS = {
   insights: ['insights', 'pricing', 'orders'], stock: ['stock', 'offers'],
 };
 const act = names => names.split(' ').map(n => `[data-do="${n}"]`).join(',');
-const LEDGER_FIELDS = '[data-cost],[data-offer-each],[data-each-order],[data-buyer-note],[data-fee-field],[data-fin="units"],[data-fin="giveOther"]';
+const LEDGER_FIELDS = '[data-cost],[data-offer-each],[data-each-order],[data-buyer-note],[data-fee-field],[data-fin="units"]';
 const HOLD = {
   offers: act('step toggle reopen retry retryAll match confirm undo cancelPrice discard useSuggested priceTip dragSave bulk bulkPriceYes bulkDeliveryYes stockDraft stockCreate lowOpen') + ',[data-edit],[data-bundle]',
   pricing: act('match useSuggested priceTip'),
-  orders: act('quickAssign giveAll giveHalf giveRest shareStep saveShares clearShares settle addPayment saveFees personImage exportPerson exportAll') + ',[data-offer-each],[data-fin="units"],[data-fin="giveOther"]',
-  finance: act('quickAssign giveAll giveHalf giveRest shareStep saveShares clearShares settle addPayment saveFees personImage exportPerson exportAll deletePayment addPerson newPerson editPerson savePerson archivePerson addFee removeFee') + ',' + LEDGER_FIELDS,
+  orders: act('quickAssign giveTo giveAll giveHalf giveRest shareStep saveShares clearShares settle addPayment saveFees personImage exportPerson exportAll') + ',[data-offer-each],[data-fin="units"]',
+  finance: act('quickAssign giveTo giveAll giveHalf giveRest shareStep saveShares clearShares settle addPayment saveFees personImage exportPerson exportAll deletePayment orderSkip personSale addPerson newPerson editPerson savePerson archivePerson addFee removeFee') + ',' + LEDGER_FIELDS,
   handover: act('handoverDone'),
   requests: act('reqSend reqAdjust reqHide reqSkip reqWithdraw reqBlock reqUnblock reqMode reqLive reqSetup reqSave reqAi reqTry reqTrySample'),
   rivals: act('oppAdd oppRemove oppRemoveAsk oppRestore oppStar oppDraft oppCreate') + ',[data-opp="name"]',
   autoprice: act('autoToggle') + ',[data-auto]',
   stock: act('stockUnlink stockDraft stockCreate') + ',[data-stock-link]',
-  team: act('teamGive teamPick teamSave') + ',[data-team-member],[data-team-give],[data-team-item]',
+  team: act('teamGive teamGiveMany') + ',[data-team-member]',
 };
 const HOLD_ORDER = act('deliverAsk deliverYes extendAsk extendYes');
 
@@ -493,6 +494,7 @@ function alerts() {
   const items = [];
   const push = (key, tone, text, label, attrs) => items.push({ key, tone, text, label, attrs });
   if (state.unsaved) push('unsaved', 'wrong', state.unsaved === 1 ? '1 change is not on Eldorado' : `${state.unsaved} changes are not on Eldorado`, state.unsaved === 1 ? 'Send again' : 'Send all again', { 'data-do': 'retryAll' });
+  if (state.parked) push('parked', 'wait', state.parked === 1 ? "1 change goes out when you're online" : `${state.parked} changes go out when you're online`, 'Send now', { 'data-do': 'retryAll' });
   if (state.offline) push('offline', 'wrong', "You're offline on Eldorado, so buyers can't see your offers");
   const open = openOrders();
   const disputed = open.filter(o => o.state === 'Disputed').length;
@@ -534,6 +536,8 @@ function headNote() {
   if (old) return h('span', { class: 'flag old', 'data-key': 'old', role: 'status' }, h('b', {}, `As of ${whenText(old)}.`), ' Reading fresh numbers.');
   const out = state.outbox;
   if (out && out.until) return h('span', { class: 'flag wrong', 'data-key': 'outbox', role: 'status' }, `Eldorado asked for fewer requests. ${plural(out.count, 'change')} wait${out.count === 1 ? 's' : ''} and go at ${out.until}`);
+  if (state.parked) return h('button', { type: 'button', class: 'flag wrong', 'data-key': 'parked', 'data-do': 'retryAll', title: 'They go out by themselves once Eldorado shows you online' }, warn(),
+    `${state.offline ? 'Offline on Eldorado. ' : ''}${plural(state.parked, 'change')} wait${state.parked === 1 ? 's' : ''} for you to be online`, h('b', {}, 'Send now'));
   if (state.offline) return h('span', { class: 'flag wrong', 'data-key': 'offline', role: 'status' }, warn(), 'Offline on Eldorado');
   // Today lists a refused change as a job and Offers marks its row, so only the other pages need telling here.
   if (state.unsaved && tab !== 'offers' && tab !== 'home') return h('button', { type: 'button', class: 'flag wrong', 'data-key': 'unsaved', 'data-do': 'retryAll' }, warn(), state.unsaved === 1 ? '1 change not on Eldorado' : `${state.unsaved} changes not on Eldorado`, h('b', {}, 'Send again'));
@@ -703,6 +707,7 @@ function sortedBy(o) {
 }
 
 const sendingNote = () => h('small', { class: 'sending', title: 'It goes out 6 seconds after your last change. Enter sends it now, Esc cancels.' }, 'Enter sends');
+const parkedNote = () => h('small', { class: 'sending', title: 'Eldorado takes no changes while you are offline. It goes out by itself once you are back. Esc drops it.' }, 'When online');
 
 function offerTable(list, pick) {
   if (!list.length) {
@@ -728,13 +733,13 @@ function offerTable(list, pick) {
         h('td', {}, h('div', { class: 'it' }, picture(o, 'thumb'), h('div', { class: 'named' }, titled(o.title), sortedBy(o)))),
         h('td', { class: 'place' }, h('div', {}, gate(o), move(o)), o.site !== null ? h('small', {}, siteNote(o)) : null),
         h('td', { class: 'mid' }, quick(o, 'price', 'Price', o.priceDraft, o.pendingPrice),
-          o.pendingPrice && !o.checking && !o.unsaved ? sendingNote()
+          o.parked && o.pendingPrice ? parkedNote() : o.pendingPrice && !o.checking && !o.unsaved ? sendingNote()
             : o.checking ? h('small', { class: 'checking' }, 'Checking it stuck')
               : priceTip(o) ? tipButton(o, priceTip(o))
               : overBest(o, Number(o.priceDraft)) ? h('small', { class: 'over', title: `Above your ${fit(mineOf(o).top)}, the most it sold for in 30 days` }, `${moreColumns ? 'Over' : 'Above'} your ${fit(mineOf(o).top)}`)
                 : rule && rule.on ? h('small', {}, 'Auto price') : null),
         h('td', { class: 'mid' }, quick(o, 'stock', 'Stock', o.stockDraft, o.pendingStock),
-          o.pendingStock && !o.unsaved ? sendingNote() : isLive(o) && Number(o.stockDraft) === 0 ? h('small', { class: 'over' }, 'Out of stock') : null),
+          o.parked && o.pendingStock ? parkedNote() : o.pendingStock && !o.unsaved ? sendingNote() : isLive(o) && Number(o.stockDraft) === 0 ? h('small', { class: 'over' }, 'Out of stock') : null),
         has('held') ? heldCell(o) : null,
         h('td', { class: o.soldUnits ? 'n' : 'n quiet' }, (o.soldUnits || 0).toLocaleString('en-US'), o.sold ? h('small', {}, plural(o.sold, 'order')) : null),
         has('rank') ? [h('td', { class: 'n' }, rankText(o)), h('td', { class: 'n' }, lowestCell(o)), h('td', { class: 'n' }, soldAtCell(o)), h('td', { class: 'n' }, mineCell(o))] : null),
@@ -772,11 +777,23 @@ const keepAt = (o, price) => { const c = costOf(o); return c === null ? null : p
 // it for orders nobody has been given yet.
 const feesOn = () => !!(ledger() && ledger().feesOn);
 const feeList = () => (ledger() && ledger().fees) || [];
-const payOf = l => !l ? 0 : l.pay !== undefined ? l.pay : l.net;
+// Someone can be left out of a price per unit you set: their part comes from what the buyer paid (sale) instead.
+const numbersOf = (l, person) => l && l.sale && (l.skip || []).includes(person) ? l.sale : l;
+const payOf = (l, person) => { const n = numbersOf(l, person); return !n ? 0 : n.pay !== undefined ? n.pay : n.net; };
 // What lists show: the order's own amount, or units times the price per unit you set for it. Fees come off only
 // in the person's balance and Settle by dates.
-const baseOf = l => !l ? 0 : l.base !== undefined && feesOn() ? l.base : l.total;
-const soldBy = id => Object.values((ledger() || { orders: {} }).orders).reduce((a, o) => a + baseOf(o) * o.shares.filter(s => s.person === id).reduce((x, s) => x + s.units, 0) / Math.max(1, o.quantity), 0);
+const baseOf = (l, person) => { const n = numbersOf(l, person); return !l ? 0 : n.base !== undefined && feesOn() ? n.base : l.total; };
+const skippedUnits = l => l && l.sale ? l.shares.filter(s => (l.skip || []).includes(s.person)).reduce((a, s) => a + s.units, 0) : 0;
+// The whole order as it is really counted: the left out units at the sale, the rest at your price.
+function countedOf(l) {
+  const part = skippedUnits(l) / Math.max(1, l.quantity);
+  if (!part) return { base: l.base, cuts: l.cuts || [], pay: l.pay };
+  const mix = (a, b) => a * (1 - part) + b * part;
+  const names = [...new Map([...(l.cuts || []), ...(l.sale.cuts || [])].map(c => [c.name, c])).values()];
+  const took = (from, name) => (from.cuts || []).filter(c => c.name === name).reduce((a, c) => a + c.amount, 0);
+  return { base: mix(l.base, l.sale.base), pay: mix(l.pay, l.sale.pay), cuts: names.map(c => Object.assign({}, c, { amount: mix(took(l, c.name), took(l.sale, c.name)) })) };
+}
+const soldBy = id => Object.values((ledger() || { orders: {} }).orders).reduce((a, o) => a + baseOf(o, id) * o.shares.filter(s => s.person === id).reduce((x, s) => x + s.units, 0) / Math.max(1, o.quantity), 0);
 const isEstimate = l => !!l && !feesOn() && !l.frozen && !l.netExact;
 // The price per unit an offer has now. Orders count at the one it had when they were placed (offerEachAt), and an
 // order's own price (orderEach) comes first.
@@ -788,9 +805,24 @@ const offerEachAt = o => {
   return log.reduce((each, e) => (!e.from || Date.parse(e.from) <= placed ? e.each : each), null);
 };
 const eachFor = o => { const own = (ledger().orderEach || {})[o.id]; return own != null ? own : offerEachAt(o); };
+// Your price for the order differs from what the buyer paid, so leaving someone out of it means something.
+function hasOwnPrice(o) {
+  if (!feesOn()) return false;
+  const l = ledgerOrder(o.id), each = eachFor(o);
+  return l && l.frozen ? !!l.sale : each != null && Math.abs(each * o.quantity - (Number(o.amount) || 0)) > 1e-6;
+}
+// Whether a person is counted at what the buyer paid on an order: said on the order, else their own switch, which
+// counts for orders placed after it was turned on. The server works out the same.
+function leftOut(o, id) {
+  const l = ledgerOrder(o.id);
+  if (l && l.frozen && l.shares.some(s => s.person === id)) return (l.skip || []).includes(id);
+  const own = ((ledger().orderSkip || {})[o.id] || {})[id], p = people(true).find(x => x.id === id);
+  if (own !== undefined) return own;
+  return ((p && p.saleLog) || []).reduce((on, e) => Date.parse(e.from) <= o.placed ? e.on : on, false);
+}
 function priced(o) {
   const l = ledgerOrder(o.id);
-  if (l && l.pay !== undefined) return { base: l.base, cuts: l.cuts || [], pay: l.pay, frozen: !!l.frozen, estimate: isEstimate(l) };
+  if (l && l.pay !== undefined) return Object.assign(countedOf(l), { frozen: !!l.frozen, estimate: isEstimate(l) });
   const total = Number(o.amount) || 0, currency = o.category === 'Currency';
   if (!feesOn()) {
     const rate = feeOf({ kind: currency ? 'Currency' : '' }), cut = total * rate;
@@ -1138,11 +1170,27 @@ function autoBox(o) {
 const teamData = () => (state.team && state.team.data) || null;
 const teamNote = about => state.team.noteFor === about && state.team.note ? h('p', { class: 'note', role: 'status' }, state.team.note) : null;
 const crew = () => teamData() ? teamData().members.filter(m => !m.owner) : [];
+// A member goes by the name you gave them in Finance. The alert server often knows only the end of their phone number,
+// which still shows in the Members panel, where the two are linked.
+const memberName = m => (m.person && (people(true).find(p => p.id === m.person) || {}).name) || m.name;
 const canGive = () => !!(teamData() && teamData().given);   // a server older than 2.1 knows no items per member
 // The members who deliver an offer. Before 2.1 an offer rang the whole team, and it still does until you change it.
 function deliverers(id) {
   const to = canGive() ? teamData().given[id] : null;
-  return to === true ? crew() : crew().filter(m => (to || []).includes(m.id));
+  return crew().filter(m => {
+    const want = teamWant[id + ' ' + m.id], has = to === true || (to || []).includes(m.id);
+    if (want && (want.on === has || (!state.team.busy && Date.now() - want.at > 4000))) delete teamWant[id + ' ' + m.id];
+    else if (want) return want.on;
+    return has;
+  });
+}
+// A tick shows at once, before the server has it, and falls back if the save fails.
+const teamWant = {};   // 'offer member' -> { on, at }
+function teamSet(ids, member, on) {
+  if (stale('team') || !ids.length) return;
+  for (const id of ids) teamWant[id + ' ' + member] = { on, at: Date.now() };
+  send('teamItems', { member, add: on ? ids.join(',') : '', remove: on ? '' : ids.join(','), offer: tab === 'offers' ? ids[0] : '' });
+  draw();
 }
 const bySold = (a, b) => (b.soldUnits || 0) - (a.soldUnits || 0) || a.title.localeCompare(b.title);
 const soldText = o => o.soldUnits ? `${o.soldUnits.toLocaleString('en-US')} sold in 30 days` : isClosed(o) ? 'Closed' : 'No sales in 30 days';
@@ -1155,12 +1203,21 @@ function teamBox(o) {
     h('div', { class: 'tags' }, crew().map(m => {
       const on = mine.includes(m);
       return h('button', { type: 'button', class: on ? 'chip usual' : 'chip', 'data-do': 'teamGive', 'data-id': o.id, 'data-member': m.id, 'data-on': on ? '0' : '1', 'data-key': 'd' + m.id,
-        'aria-pressed': String(on), disabled: state.team.busy }, m.name);
+        'aria-pressed': String(on) }, memberName(m));
     })),
     teamNote(o.id) || h('p', { class: 'hint' }, mine.length ? 'Its orders ring their phones and yours. Whoever takes one first gets it in Finance.' : 'Nobody yet, so its orders ring only you.'));
 }
 
-let teamPick = null;   // the member whose items are being picked: { member, on: Set of offer ids, find }
+let teamShow = 'all';          // 'all', 'free' (nobody delivers it) or a member's id
+let teamFind = '';
+let teamOrder = null;          // the ids in the table: worked out when the view opens or changes, so a tick moves no row
+let teamMembers = false;       // the Members panel is open
+const teamMarks = new Set();   // items ticked, to give together
+function teamReset(show) {
+  teamShow = show;
+  teamOrder = null;
+  teamMarks.clear();
+}
 
 const personOptions = m => {
   const options = [['', 'Nobody, leave to assign'], ...people(false).map(p => [p.id, p.name])];
@@ -1168,59 +1225,59 @@ const personOptions = m => {
     m.person && !options.some(([id]) => id === m.person) ? options.concat([[m.person, personName(m.person)]]) : options, m.person || '');
 };
 
-// One column a member: what they deliver, and who they are in Finance. The last column is what nobody has yet.
+// One row an item, one column a member, a tick where they meet. What nobody delivers comes first.
 function teamView() {
-  const data = teamData(), owner = data.members.find(m => m.owner);
-  if (!crew().length) return empty('look', 'No team yet', 'Make one on your alert server and its members show up here.');
-  const row = (o, about, end) => h('div', { class: 'job', 'data-key': o.id }, picture(o, 'thumb'), h('span', { class: 'named' }, h('b', { title: o.title }, nameOf(o.title)), h('small', {}, about)), end);
-  const column = m => {
-    const items = state.offers.filter(o => deliverers(o.id).includes(m)).sort(bySold), picking = !!teamPick && teamPick.member === m.id;
-    return h('section', { class: 'sheet person-col', 'data-key': 'm' + m.id, 'aria-label': m.name },
-      h('div', { class: 'aside-head' }, avatar(m.name), h('span', { class: 'who' }, h('b', {}, m.name), h('small', {}, plural(items.length, 'item')))),
-      h('label', { class: 'member-person' }, h('span', {}, 'In Finance'), personOptions(m)),
-      canGive() ? h('button', { type: 'button', class: picking ? 'line small on' : 'line small', 'data-do': 'teamPick', 'data-value': m.id, 'aria-pressed': String(picking) }, plus(), 'Pick items') : null,
-      items.length ? h('div', { class: 'scroll' }, items.map(o => {
-        const also = deliverers(o.id).filter(x => x !== m).map(x => x.name);
-        return row(o, also.length ? 'Also ' + also.join(', ') : soldText(o),
-          h('button', { type: 'button', class: 'x', 'data-do': 'teamGive', 'data-id': o.id, 'data-member': m.id, 'data-on': '0', disabled: state.team.busy, title: `Take it off ${m.name}`, 'aria-label': `Take ${nameOf(o.title)} off ${m.name}` }, cross()));
-      })) : h('p', { class: 'hint' }, canGive() ? 'Nothing to deliver yet, so no order rings them.' : 'Update your SellerDesk server to 2.1 to give items to members.'));
-  };
-  const free = canGive() ? state.offers.filter(o => !isClosed(o) && !deliverers(o.id).length).sort(bySold) : [];
+  const data = teamData(), team = crew();
+  if (!team.length) return empty('look', 'No team yet', 'Make one on your alert server and its members show up here.');
+  if (!canGive()) return empty('look', 'Update your SellerDesk server to 2.1', 'Then you can give items to members here.');
+  // Every offer is here, paused and closed too, so it has its members before it opens again. Closed ones come last.
+  const free = o => !deliverers(o.id).length, all = state.offers;
+  const off = o => isClosed(o) ? 'Closed' : o.stateText === 'Paused' ? 'Paused' : '';
+  const about = o => !off(o) ? (free(o) ? h('small', { class: 'free' }, 'Only you hear its orders') : h('small', {}, soldText(o)))
+    : h('small', {}, `${off(o)}, ${free(o) ? 'nobody delivers it yet' : o.soldUnits ? soldText(o) : 'no sales in 30 days'}`);
+  if (teamShow !== 'all' && teamShow !== 'free' && !team.some(m => String(m.id) === teamShow)) teamReset('all');
+  if (!teamOrder) teamOrder = all.filter(o => teamShow === 'all' || (teamShow === 'free' ? free(o) : deliverers(o.id).some(m => String(m.id) === teamShow)))
+    .sort((a, b) => isClosed(a) - isClosed(b) || free(b) - free(a) || bySold(a, b)).map(o => o.id);
+  const word = teamFind.trim().toLowerCase();
+  const list = teamOrder.map(id => state.offers.find(o => o.id === id)).concat(teamShow === 'all' ? all.filter(o => !teamOrder.includes(o.id)) : [])
+    .filter(o => o && (!word || o.title.toLowerCase().includes(word)));
+  for (const id of teamMarks) if (!list.some(o => o.id === id)) teamMarks.delete(id);
+  const marked = list.filter(o => teamMarks.has(o.id)), has = (o, m) => deliverers(o.id).includes(m);
   return h('div', { class: 'team-page' },
     data.problem ? h('p', { class: 'note bad' }, data.problem) : null,
-    h('div', { class: 'person-cols team-cols' }, crew().map(column),
-      free.length ? h('section', { class: 'sheet person-col', 'data-key': 'free', 'aria-label': 'Nobody yet' },
-        h('div', { class: 'aside-head' }, h('span', { class: 'who' }, h('b', {}, 'Nobody yet'), h('small', {}, `${plural(free.length, 'item')}, only you hear these orders`))),
-        h('div', { class: 'scroll' }, free.map(o => row(o, soldText(o),
-          h('select', { class: 'chip', 'data-team-give': o.id, disabled: state.team.busy, 'aria-label': `Give ${nameOf(o.title)} to`, 'data-value': '' }, h('option', { value: '' }, 'Give to'), crew().map(m => h('option', { value: m.id }, m.name))))))) : null),
-    owner || teamNote('') ? h('div', { class: 'team-foot' }, owner ? h('label', { class: 'member-person' }, h('span', {}, 'Orders you take yourself go to'), personOptions(owner)) : null, teamNote('')) : null);
+    h('div', { class: 'team-bar' }, marked.length
+      ? [h('b', {}, `${plural(marked.length, 'item')} picked. Give to`), team.map(m => {
+        const every = marked.every(o => has(o, m));
+        return h('button', { type: 'button', class: every ? 'chip usual' : 'chip', 'data-do': 'teamGiveMany', 'data-member': m.id, 'data-on': every ? '0' : '1', 'data-key': 'many' + m.id, 'aria-pressed': String(every),
+          title: every ? `Take them off ${memberName(m)}` : `Give them to ${memberName(m)}` }, memberName(m));
+      }), h('button', { type: 'button', class: 'line small', 'data-do': 'teamClear', 'data-key': 'clear' }, 'Clear')]
+      : [segment('Show items', [['all', `All ${all.length}`], ['free', `Nobody yet ${all.filter(free).length}`]], teamShow, 'teamShow'),
+        searchBox({ 'data-team-find': '1', type: 'search', value: teamFind, placeholder: 'Find an item', 'aria-label': 'Find an item' }), teamNote(''),
+        h('button', { type: 'button', class: teamMembers ? 'line small on' : 'line small', 'data-do': 'teamMembers', 'data-key': 'members', 'aria-pressed': String(teamMembers) }, 'Members')]),
+    list.length ? h('div', { class: 'scroll' }, h('table', { class: 'team-table' },
+      h('colgroup', {}, h('col', { class: 't-item' }), team.map(() => h('col', { class: 't-member' }))),
+      h('thead', {}, h('tr', {}, h('th', { scope: 'col' }, 'Item'), team.map(m => h('th', { scope: 'col', class: 'mid', 'data-key': 'h' + m.id },
+        h('button', { type: 'button', class: 'team-name', 'data-do': 'teamShow', 'data-value': teamShow === String(m.id) ? 'all' : m.id, 'aria-pressed': String(teamShow === String(m.id)),
+          title: teamShow === String(m.id) ? 'Show every item' : `Show only what ${memberName(m)} delivers` }, h('span', { class: 'clip' }, memberName(m)), h('small', {}, plural(all.filter(o => has(o, m)).length, 'item'))))))),
+      h('tbody', {}, list.map(o => h('tr', { 'data-key': o.id, class: teamMarks.has(o.id) ? 'on' : null },
+        h('td', {}, h('label', { class: 'it' }, h('input', { type: 'checkbox', 'data-team-mark': o.id, checked: teamMarks.has(o.id), 'aria-label': `Pick ${nameOf(o.title)}` }), picture(o, 'thumb'),
+          h('span', { class: 'named' }, h('b', { title: o.title }, nameOf(o.title)), about(o)))),
+        team.map(m => {
+          const on = has(o, m);
+          return h('td', { class: 'mid', 'data-key': 'c' + m.id }, h('button', { type: 'button', class: on ? 'team-tick on' : 'team-tick', role: 'checkbox', 'aria-checked': String(on), 'data-do': 'teamGive', 'data-id': o.id, 'data-member': m.id, 'data-on': on ? '0' : '1',
+            title: on ? `${memberName(m)} delivers it. Click to take it off them` : `Give it to ${memberName(m)}`, 'aria-label': `${memberName(m)} delivers ${nameOf(o.title)}` }, on ? ico('ok') : null));
+        }))))))
+      : word ? empty('look', `No item matches “${teamFind.trim()}”`) : teamShow === 'free' ? empty('happy', 'Every item has someone') : empty('look', 'Nothing here yet'));
 }
 
-// All your offers with a tick for the ones this member delivers; nothing changes until Save.
-function itemsPanel() {
-  const m = crew().find(x => x.id === teamPick.member);
-  const word = teamPick.find.trim().toLowerCase();
-  const all = state.offers.filter(o => !isClosed(o) || teamPick.on.has(o.id)).sort(bySold), list = all.filter(o => o.title.toLowerCase().includes(word));
-  const change = itemsChange();
-  return h('aside', { 'aria-label': `Items for ${m.name}` },
-    h('div', { class: 'aside-body', 'data-key': 'items' + m.id },
-      h('div', { class: 'aside-head' }, avatar(m.name, 'big'), h('div', {}, h('h2', {}, `Items for ${m.name}`), h('small', {}, 'Their phone rings for the ones you tick')), sideClose()),
-      searchBox({ 'data-team-find': '1', type: 'search', value: teamPick.find, placeholder: 'Find an item', 'aria-label': 'Find an item' }),
-      list.length ? h('div', { class: 'team-items' }, list.map(o => {
-        const others = deliverers(o.id).filter(x => x !== m).map(x => x.name);
-        return h('label', { class: 'job', 'data-key': o.id }, h('input', { type: 'checkbox', 'data-team-item': o.id, checked: teamPick.on.has(o.id) }), picture(o, 'thumb'),
-          h('span', { class: 'named' }, h('b', { title: o.title }, nameOf(o.title)), h('small', {}, others.length ? others.join(', ') + (others.length === 1 ? ' has it too' : ' have it too') : soldText(o))));
-      })) : h('p', { class: 'hint' }, `No item matches “${teamPick.find.trim()}”.`)),
-    h('div', { class: 'aside-foot' },
-      h('p', { class: 'note' }, `${plural(teamPick.on.size, 'item')} picked`),
-      h('div', { class: 'acts' },
-        h('button', { type: 'button', class: 'solid', 'data-do': 'teamSave', disabled: state.team.busy || !(change.add.length + change.remove.length) }, 'Save'),
-        h('button', { type: 'button', class: 'line', 'data-do': 'closeSide' }, 'Cancel'))));
-}
-
-function itemsChange() {
-  const had = new Set(state.offers.filter(o => deliverers(o.id).some(m => m.id === teamPick.member)).map(o => o.id));
-  return { add: [...teamPick.on].filter(id => !had.has(id)), remove: [...had].filter(id => !teamPick.on.has(id)) };
+// Who each member is in Finance. Set once, so it stays out of the table.
+function membersPanel() {
+  const owner = teamData().members.find(m => m.owner);
+  const row = (m, name) => h('label', { class: 'field', 'data-key': 'mp' + m.id }, name, personOptions(m));
+  return h('aside', { 'aria-label': 'Members' }, h('div', { class: 'aside-body' },
+    h('div', { class: 'aside-head' }, h('div', {}, h('h2', {}, 'Members'), h('small', {}, 'Who gets the orders each one takes, in Finance')), sideClose()),
+    crew().map(m => row(m, m.phone && m.name !== `Member ${m.phone}` ? `${m.name}, phone ending in ${m.phone}` : m.name)), owner ? row(owner, 'Orders you take yourself') : null,
+    h('p', { class: 'hint' }, 'It counts for orders taken from now on. An item someone has delivered is ticked for them on its own. Untick it and it stays off.')));
 }
 
 function offerEachBox(o) {
@@ -1294,7 +1351,7 @@ const orderColumns = () => ordersShown === 'all' ? ['due', 'order', 'buyer', 'qt
 const ORDER_HEADS = { due: 'Time left', order: 'Order', buyer: 'Buyer', qty: 'Qty', each: 'Each', total: 'Total', state: 'State', review: 'Review' };
 
 function orderRow(o, pick, cols) {
-  const from = stockFrom(o.id), note = buyerNote(o.buyer), on = !!pick && o.id === pick.id;
+  const from = stockFrom(o), note = buyerNote(o.buyer), on = !!pick && o.id === pick.id;
   const cells = {
     due: () => h('td', {}, dueCell(o)),
     order: () => h('td', {}, h('div', { class: 'it' }, orderPicture(o), h('div', { class: 'named' }, titled(o.title), from ? h('small', { class: /^Short/.test(from) ? 'fall' : null }, from) : null))),
@@ -1336,12 +1393,12 @@ const factList = rows => h('dl', { class: 'facts' }, rows.filter(([, value]) => 
 // Top to bottom in the order you work: how long you have, what to hand over, to whom.
 function orderPanel(o) {
   if (o.handover) return handoverPanel(o);
-  const late = o.deadline && o.deadline < Date.now() / 1000, short = /^Short/.test(stockFrom(o.id));
+  const late = o.deadline && o.deadline < Date.now() / 1000, short = /^Short/.test(stockFrom(o));
   return h('aside', { 'aria-label': 'Selected order' },
     h('div', { class: 'aside-body', 'data-key': 'o' + o.id },
       h('div', { class: 'aside-head' }, orderPicture(o), h('div', {}, h('h2', {}, o.title), h('small', {}, o.placed ? 'Placed ' + dayOf(o.placed) : ''))),
       o.open && o.deadline ? h('div', { class: dueClass(o) === 'due late' ? 'left-box late' : 'left-box' }, h('b', { 'data-due': o.id }, clock(o)), h('span', {}, late ? 'past the deadline' : 'left to deliver')) : null,
-      h('div', { class: 'give-box' }, h('span', {}, 'Give'), h('b', {}, `${o.quantity} × ${o.title}`), stockFrom(o.id) ? h('small', { class: short ? 'fall' : null }, stockFrom(o.id)) : null),
+      h('div', { class: 'give-box' }, h('span', {}, 'Give'), h('b', {}, `${o.quantity} × ${o.title}`), stockFrom(o) ? h('small', { class: short ? 'fall' : null }, stockFrom(o)) : null),
       factList([['Buyer', o.buyer]].concat(askedFacts(o), [['Total', o.total ? h('span', {}, h('b', {}, o.total), o.each ? h('small', {}, ` ${o.each} each`) : null) : ''], ['State', o.state], ['Review', o.review], ['Dispute', o.dispute]])),
       ledger() && o.buyer ? h('label', { class: 'field' }, `Your note on ${o.buyer}`,
         // Keyed by buyer: a note being typed must not move to the next buyer when the panel changes order.
@@ -1360,7 +1417,7 @@ function handoverPanel(o) {
     h('div', { class: 'aside-body', 'data-key': 'h' + o.id },
       h('div', { class: 'aside-head' }, orderPicture(o), h('div', {}, h('h2', {}, o.title), h('small', {}, `Marked delivered ${minutes} min ago`))),
       h('p', { class: handoverLate(w) ? 'insight wait' : 'insight' }, handoverLate(w) ? 'The alarm rings until you press Done.' : `If it isn't done in ${left} min, the alarm rings.`),
-      h('div', { class: 'give-box' }, h('span', {}, 'Give'), h('b', {}, `${o.quantity} × ${o.title}`), stockFrom(o.id) ? h('small', {}, stockFrom(o.id)) : null),
+      h('div', { class: 'give-box' }, h('span', {}, 'Give'), h('b', {}, `${o.quantity} × ${o.title}`), stockFrom(o) ? h('small', {}, stockFrom(o)) : null),
       factList([['Buyer', o.buyer]].concat(askedFacts(o), [['Total', o.total]]))),
     h('div', { class: 'aside-foot' }, h('p', { class: 'note', role: 'status', hidden: !state.handover.note }, state.handover.note || ''),
       h('div', { class: 'acts' }, h('button', { type: 'button', class: 'solid', 'data-do': 'handoverDone', 'data-id': o.id }, 'Done, handed over'),
@@ -1788,6 +1845,10 @@ function customersPage() {
 let financeShown = 'open';     // open: still has unassigned units
 let financeSettled = false;    // false until there was something to assign or a view was picked: then an empty To assign opens All
 let financePick = null;        // { kind: 'order' | 'person' | 'new', id }
+let financeSplit = null;       // the order whose split is open beside To assign
+const financeMarks = new Set();   // orders ticked on To assign, to give together
+const shareAdded = {};         // orderId -> people put on its split by hand
+let financeWho = '';           // the person Per person showed last
 let financeFix = null;         // with a person picked: the order of theirs opened under its row to change
 const assignDraft = {};        // orderId -> { personId: units }
 const finDraft = { name: '', note: '', amount: '', date: '', payNote: '', from: '', until: '', editName: null, editNote: null, editSeen: 0 };
@@ -1814,7 +1875,7 @@ function settlePending() {
 const finOpenOrders = () => sales90().filter(o => leftOf(o) > UNIT_EPS && !assignPending[o.id]);
 
 // The last thing given away, for the Undo toast.
-let financeUndo = null;        // { text, order, shares, until }
+let financeUndo = null;        // { text, items: [{ order, shares }], until }
 
 // Whose an item usually is: the people who got the last orders of the same item, newest counting most,
 // then whoever got orders in the last 30 days. The ranking is worked out once per ledger.
@@ -1855,8 +1916,27 @@ function rankedPeople(o) {
   }
   return { ranked, usual };
 }
-// People shown as buttons on a To assign row (fewer on a narrow window); the rest sit in "more".
-const chipCount = () => innerWidth <= 1240 ? 3 : 5;
+// On To assign people stand in one order with a number each, and keep it: a key or a click always means the same
+// person, and nobody moves under the pointer when a give changes what they are owed. Whoever sold most comes first
+// the first time; new people join at the end.
+let peopleOrder = null;
+function fixedPeople() {
+  const list = people(false);
+  if (!peopleOrder) peopleOrder = [].concat(stored('peopleOrder') || []);
+  const fresh = list.filter(p => !peopleOrder.includes(p.id)).sort((a, b) => (balanceOf(b.id).orders || 0) - (balanceOf(a.id).orders || 0)).map(p => p.id);
+  if (fresh.length) {
+    peopleOrder = peopleOrder.concat(fresh);
+    store('peopleOrder', peopleOrder);
+  }
+  return peopleOrder.map(id => list.find(p => p.id === id)).filter(Boolean);
+}
+// What a click on a person gives: the ticked orders, else the picked one.
+function giveTargets() {
+  if (financeShown !== 'open' || !financePick || financePick.kind !== 'order') return [];
+  const open = finOpenOrders();
+  for (const id of financeMarks) if (!open.some(o => o.id === id)) financeMarks.delete(id);
+  return open.filter(o => financeMarks.size ? financeMarks.has(o.id) : o.id === financePick.id);
+}
 const fmtPercent = n => String(Math.round((Number(n) || 0) * 100) / 100);
 // What the buyer filled in on a request order, label by label, as the order page on Eldorado shows it.
 const askedFacts = o => (o && o.asked ? o.asked : []).filter(r => r && r[1]);
@@ -1875,6 +1955,7 @@ const financeCols = () => ({
   order: [o => o.title, 'text'],
   buyer: [o => o.buyer, 'text'],
   qty: [o => o.quantity],
+  each: [o => { const each = eachFor(o); return each != null ? each : (Number(o.amount) || 0) / Math.max(1, o.quantity); }],
   total: [o => feesOn() ? priced(o).base : o.amount],
   whose: financeShown === 'open' ? [o => leftOf(o)]
     : [o => ((ledgerOrder(o.id) || {}).shares || []).map(s => personName(s.person)).join(', '), 'text'],
@@ -1918,15 +1999,18 @@ function draftFor(o) {
 }
 
 const avatar = (name, cls) => h('span', { class: cls ? 'avatar ' + cls : 'avatar', 'aria-hidden': 'true' }, (name || '?').slice(0, 1).toUpperCase());
-function personCard(p) {
+function personCard(p, at, giving) {
   const b = balanceOf(p.id);
   const on = financePick && financePick.kind === 'person' && financePick.id === p.id;
-  return h('button', { type: 'button', class: on ? 'person on' : 'person', 'data-do': 'pickPerson', 'data-value': p.id, 'data-key': 'p' + p.id, 'aria-pressed': String(!!on) },
-    avatar(p.name),
+  const body = [avatar(giving && at < 9 ? String(at + 1) : p.name),
     h('span', { class: 'named' }, h('b', { class: 'clip' }, p.name), h('small', {}, `Sold ${dollars(feesOn() ? soldBy(p.id) : b.earned)}`)),
     b.balance > 0.004 ? h('span', { class: 'owed' }, h('span', { class: 'sr' }, 'You owe '), h('b', {}, dollars(b.balance)))
       : b.balance < -0.004 ? h('span', { class: 'owed ahead' }, h('b', {}, dollars(-b.balance)), h('small', {}, 'Paid ahead'))
-        : h('span', { class: 'owed clear' }, h('small', {}, 'Settled')));
+        : h('span', { class: 'owed clear' }, h('small', {}, 'Settled'))];
+  if (!giving) return h('button', { type: 'button', class: on ? 'person on' : 'person', 'data-do': 'pickPerson', 'data-value': p.id, 'data-key': 'p' + p.id, 'aria-pressed': String(!!on) }, body);
+  return h('div', { class: 'giving', 'data-key': 'g' + p.id },
+    h('button', { type: 'button', class: 'person', 'data-do': 'giveTo', 'data-person': p.id, title: `Give ${giving} to ${p.name} and save`, 'aria-label': `Give ${giving} to ${p.name}` }, body),
+    h('button', { type: 'button', class: 'x', 'data-do': 'pickPerson', 'data-value': p.id, 'aria-label': `Open ${p.name}`, title: `${p.name}: orders and payments` }, ico('right')));
 }
 
 function sharesCell(o) {
@@ -1937,71 +2021,71 @@ function sharesCell(o) {
     left > UNIT_EPS ? h('span', { class: 'pill note' }, `${fmtUnits(left)} left`) : null);
 }
 
-// One click gives every unit still unassigned to that person and saves; Split opens the panel for anything finer.
-// The people who usually own this item come first, the usual one marked; everyone else is under "more".
-// On the picked row, keys 1 to 5 press the buttons.
-function assignCell(o, picked) {
-  const l = ledgerOrder(o.id);
-  const left = leftOf(o);
-  const partial = !!(l && l.shares.length);
-  const { ranked, usual } = rankedPeople(o);
-  const shown = ranked.slice(0, ranked.length > chipCount() + 1 ? chipCount() : ranked.length), rest = ranked.slice(shown.length);
+// The three likeliest people for the item are one click away on the row, and More lists everyone with the numbers
+// they have on the left. Each gives every unit still unassigned and saves. Split opens the panel for anything finer.
+function assignCell(o) {
+  const left = leftOf(o), { ranked, usual } = rankedPeople(o), key = 'give:' + o.id, open = menu === key;
   const what = `${left === o.quantity ? 'all' : 'the other'} ${plural(Number(fmtUnits(left)), 'unit')}`;
+  const give = (p, attrs, ...body) => h('button', Object.assign({ type: 'button', 'data-do': 'quickAssign', 'data-order': o.id, 'data-person': p.id, 'data-key': 'give' + p.id,
+    title: `Give ${what} to ${p.name} and save` + (usual && usual.id === p.id ? '. ' + usual.why : '') }, attrs), body);
   return h('div', { class: 'give' },
-    partial ? l.shares.map(s => h('span', { class: 'pill' }, `${personName(s.person)} ${fmtUnits(s.units)}`)) : null,
-    shown.map((p, i) => h('button', {
-      type: 'button', class: usual && usual.id === p.id ? 'chip usual' : 'chip', 'data-do': 'quickAssign', 'data-order': o.id, 'data-person': p.id,
-      title: `Give ${what} to ${p.name} and save` + (usual && usual.id === p.id ? '. ' + usual.why : ''),
-      'data-key': 'g' + p.id,
-    }, picked ? h('kbd', { 'aria-hidden': 'true' }, String(i + 1)) : null, partial ? `Rest to ${p.name}` : p.name)),
-    rest.length ? h('select', { class: 'chip more', 'data-fin': 'giveOther', 'data-order': o.id, 'data-do': 'stay', 'aria-label': `Give ${what} to someone else`, 'data-key': 'more' },
-      h('option', { value: '' }, `+${rest.length}`), rest.map(p => h('option', { value: p.id }, p.name))) : null,
-    h('button', { type: 'button', class: 'chip quiet', 'data-do': 'pickFinOrder', 'data-order': o.id, 'data-key': 'split' }, 'Split'));
+    ranked.slice(0, 3).map(p => give(p, { class: usual && usual.id === p.id ? 'chip usual' : 'chip' }, h('span', { class: 'clip' }, p.name))),
+    ranked.length > 1 ? h('div', { class: 'menu-wrap', 'data-menu': key, 'data-key': 'more' },
+      h('button', { type: 'button', class: 'chip more', 'data-do': 'menu', 'data-value': key, 'aria-haspopup': 'menu', 'aria-expanded': String(open), 'aria-label': `Everyone for ${nameOf(o.title)}`, title: 'Pick from everyone' }, h('span', {}, 'More'), ico('down')),
+      open ? h('div', { class: 'pop menu give-menu', role: 'menu', popover: 'manual', 'aria-label': `Give ${nameOf(o.title)} to` },
+        fixedPeople().map((p, i) => give(p, { class: 'menu-item', role: 'menuitem' }, avatar(i < 9 ? String(i + 1) : p.name), h('span', { class: 'clip' }, p.name)))) : null) : null,
+    h('button', { type: 'button', class: 'chip quiet', 'data-do': 'splitOrder', 'data-order': o.id, 'data-key': 'split', 'aria-pressed': String(financeSplit === o.id) }, 'Split'));
 }
 
-// Per person: one column each, so a wrong assignment is visible at a glance and one click away from a fix.
-function personColumn(p, pickOrder) {
-  const rows = sales90().map(o => ({ o, units: unitsOf(o, p.id) })).filter(r => r.units > 0).sort((a, b) => b.o.placed - a.o.placed);
-  const money = rows.reduce((a, r) => { const l = ledgerOrder(r.o.id); return a + (l ? (feesOn() ? baseOf(l) : payOf(l)) * r.units / Math.max(1, l.quantity) : 0); }, 0);
-  return h('section', { class: 'sheet person-col', 'data-key': 'c' + p.id },
-    h('div', { class: 'aside-head' },
-      h('span', { class: 'avatar', 'aria-hidden': 'true' }, p.name.slice(0, 1).toUpperCase()),
-      h('span', { class: 'who' }, h('b', {}, p.name), h('small', {}, `${plural(rows.length, 'order')}, ${dollars(money)} in 90 days`))),
-    rows.length
-      ? h('div', { class: 'scroll' }, rows.map(({ o, units }) => h('div', {
-        class: pickOrder && pickOrder.id === o.id ? 'job on' : 'job', 'data-do': 'pickFinOrder', 'data-order': o.id, tabindex: 0, 'data-key': o.id,
-      },
-        orderPicture(o),
-        h('span', { class: 'named' }, h('b', { title: o.title }, nameOf(o.title)), h('small', {}, `${shortDay(o.placed)}, ${o.buyer}`)),
-        h('span', { class: 'units', title: `${fmtUnits(units)} of the order's ${o.quantity} units` }, units < o.quantity - UNIT_EPS ? `${fmtUnits(units)} of ${o.quantity}` : fmtUnits(units)),
-        h('span', { class: 'fix' }, 'Fix'))))
-      : h('p', { class: 'hint' }, 'Nothing assigned in the last 90 days.'));
+// The list of everyone lies over the table instead of inside it, where the table's edge would cut it off. It opens
+// below its button, or above when there is more room there.
+function placeGiveMenu() {
+  const pop = document.querySelector('.give-menu');
+  if (!pop) return;
+  if (!pop.matches(':popover-open')) pop.showPopover();
+  const r = pop.parentNode.querySelector('[data-do=menu]').getBoundingClientRect();
+  const below = innerHeight - r.bottom - 14, above = r.top - 14, up = below < pop.scrollHeight && above > below;
+  pop.style.maxHeight = Math.max(80, up ? above : below) + 'px';
+  pop.style.left = Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8)) + 'px';
+  pop.style.top = (up ? r.top - 6 - pop.offsetHeight : r.bottom + 6) + 'px';
 }
+addEventListener('resize', () => { fitFixRows(); fitTeam(); placeGiveMenu(); });
+// Scrolling the table takes the button away from under the list, so the list closes.
+document.addEventListener('scroll', event => {
+  const pop = document.querySelector('.give-menu');
+  if (!pop || pop.contains(event.target) || !event.target.contains(pop)) return;
+  menu = null;
+  draw();
+}, true);
 
 // The panel beside Finance closes with its x, Esc, or a second click on the same row.
-let sideShut = false;   // To assign opens its first order by itself, but not after you closed the panel
 const sideClose = () => h('button', { type: 'button', class: 'x', 'data-do': 'closeSide', 'aria-label': 'Close', title: 'Close (Esc)' }, cross());
 
 function closeSide() {
-  if (tab === 'finance' && financeShown === 'team' && teamPick) {
-    teamPick = null;
+  if (tab === 'finance' && financeShown === 'team' && !financePick && (teamMembers || teamMarks.size)) {
+    if (teamMembers) teamMembers = false;
+    else teamMarks.clear();
     draw();
     return true;
   }
   if (tab !== 'finance' || !financePick) return false;
-  if (financePick.kind === 'person' && financeFix) financeFix = null;
-  else {
-    financePick = null;
-    sideShut = true;
-  }
+  if (financeShown === 'open' && financePick.kind === 'order') {
+    if (!financeSplit && !financeMarks.size) return false;
+    if (financeSplit) financeSplit = null;
+    else financeMarks.clear();
+  } else if (financePick.kind === 'person' && financeFix) financeFix = null;
+  else if (financePick.kind === 'person' && financeShown === 'people') return false;   // that view always shows someone
+  else financePick = null;
   draw();
   return true;
 }
 
+const DONE_NOTE = /^(Order assigned|Order unassigned|Saved)/;
+
 function assignPanel(o) {
   return h('aside', { 'aria-label': 'Assign order' },
     h('div', { class: 'aside-body', 'data-key': 'a' + o.id },
-      h('div', { class: 'aside-head' }, orderPicture(o), h('div', {}, h('h2', {}, o.title), h('small', {}, `${o.buyer}, ${dayOf(o.placed)}`)), sideClose()),
+      h('div', { class: 'aside-head' }, orderPicture(o), h('div', {}, h('h2', { title: o.title }, nameOf(o.title)), h('small', {}, `${o.buyer}, ${dayOf(o.placed)}`)), sideClose()),
       h('dl', { class: 'facts' },
         h('dt', {}, 'Units'), h('dd', {}, o.quantity),
         h('dt', {}, 'Order total'), h('dd', {}, o.total),
@@ -2009,29 +2093,41 @@ function assignPanel(o) {
         askedFacts(o).map(([label, value]) => [h('dt', {}, label), h('dd', {}, value)])),
       shareEditor(o),
       eachBox(o)),
-    h('div', { class: 'aside-foot' }, h('p', { class: 'note', role: 'status', hidden: !state.finance.note }, state.finance.note), people(false).length ? shareFoot(o) : null));
+    // "Order assigned" is about the order before this one, and the toast says it already.
+    h('div', { class: 'aside-foot' }, h('p', { class: 'note', role: 'status', hidden: !state.finance.note || DONE_NOTE.test(state.finance.note) }, state.finance.note), people(false).length ? shareFoot(o) : null));
 }
 
 // The way from the order total to what is shared: the price the fees were worked on, each fee, the rest.
 function priceFacts(o) {
   const l = ledgerOrder(o.id);
   if (!feesOn()) return l ? [h('dt', {}, 'After Eldorado fee'), h('dd', {}, dollars(payOf(l)), ' ', h('small', { class: 'quiet' }, l.frozen ? 'settled' : l.netExact ? 'exact' : 'estimate until it clears'))] : null;
-  const p = priced(o);
+  const p = priced(o), out = skippedUnits(l), q = Math.max(1, o.quantity);
   if (Math.abs(p.base - (Number(o.amount) || 0)) <= 1e-6) return null;
-  return [h('dt', {}, 'Counted at'), h('dd', {}, h('b', {}, dollars(p.base)), ' ', h('small', { class: 'quiet' }, `${o.quantity} at ${eachText(p.base / Math.max(1, o.quantity))}`))];
+  return [h('dt', {}, 'Counted at'), h('dd', {}, h('b', {}, dollars(p.base)), ' ', h('small', { class: 'quiet' }, out
+    ? `${fmtUnits(q - out)} at ${eachText(l.base / q)}, ${fmtUnits(out)} at ${eachText(l.sale.base / q)}` : `${o.quantity} at ${eachText(p.base / q)}`))];
 }
 
 // A price per unit for this one order, like 1.10 for guns that sold at 1.20. Saved on Enter; blank uses the sale.
 function eachBox(o) {
   if (!feesOn()) return null;
-  const own = (ledger().orderEach || {})[o.id];
   const frozen = !!(ledgerOrder(o.id) || {}).frozen;
   const fromOffer = offerEachAt(o);
   return h('div', { class: 'each' }, h('label', { class: 'field' }, 'Price per unit for the fees',
-    h('input', { 'data-each-order': o.id, 'data-key': 'each:' + o.id, value: own == null ? '' : String(own), disabled: frozen,
-      placeholder: fromOffer != null ? `${eachText(fromOffer)}, set on the offer` : `${eachText((Number(o.amount) || 0) / Math.max(1, o.quantity))}, what the buyer paid`,
-      inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false' })),
-  h('small', { class: 'hint' }, frozen ? 'This order is settled, so its numbers stay as paid.' : 'For this order only. Enter saves it, an empty box removes it.'));
+    eachInput(o, { placeholder: fromOffer != null ? `${eachText(fromOffer)}, set on the offer` : `${soldEach(o)}, what the buyer paid` })),
+  h('small', { class: 'hint' }, frozen ? 'This order is settled, so its numbers stay as paid.' : 'For this order only. Enter saves it, an empty box removes it.',
+    !frozen && hasOwnPrice(o) ? ' Turn on Buyer’s price beside a name to leave them out of it.' : null));
+}
+const soldEach = o => eachText((Number(o.amount) || 0) / Math.max(1, o.quantity));
+const eachInput = (o, attrs) => {
+  const own = (ledger().orderEach || {})[o.id];
+  return h('input', Object.assign({ 'data-each-order': o.id, 'data-key': 'each:' + o.id, value: own == null ? '' : String(own), disabled: !!(ledgerOrder(o.id) || {}).frozen,
+    inputmode: 'decimal', autocomplete: 'off', spellcheck: 'false' }, attrs));
+};
+// The same box on the row of To assign. Empty, it shows the price that counts now.
+function eachCell(o) {
+  const each = eachFor(o);
+  return h('td', { class: 'n' }, eachInput(o, { class: 'cost', placeholder: each != null ? eachText(each) : soldEach(o), 'aria-label': `Price per unit for ${nameOf(o.title)}`,
+    title: `${each != null ? 'Your price' : 'What the buyer paid'} for one. Type another and press Enter, for this order only.` }));
 }
 
 // Whose units an order's are: a row per person with − + and All, Rest, Half, then Save. The Units / %
@@ -2043,14 +2139,28 @@ const shareShown = (o, units) => {
   return modeFor(o) === 'percent' ? fmtPercent(Number(units) / o.quantity * 100) : String(units);
 };
 
+// The split lists who has a part of the order, or the likeliest person on a fresh one; the rest are added by name.
+function sharePeople(o, draft) {
+  if (!shareAdded[o.id]) {
+    const held = Object.keys(draft).length > 0, first = rankedPeople(o).ranked[0];
+    shareAdded[o.id] = new Set(held || !first ? [] : [first.id]);
+  }
+  return people(false).filter(p => p.id in draft || shareAdded[o.id].has(p.id));
+}
+
 function shareEditor(o, withAsked) {
   const draft = draftFor(o);
   const l = ledgerOrder(o.id);
-  const list = people(false);
+  const everyone = people(false), list = sharePeople(o, draft), others = everyone.filter(p => !list.includes(p));
   const percent = modeFor(o) === 'percent';
   const asked = withAsked ? askedFacts(o) : [];
+  const own = hasOwnPrice(o);
+  // What their units come to, at your price or at the sale for someone left out of it.
+  const comes = p => !l || !l.quantity ? null : !feesOn() ? payOf(l) : own && leftOut(o, p.id) ? (l.sale ? l.sale.base : l.total) : baseOf(l);
+  const buyers = p => { const on = leftOut(o, p.id); return h('button', { type: 'button', class: on ? 'chip usual' : 'chip', 'data-do': 'orderSkip', 'data-order': o.id, 'data-person': p.id, 'aria-pressed': String(on), disabled: !!(l && l.frozen),
+    title: on ? `${p.name} counts at what the buyer paid, ${soldEach(o)} each. Click to use your price.` : `Leave ${p.name} out of your price: count their units at what the buyer paid, ${soldEach(o)} each.` }, 'Buyer’s price'); };
   const small = (action, p, label, title) => h('button', { type: 'button', class: 'chip', 'data-do': action, 'data-value': p.id, title, 'aria-label': `${label}: ${title}` }, label);
-  return list.length ? [
+  return everyone.length ? [
       asked.length ? h('dl', { class: 'facts asked' }, asked.map(([label, value]) => [h('dt', {}, label), h('dd', {}, value)])) : null,
       h('div', { class: 'row-head' },
         h('h3', {}, 'Whose units are these?'),
@@ -2060,7 +2170,8 @@ function shareEditor(o, withAsked) {
           }, label)))),
       h('div', { class: 'shares' }, list.map(p => h('div', { class: 'share-row', 'data-key': 's' + p.id },
         h('div', { class: 'share-head' }, h('b', {}, p.name),
-          l && l.quantity ? h('small', {}, dollars((feesOn() ? baseOf(l) : payOf(l)) * (Number(draft[p.id]) || 0) / l.quantity)) : null),
+          own ? buyers(p) : null,
+          comes(p) === null ? null : h('small', {}, dollars(comes(p) * (Number(draft[p.id]) || 0) / l.quantity))),
         h('div', { class: 'share-ctl' },
           h('div', { class: percent ? 'quick pct' : 'quick' },
             h('button', { type: 'button', tabindex: -1, 'data-do': 'shareStep', 'data-value': p.id, 'data-dir': -1, 'aria-label': p.name + ' fewer' }, minus()),
@@ -2068,7 +2179,9 @@ function shareEditor(o, withAsked) {
             h('button', { type: 'button', tabindex: -1, 'data-do': 'shareStep', 'data-value': p.id, 'data-dir': 1, 'aria-label': p.name + ' more' }, plus())),
           small('giveAll', p, 'All', `all of the order to ${p.name}`),
           small('giveRest', p, 'Rest', `what nobody has yet, to ${p.name}`),
-          small('giveHalf', p, 'Half', `half of the order, ${plural(o.quantity / 2, 'unit')}, to ${p.name}`))))),
+          small('giveHalf', p, 'Half', `half of the order, ${plural(o.quantity / 2, 'unit')}, to ${p.name}`)))),
+        others.length ? h('select', { class: 'share-add', 'data-fin': 'shareAdd', 'data-order': o.id, 'data-key': 'add', 'aria-label': 'Add someone to this order' },
+          h('option', { value: '' }, 'Add someone'), others.map(p => h('option', { value: p.id }, p.name))) : null),
     ] : h('p', { class: 'insight' }, 'Add a person first.');
 }
 
@@ -2094,18 +2207,18 @@ const personOrderCols = p => ({
   order: [r => r.o.title, 'text'],
   buyer: [r => (orderById(r.id) || {}).buyer, 'text'],
   units: [r => r.units],
-  part: [r => (feesOn() ? baseOf(r.o) : payOf(r.o)) * r.units / Math.max(1, r.o.quantity)],
+  part: [r => (feesOn() ? baseOf(r.o, p.id) : payOf(r.o)) * r.units / Math.max(1, r.o.quantity)],
   with: [r => r.o.shares.filter(s => s.person !== p.id).map(s => personName(s.person)).join(', '), 'text'],
 });
 
 function personList(p) {
-  const l = ledger();
+  const l = ledger(), word = personFind.trim();
   const rows = sortRows('personOrders', Object.entries(l.orders).map(([id, o]) => ({ id, o, units: roundUnits(o.shares.filter(s => s.person === p.id).reduce((a, s) => a + s.units, 0)) }))
-    .filter(r => r.units > 0).sort((a, b) => Date.parse(b.o.placed) - Date.parse(a.o.placed)), personOrderCols(p));
+    .filter(r => r.units > 0 && (!word || (r.o.title || '').toLowerCase().includes(word.toLowerCase()))).sort((a, b) => Date.parse(b.o.placed) - Date.parse(a.o.placed)), personOrderCols(p));
   const units = roundUnits(rows.reduce((a, r) => a + r.units, 0));
-  const money = rows.reduce((a, r) => a + (feesOn() ? baseOf(r.o) : payOf(r.o)) * r.units / Math.max(1, r.o.quantity), 0);
+  const money = rows.reduce((a, r) => a + (feesOn() ? baseOf(r.o, p.id) : payOf(r.o)) * r.units / Math.max(1, r.o.quantity), 0);
   return h('section', { class: 'person-list', 'data-key': 'pl' + p.id },
-    h('p', { class: 'list-line' }, h('b', {}, `${p.name}'s orders`), ` ${plural(rows.length, 'order')}, ${plural(Number(fmtUnits(units)), 'unit')}, ${dollars(money)}${feesOn() ? ' before fees' : ' earned'}. Click one to change whose units it is.`),
+    h('p', { class: 'list-line' }, h('b', {}, `${p.name}'s orders`), `${word ? ` with “${word}”:` : ''} ${plural(rows.length, 'order')}, ${plural(Number(fmtUnits(units)), 'unit')}, ${dollars(money)}${feesOn() ? ' before fees' : ' earned'}. Click one to change whose units it is.`),
     rows.length ? h('div', { class: 'scroll' }, h('table', { class: 'orders finance mine' },
       h('colgroup', {}, ['placed', 'item', 'buyer', 'qty', 'total', 'whose'].map(c => h('col', { class: 'f-' + c }))),
       h('thead', {}, h('tr', {}, [['placed', 'Placed'], ['order', 'Order'], ['buyer', 'Buyer'], ['units', 'Units'], ['part', feesOn() ? 'Their part' : 'Their share'], ['with', 'Shared with']]
@@ -2116,14 +2229,32 @@ function personList(p) {
         const others = o.shares.filter(s => s.person !== p.id);
         return [h('tr', { 'data-key': id, 'data-do': 'fixFinOrder', 'data-order': id, tabindex: 0, class: open ? 'on' : null, 'aria-expanded': String(open) },
           h('td', { class: 'quiet' }, dayOf(Date.parse(o.placed))),
-          h('td', {}, h('div', { class: 'it' }, orderPicture(order), h('div', { class: 'named' }, titled(o.title), h('small', { class: 'when' }, `${order.buyer}, ${dayOf(Date.parse(o.placed))}`)))),
+          h('td', {}, h('div', { class: 'it' }, orderPicture(order), h('div', { class: 'named' }, titled(o.title), h('small', { class: 'when' }, [order.buyer, dayOf(Date.parse(o.placed))].filter(Boolean).join(', '))))),
           h('td', {}, h('div', { class: 'clip' }, order.buyer)),
           h('td', { class: 'n' }, theirs < o.quantity - UNIT_EPS ? `${fmtUnits(theirs)} of ${o.quantity}` : fmtUnits(theirs)),
-          h('td', { class: 'n' }, dollars((feesOn() ? baseOf(o) : payOf(o)) * theirs / Math.max(1, o.quantity)), isEstimate(o) ? h('small', {}, 'estimate') : null),
+          h('td', { class: 'n' }, dollars((feesOn() ? baseOf(o, p.id) : payOf(o)) * theirs / Math.max(1, o.quantity)), isEstimate(o) ? h('small', {}, 'estimate') : numbersOf(o, p.id) !== o ? h('small', {}, 'buyer’s price') : null),
           h('td', {}, others.length ? h('div', { class: 'tags' }, others.map(s => h('span', { class: 'pill' }, `${personName(s.person)} ${fmtUnits(s.units)}`))) : h('span', { class: 'quiet' }, 'Nobody'))),
         open ? h('tr', { class: 'fix-row', 'data-key': id + '-fix' }, h('td', { colspan: 6 },
           h('div', { class: 'fix-box' }, shareEditor(order, true), eachBox(order), h('p', { class: 'note', role: 'status', hidden: !state.finance.note }, state.finance.note), shareFoot(order)))) : null].filter(Boolean);
-      })))) : empty('look', 'Nothing assigned to them yet', 'Give them an order under To assign.'));
+      })))) : word ? empty('look', `No order of ${p.name}'s matches “${word}”`, 'Try a shorter word.') : empty('look', 'Nothing assigned to them yet', 'Give them an order under To assign.'));
+}
+
+// A narrow table hides its date and buyer columns. The opened order's row must span only the columns still shown:
+// spanning more adds empty ones, which squeeze every name in the table.
+// The item keeps room for its name whatever the size of the team: members get narrower columns first, and past that the
+// table scrolls sideways under the item column.
+function fitTeam() {
+  const table = document.querySelector('.team-table');
+  if (!table) return;
+  const members = table.querySelectorAll('col.t-member').length, tight = 250 + members * 84 > table.parentNode.clientWidth;
+  table.classList.toggle('tight', tight);
+  table.style.minWidth = (tight ? 230 + members * 66 : 250 + members * 84) + 'px';
+}
+
+function fitFixRows() {
+  for (const cell of document.querySelectorAll('.fix-row > td')) {
+    cell.colSpan = [...cell.closest('table').querySelectorAll('thead th')].filter(th => th.getClientRects().length).length || 1;
+  }
 }
 
 // Settling goes by this PC's calendar days (yyyy-MM-dd), the same days the Excel export uses.
@@ -2141,10 +2272,10 @@ function settleRange(p) {
   const last = settled.reduce((a, x) => (!a || x.until > a.until ? x : a), null);
   const rows = Object.values(l.orders).map(o => {
     const units = roundUnits(o.shares.filter(s => s.person === p.id).reduce((a, s) => a + s.units, 0));
-    const share = units / Math.max(1, o.quantity);
+    const share = units / Math.max(1, o.quantity), n = numbersOf(o, p.id);
     // Unrounded, like the server's balance, so settling everything leaves exactly zero.
-    return { day: localDay(Date.parse(o.placed)), placed: o.placed, title: o.title, quantity: o.quantity, units, part: payOf(o) * share, exact: !isEstimate(o),
-      base: (o.base !== undefined ? o.base : o.total) * share, cuts: (o.cuts || []).map(c => [c.name, c.amount * share]) };
+    return { day: localDay(Date.parse(o.placed)), placed: o.placed, title: o.title, quantity: o.quantity, units, part: payOf(o, p.id) * share, exact: !isEstimate(o),
+      base: (n.base !== undefined ? n.base : o.total) * share, cuts: (n.cuts || []).map(c => [c.name, c.amount * share]) };
   }).filter(r => r.units > 0);
   const today = localDay(Date.now());
   const first = rows.reduce((a, r) => (r.day < a ? r.day : a), today);
@@ -2262,10 +2393,13 @@ function personPanel(p) {
   const renaming = finDraft.editName !== null;
   const cell = (label, value, cls) => h('div', { class: cls || null }, h('small', {}, label), h('b', {}, value));
   return h('aside', { 'aria-label': 'Person' }, h('div', { class: 'aside-body', 'data-key': 'pp' + p.id },
-    h('div', { class: 'aside-head' }, avatar(p.name, 'big'), h('div', {}, h('h2', {}, p.name), p.note ? h('small', {}, p.note) : null), sideClose()),
+    h('div', { class: 'aside-head' }, avatar(p.name, 'big'), h('div', {}, h('h2', {}, p.name), p.note ? h('small', {}, p.note) : null), financeShown === 'people' ? null : sideClose()),
     h('div', { class: 'balance' }, cell(feesOn() ? 'Earned after fees' : 'Earned', dollars(b.earned)), cell('Paid', dollars(b.paid)),
       cell(b.balance > 0.004 ? 'You owe' : b.balance < -0.004 ? 'Paid ahead' : 'Settled', dollars(Math.abs(b.balance)), b.balance > 0.004 ? 'due' : '')),
     settleSection(p),
+    feesOn() ? h('section', { class: 'sale-switch' },
+      h('div', { class: 'pair' }, h('span', {}, 'Always the buyer’s price', ask('sale', 'always the buyer’s price')), toggle(!!p.salePrice, { 'data-do': 'personSale', 'data-value': p.id, 'aria-label': `Always count ${p.name} at what the buyer paid` })),
+      askNote('sale', `A price per unit you set, on an order or on an offer, won’t count for ${p.name}. Their units count at what the buyer paid, and the fees come off that. It starts with orders placed from now on; to change one order, open its split.`)) : null,
     h('p', { class: 'note', role: 'status', hidden: !state.finance.note }, state.finance.note),
     pays.length ? h('section', {}, h('h3', {}, 'Payments'), h('table', { class: 'mini pays' }, h('tbody', {}, pays.map(x => h('tr', { 'data-key': x.id },
       h('td', {}, x.from ? h('div', {}, 'Orders ', h('span', { class: 'day' }, x.from), ' to ', h('span', { class: 'day' }, x.until)) : null,
@@ -2317,7 +2451,7 @@ function feesView() {
   const took = new Map();
   for (const o of Object.values(l.orders)) {
     if ((Date.parse(o.placed) || 0) < since) continue;
-    for (const c of o.cuts || []) took.set(c.name, (took.get(c.name) || 0) + c.amount);
+    for (const c of countedOf(o).cuts) took.set(c.name, (took.get(c.name) || 0) + c.amount);
   }
   return h('div', { class: 'fees-view' },
     h('section', { class: 'sheet' }, sheetHead('Fees', ask('fees', 'fees'), h('span', {}, 'Taken from every order before it is shared')),
@@ -2350,18 +2484,27 @@ function financePage() {
     if (at >= 0) financePick.at = at;
     else { const next = list[Math.min(financePick.at || 0, list.length - 1)]; financePick = next ? { kind: 'order', id: next.id, at: list.indexOf(next) } : null; }
   }
-  if (!financePick || (financePick.kind === 'person' && !people(true).some(p => p.id === financePick.id))) financePick = list[0] && financeShown === 'open' && !sideShut ? { kind: 'order', id: list[0].id } : null;
+  if (!financePick || (financePick.kind === 'person' && !people(true).some(p => p.id === financePick.id))) financePick = list[0] && financeShown === 'open' ? { kind: 'order', id: list[0].id } : null;
   if (financeShown === 'team' && !teamData()) financeShown = 'open';
   const byPerson = financeShown === 'people';
+  const byDebt = people(false).map((p, i) => [p, balanceOf(p.id).balance, i]).sort((x, y) => y[1] - x[1] || x[2] - y[2]).map(([p]) => p);
+  // Per person always has someone open: the one you looked at last, else whoever you owe most.
+  if (byPerson && !financePick && byDebt.length) financePick = { kind: 'person', id: (byDebt.find(p => p.id === financeWho) || byDebt[0]).id };
   const feeView = financeShown === 'fees', teamShown = financeShown === 'team';
   if ((feeView || teamShown) && financePick && financePick.kind === 'order') financePick = null;
-  if (teamPick && (!teamShown || financePick || !canGive() || !crew().some(m => m.id === teamPick.member))) teamPick = null;
   const pickOrder = financePick && financePick.kind === 'order' ? state.orders.find(o => o.id === financePick.id) : null;
   const pickPerson = financePick && financePick.kind === 'person' ? people(true).find(p => p.id === financePick.id) : null;
   const adding = !!(financePick && financePick.kind === 'new');
   const owed = (ledger().summary || []).reduce((a, s) => a + Math.max(0, s.balance), 0);
   // Per person with nothing picked gives the columns the whole width instead of an empty panel.
-  const side = pickPerson ? personPanel(pickPerson) : adding ? newPersonPanel() : pickOrder ? assignPanel(pickOrder) : teamPick ? itemsPanel() : null;
+  const targets = giveTargets(), marked = targets.length > 0 && financeMarks.size > 0;
+  if (financeSplit && !(financeShown === 'open' && pickOrder && pickOrder.id === financeSplit)) financeSplit = null;
+  const giving = targets.length > 1 ? `${targets.length} orders` : targets.length ? nameOf(targets[0].title) : '';
+  const shown = giving ? fixedPeople() : byDebt;
+  if (pickPerson) financeWho = pickPerson.id;
+  const reading = pickPerson || (byPerson ? byDebt.find(p => p.id === financeWho) : null);   // stays while you add someone
+  const rowPrice = feesOn() && financeShown === 'open' && !financeSplit;    // the split has its own box
+  const side = pickPerson ? personPanel(pickPerson) : adding ? newPersonPanel() : pickOrder && (financeShown !== 'open' || financeSplit) ? assignPanel(pickOrder) : teamShown && teamMembers && teamData() && crew().length ? membersPanel() : null;
   return [
     h('div', { class: 'fin' },
     // Whom you owe stays in sight on the left, the biggest debt first; the orders have the whole height beside it.
@@ -2370,24 +2513,27 @@ function financePage() {
       h('div', { class: 'acts' },
         h('button', { type: 'button', class: 'line small', 'data-do': 'newPerson', 'data-key': 'add', 'aria-pressed': String(adding) }, plus(), 'Add person'),
         h('button', { type: 'button', class: 'line small', 'data-do': 'exportAll', 'aria-label': 'Export everyone' }, 'Export')),
-      h('div', { class: 'scroll cards' }, people(false).map((p, i) => [p, balanceOf(p.id).balance, i]).sort((x, y) => y[1] - x[1] || x[2] - y[2]).map(([p]) => personCard(p)))),
+      giving && shown.length ? h('p', { class: 'give-head', title: giving }, 'Give ', h('b', {}, giving), ' to') : null,
+      h('div', { class: 'scroll cards' }, shown.map((p, i) => personCard(p, i, giving)))),
     h('div', { class: 'fin-main' },
-    h('div', { class: 'bar' }, segment('Show orders', [['open', `To assign ${open}`], ['people', 'Per person'], ['all', 'All, 90 days'], ['fees', 'Fees']].concat(teamData() ? [['team', 'Team']] : []), pickPerson ? null : financeShown, 'financeShown'),
-      byPerson && !pickPerson && !pickOrder ? h('span', { class: 'quiet' }, 'Click an order to change whose units it is.')
-        : financeShown === 'open' && !pickPerson && list.length ? h('span', { class: 'quiet' }, 'Keys 1 to 5 give the picked order to that person.') : null),
+    h('div', { class: 'bar' }, segment('Show orders', [['open', `To assign ${open}`], ['people', 'Per person'], ['all', 'All, 90 days'], ['fees', 'Fees']].concat(teamData() ? [['team', 'Team']] : []), pickPerson ? 'people' : financeShown, 'financeShown'),
+      reading ? searchBox({ 'data-person-find': '1', type: 'search', value: personFind, placeholder: 'Find an item', title: 'Ctrl+F', 'aria-label': `Find an item in ${reading.name}'s orders` }) : null,
+      financeShown === 'open' && !pickPerson && list.length ? h('span', { class: 'give-bar' }, h('button', { type: 'button', class: 'line small', 'data-do': 'markAll' }, marked ? 'Clear' : 'Select all'),
+          h('span', { class: 'quiet' }, marked ? `${targets.length} picked. Click a person or press their number.` : 'Click a person on the left or press their number.')) : null),
     h('div', { class: side ? 'work' : 'work solo' },
-      h('div', { class: 'list' }, pickPerson ? personList(pickPerson) : feeView ? feesView() : teamShown ? teamView() : byPerson
-        ? (people(false).length ? h('div', { class: 'person-cols' }, people(false).map(p => personColumn(p, pickOrder))) : empty('look', 'Nobody here yet', 'Add the people whose stock you sell.'))
-        : list.length ? h('div', { class: 'scroll' }, h('table', { class: financeShown === 'open' ? 'orders finance open' : 'orders finance' },
-          h('colgroup', {}, ['placed', 'item', 'buyer', 'qty', 'total', 'whose'].map(c => h('col', { class: 'f-' + c }))),
-          h('thead', {}, h('tr', {}, [['placed', 'Placed'], ['order', 'Order'], ['buyer', 'Buyer'], ['qty', 'Qty'], ['total', 'Total'], ['whose', financeShown === 'open' ? 'Give to' : 'Whose']]
-            .map(([col, t]) => sortHead('finance', financeCols(), col, t, col === 'qty' || col === 'total' ? { class: 'n' } : financeShown === 'open' && col === 'whose' ? { title: 'Sorts by units still to give' } : null)))),
+      h('div', { class: 'list' }, reading ? personList(reading) : feeView ? feesView() : teamShown ? teamView() : byPerson
+        ? empty('look', 'Nobody here yet', 'Add the people whose stock you sell.')
+        : list.length ? h('div', { class: 'scroll' }, h('table', { class: financeShown === 'open' ? 'orders finance open' + (rowPrice ? ' priced' : '') : 'orders finance' },
+          h('colgroup', {}, ['placed', 'item', 'buyer', 'qty'].concat(rowPrice ? ['each'] : [], ['total'], financeSplit ? [] : ['whose']).map(c => h('col', { class: 'f-' + c }))),
+          h('thead', {}, h('tr', {}, [['placed', 'Placed'], ['order', 'Order'], ['buyer', 'Buyer'], ['qty', 'Qty']].concat(rowPrice ? [['each', 'Each']] : [], [['total', 'Total']], financeSplit ? [] : [['whose', financeShown === 'open' ? 'Give to' : 'Whose']])
+            .map(([col, t]) => sortHead('finance', financeCols(), col, t, col === 'qty' || col === 'total' || col === 'each' ? { class: 'n' } : financeShown === 'open' && col === 'whose' ? { title: 'Sorts by units still to give' } : null)))),
           h('tbody', {}, list.map(o => h('tr', {
             'data-key': o.id, 'data-do': 'pickFinOrder', 'data-order': o.id, tabindex: 0,
-            class: pickOrder && o.id === pickOrder.id ? 'on' : null,
+            class: (financeShown === 'open' ? targets.includes(o) : pickOrder && o.id === pickOrder.id) ? 'on' : null,
           },
-            h('td', { class: 'quiet' }, dayOf(o.placed)), h('td', {}, h('div', { class: 'it' }, orderPicture(o), h('div', { class: 'named' }, titled(o.title), h('small', { class: 'when' }, `${o.buyer}, ${dayOf(o.placed)}`)))), h('td', {}, h('div', { class: 'clip' }, o.buyer)),
-            h('td', { class: 'n' }, o.quantity), totalCell(o), h('td', {}, financeShown === 'open' ? assignCell(o, pickOrder && o.id === pickOrder.id) : sharesCell(o)))))))
+            h('td', { class: 'quiet' }, dayOf(o.placed)), h('td', {}, h('div', { class: 'it' },
+              financeShown === 'open' ? h('input', { type: 'checkbox', 'data-do': 'markOrder', 'data-order': o.id, checked: financeMarks.has(o.id), 'aria-label': `Pick ${nameOf(o.title)} for ${o.buyer}` }) : null, orderPicture(o), h('div', { class: 'named' }, titled(o.title), h('small', { class: 'when' }, `${o.buyer}, ${dayOf(o.placed)}`)))), h('td', {}, h('div', { class: 'clip' }, o.buyer)),
+            h('td', { class: 'n' }, o.quantity, financeShown === 'open' && leftOf(o) < o.quantity - UNIT_EPS ? h('small', { title: ledgerOrder(o.id).shares.map(s => `${personName(s.person)} ${fmtUnits(s.units)}`).join(', ') }, `${fmtUnits(leftOf(o))} left`) : null), rowPrice ? eachCell(o) : null, totalCell(o), financeSplit ? null : h('td', {}, financeShown === 'open' ? assignCell(o) : sharesCell(o)))))))
           : financeShown === 'open' ? empty('happy', 'All assigned', 'Every order of the last 90 days has its people.') : empty('look', 'No orders here')),
       side)))];
 }
@@ -2712,9 +2858,11 @@ let stockRange = { preset: 'today', from: '', to: '' };   // the report's range;
 let stockWho = 'All';          // the report block shown: All or one account
 const stockData = () => (state.stock && state.stock.data) || null;
 const stockOn = () => !!(state.stock && (state.stock.ready || state.stock.off === false && state.stock.data));
-const stockFrom = id => {
+// Which account to hand an order over from. Only while there is something to hand over: on a closed order it is noise.
+const stockFrom = o => {
+  if (!o.open && !o.handover) return '';
   const d = stockData();
-  const r = d && (d.orders || []).find(x => x.orderId === id);
+  const r = d && (d.orders || []).find(x => x.orderId === o.id);
   return r ? r.text : '';
 };
 const stockAgo = seconds => {
@@ -2889,7 +3037,7 @@ function stockLowTable(low, accounts) {
       h('colgroup', {}, ['item', 'sold', 'held', ...(apart ? accounts.map(() => 'acct') : ['who']), 'listed', 'price'].map(c => h('col', { class: 'l-' + c }))),
       h('thead', {}, h('tr', {}, head('item', 'Item'), head('sold', 'Sold 30\u00a0d'),
         head('held', 'You hold'), apart ? accounts.map(a => stockAcctHead('stockLow', cols, a)) : h('th', { scope: 'col', class: 'who' }, 'Who has it'), head('listed', 'Listed'), head('price', 'Price'))),
-      h('tbody', {}, list.map(x => stockLowRow(x, apart ? accounts : null))))
+      h('tbody', {}, list.flatMap(x => stockLowRow(x, apart ? accounts : null))))
       : word ? empty('look', `No item matches “${stockFind.trim()}”`) : empty('happy', 'Nothing that sells is running low'));
 }
 
@@ -2905,22 +3053,28 @@ function stockLowRow(x, columns) {
   // The same on one line: what is listed, then what you hold.
   const brief = [o.stateText === 'Paused' ? 'Paused' : x.offerLow ? closed ? 'Closed' : o.stockLive ? `Listed ${lowShort(x.offerDays)}` : 'Offer is empty' : null,
     x.heldLow ? x.fill ? `held ${lowShort(x.heldDays)}` : 'none held' : null].filter(Boolean).map((t, i) => i ? t : t[0].toUpperCase() + t.slice(1));
-  return h('tr', { 'data-key': 'low:' + o.id, 'data-id': o.id, class: o.unsaved ? 'unsaved' : null },
-    h('td', {}, h('button', { type: 'button', class: 'it stock-name', 'data-do': 'openOffer', 'data-offer': o.id, title: o.title }, picture(o, 'thumb'),
-      h('span', { class: 'low-name' }, h('b', { title: o.title }, nameOf(o.title)), h('small', { title: why.join('. ') || null }, brief.join(', ') || 'Enough for now')))),
+  // What a change of yours is doing stands in the line under the name, so the row keeps its height. A refusal and a
+  // question of price get a full line below, like on Offers.
+  const mine = o.parked ? "Sends when you're online" : lowKept.has(o.id) && !o.unsaved && !o.askOpen ? o.note : '';
+  const agree = pickPrice && drafted && !o.parked && !o.unsaved && !mine;
+  const width = 5 + (columns ? columns.length : 1);
+  return [h('tr', { 'data-key': 'low:' + o.id, 'data-id': o.id, class: o.unsaved ? 'unsaved' : null },
+    h('td', {}, h('div', { class: 'low-item' }, h('button', { type: 'button', class: 'it stock-name', 'data-do': 'openOffer', 'data-offer': o.id, title: o.title }, picture(o, 'thumb'),
+      h('span', { class: 'low-name' }, h('b', { title: o.title }, nameOf(o.title)), h('small', { class: mine ? 'doing' : null, title: mine || why.join('. ') || null, role: mine ? 'status' : null }, mine || brief.join(', ') || 'Enough for now'))),
+      mine && o.pendingStock ? h('button', { type: 'button', class: 'line small', 'data-do': 'discard' }, o.parked ? 'Discard' : 'Stop') : null)),
     h('td', { class: 'n' }, h('b', {}, n(o.soldUnits)), h('span', { class: 'sub' }, plural(o.sold, 'order'))),
     h('td', { class: 'n' + (x.heldLow ? ' bad' : '') }, x.held === null || x.held === undefined ? h('span', { class: 'quiet', title: 'No inventory item is tied to this offer. See Needs fixing' }, '-') : n(x.held),
       make ? h('span', { class: 'sub', title: [make.craft ? `${n(make.craft)} to craft` : '', make.buy ? `${n(make.buy)} to buy` : ''].filter(Boolean).join(', ') }, make.craft && make.buy ? `+ ${n(make.craft + make.buy)} to make` : make.craft ? `+ ${n(make.craft)} to craft` : `+ ${n(make.buy)} to buy`) : null),
     columns ? columns.map(a => { const v = x.each && x.each[a.label]; return h('td', { class: 'n acct' + (v ? '' : ' nil') }, v ? n(v) : '-'); })
       : h('td', { class: 'who' }, stockOwners(x.each || {})),
     h('td', { class: 'mid low-stock' }, quick(o, 'stock', 'Stock', o.stockDraft, o.pendingStock),
-      x.fill !== null && r && !r.unlimited && draft > x.fill ? h('span', { class: 'sub fall' }, x.fill ? `You can fill ${n(x.fill)}` : 'You hold none') : null,
-      o.unsaved ? h('div', { class: 'low-note', role: 'alert' }, h('b', {}, 'Not on Eldorado. '), o.unsaved, ' ',
-        h('button', { type: 'button', class: 'line small', 'data-do': 'retry' }, 'Send again'), ' ', h('button', { type: 'button', class: 'line small', 'data-do': 'discard' }, 'Discard'))
-        : lowKept.has(o.id) && o.note ? h('div', { class: 'low-note', role: 'status' }, o.note) : null),
+      x.fill !== null && r && !r.unlimited && draft > x.fill ? h('span', { class: 'sub fall' }, x.fill ? `You can fill ${n(x.fill)}` : 'You hold none') : null),
     h('td', { class: 'mid low-price' }, pickPrice ? quick(o, 'price', 'Price', o.priceDraft, o.pendingPrice) : '$' + (o.livePrice >= 0.01 ? o.livePrice.toFixed(2) : fit(o.livePrice)),
-      auto && !pickPrice ? h('span', { class: 'sub' }, closed ? 'Set when it opens' : 'Auto price') : null,
-      pickPrice && drafted && !o.unsaved ? h('button', { type: 'button', class: 'solid small', 'data-do': 'lowOpen' }, `Open at $${o.priceDraft}`) : null));
+      auto && !pickPrice ? h('span', { class: 'sub' }, closed ? 'Set when it opens' : 'Auto price') : null)),
+  o.unsaved ? unsavedLine(o, width)
+    : agree ? h('tr', { class: 'low-say', 'data-key': 'say:' + o.id, 'data-id': o.id }, h('td', { colspan: width }, h('div', { class: 'why', role: 'status' },
+      h('span', {}, o.askOpen && o.note || 'Check the price, then open it.'),
+      h('button', { type: 'button', class: 'solid small', 'data-do': 'lowOpen' }, `Open at $${o.priceDraft}`), h('button', { type: 'button', class: 'line small', 'data-do': 'discard' }, 'Discard')))) : null].filter(Boolean);
 }
 
 function stockOwners(held) {
@@ -3141,6 +3295,9 @@ function draw() {
   for (const node of document.querySelectorAll('[data-width]')) node.style.width = node.dataset.width + '%';
   for (const node of document.querySelectorAll('[data-min]')) node.style.minHeight = node.dataset.min + 'px';
   for (const node of document.querySelectorAll('[data-left]')) node.style.left = node.dataset.left + '%';
+  fitFixRows();
+  fitTeam();
+  placeGiveMenu();
   tick();
 }
 
@@ -3172,7 +3329,7 @@ function undoToast() {
   if (f.busy) u.sawBusy = true;
   // Done once the app's write queue was seen busy and is idle again (or never got busy: refused at once).
   const done = !f.busy && (u.sawBusy || Date.now() - (u.until - 10000) > 3000);
-  const failed = done && !!f.note && !/^(Order assigned|Order unassigned|Saved)/.test(f.note);
+  const failed = done && !!f.note && !DONE_NOTE.test(f.note);
   return h('div', { class: failed ? 'toast bad' : 'toast', role: 'status', 'data-key': 'toast' },
     h('span', {}, failed ? f.note : (done ? 'Saved: ' : 'Saving: ') + u.text),
     failed ? null : h('button', { type: 'button', class: 'line', 'data-do': 'financeUndo' }, 'Undo'),
@@ -3184,6 +3341,8 @@ function tick() {
   // The pending gives and the Undo toast both run out on the clock, which needs a redraw.
   const pending = Object.keys(assignPending).length;
   if (state.finance && pending) settlePending();
+  // A tick on Team whose save failed goes back when its time is up.
+  if (Object.values(teamWant).some(w => Date.now() - w.at > 4000) && state.team && !state.team.busy) return draw();
   const checkLine = document.querySelector('.toast[data-key=check]');
   if (checkLine && !checking() && !checkOver()) return draw();
   if ((pending && Object.keys(assignPending).length !== pending) || (financeUndo && Date.now() > financeUndo.until)) {
@@ -3215,6 +3374,31 @@ function lowEdit(node, price) {
   if (!node.closest('.stock-low')) return {};
   lowKept.add(rowOf(node));
   return price ? {} : { low: '1' };
+}
+
+// Gives every unit still unassigned on these orders to one person and saves, with one Undo for all of them.
+function giveOrders(list, person) {
+  if (stale('finance') || stale('orders')) return;   // the number keys come here past the switched-off buttons
+  const items = [];
+  let text = '';
+  for (const o of list) {
+    const l = ledgerOrder(o.id), before = l ? l.shares.map(s => ({ person: s.person, units: s.units })) : [], shares = {};
+    for (const s of before) shares[s.person] = (shares[s.person] || 0) + s.units;
+    const left = roundUnits(o.quantity - Object.values(shares).reduce((a, n) => a + n, 0));
+    if (left <= UNIT_EPS || assignPending[o.id]) continue;
+    shares[person] = roundUnits((shares[person] || 0) + left);
+    send('assign', { order: o.id, changed: changedOf(l), shares: Object.entries(shares).map(([id, units]) => ({ person: id, units })) });
+    delete assignDraft[o.id];
+    delete draftSeen[o.id];
+    delete shareAdded[o.id];
+    financeMarks.delete(o.id);
+    assignPending[o.id] = Date.now();
+    items.push({ order: o.id, shares: before });
+    text = `${fmtUnits(left)} × ${nameOf(o.title)}`;
+  }
+  if (!items.length) return;
+  financeUndo = { text: `${items.length > 1 ? `${items.length} orders` : text} to ${personName(person)}`, items, until: Date.now() + 10000 };
+  draw();
 }
 
 const CLICKS = {
@@ -3365,20 +3549,22 @@ const CLICKS = {
     draw();
   },
   autoToggle: target => send('autoSet', { offer: target.dataset.id, title: target.dataset.title, field: 'on', value: target.dataset.on }),
-  teamGive(target) {
-    const on = target.dataset.on === '1';
-    send('teamItems', { member: target.dataset.member, add: on ? target.dataset.id : '', remove: on ? '' : target.dataset.id, offer: tab === 'offers' ? target.dataset.id : '' });
+  teamGive: target => teamSet([target.dataset.id], target.dataset.member, target.dataset.on === '1'),
+  teamGiveMany(target) {
+    const on = target.dataset.on === '1', m = crew().find(x => String(x.id) === target.dataset.member);
+    if (m) teamSet([...teamMarks].filter(id => deliverers(id).includes(m) !== on), target.dataset.member, on);
   },
-  teamPick(target) {
-    const member = target.dataset.value;
-    teamPick = teamPick && teamPick.member === member ? null
-      : { member, find: '', on: new Set(state.offers.filter(o => deliverers(o.id).some(m => m.id === member)).map(o => o.id)) };
+  teamClear() {
+    teamMarks.clear();
     draw();
   },
-  teamSave() {
-    const change = itemsChange();
-    send('teamItems', { member: teamPick.member, add: change.add.join(','), remove: change.remove.join(','), offer: '' });
-    teamPick = null;
+  teamShow(target) {
+    teamReset(target.dataset.value);
+    draw();
+  },
+  teamMembers() {
+    teamMembers = !teamMembers;
+    if (teamMembers) financePick = null;
     draw();
   },
   oppShopSales(target) {
@@ -3473,8 +3659,11 @@ const CLICKS = {
   financeShown(target) {
     financeSettled = true;
     financeShown = target.dataset.value;
-    financePick = null;
-    sideShut = false;
+    teamReset('all');
+    teamFind = '';
+    teamMembers = false;
+    financePick = financeSplit = null;
+    financeMarks.clear();
     feeDraft = null;
     draw();
   },
@@ -3498,7 +3687,7 @@ const CLICKS = {
   },
   pickFinOrder(target) {
     if (financeShown !== 'open' && financePick && financePick.kind === 'order' && financePick.id === target.dataset.order) return void closeSide();
-    sideShut = false;
+    if (financeSplit && financeSplit !== target.dataset.order) financeSplit = financeShown === 'open' ? target.dataset.order : null;
     financePick = { kind: 'order', id: target.dataset.order };
     draw();
   },
@@ -3543,32 +3732,38 @@ const CLICKS = {
     draw();
   },
   quickAssign(target) {
-    if (stale('finance') || stale('orders')) return;   // the number keys come here past the switched-off buttons
-    const o = state.orders.find(x => x.id === target.dataset.order);
-    if (!o) return;
-    const l = ledgerOrder(o.id);
-    const shares = {};
-    for (const s of l ? l.shares : []) shares[s.person] = (shares[s.person] || 0) + s.units;
-    const left = roundUnits(o.quantity - Object.values(shares).reduce((a, n) => a + n, 0));
-    if (left <= UNIT_EPS || assignPending[o.id]) return;
-    const before = l ? l.shares.map(s => ({ person: s.person, units: s.units })) : [];
-    shares[target.dataset.person] = roundUnits((shares[target.dataset.person] || 0) + left);
-    send('assign', { order: o.id, changed: changedOf(l), shares: Object.entries(shares).map(([person, units]) => ({ person, units })) });
-    delete assignDraft[o.id];
-    delete draftSeen[o.id];
-    assignPending[o.id] = Date.now();
-    financeUndo = { text: `${fmtUnits(left)} × ${o.title} to ${personName(target.dataset.person)}`, order: o.id, shares: before, until: Date.now() + 10000 };
+    giveOrders(state.orders.filter(o => o.id === target.dataset.order), target.dataset.person);
+  },
+  giveTo(target) {
+    giveOrders(giveTargets(), target.dataset.person);
+  },
+  splitOrder(target) {
+    financeSplit = financeSplit === target.dataset.order ? null : target.dataset.order;
+    financePick = { kind: 'order', id: target.dataset.order };
     draw();
   },
-  // Puts back the shares the order had before the last one-click give or Save. The app works out the
+  markOrder(target) {
+    const id = target.dataset.order;
+    if (!financeMarks.delete(id)) financeMarks.add(id);
+    financePick = { kind: 'order', id };
+    draw();
+  },
+  markAll() {
+    if (financeMarks.size) financeMarks.clear();
+    else for (const o of finOpenOrders()) financeMarks.add(o.id);
+    draw();
+  },
+  // Puts back the shares the orders had before the last one-click give or Save. The app works out the
   // order's revision when the undo's turn comes, after the give itself has landed.
   financeUndo() {
     const u = financeUndo;
     if (!u) return;
-    send('assign', { order: u.order, changed: '', shares: u.shares });
-    delete assignPending[u.order];
+    for (const { order, shares } of u.items) {
+      send('assign', { order, changed: '', shares });
+      delete assignPending[order];
+    }
     financeUndo = null;
-    if (financeShown === 'open') financePick = { kind: 'order', id: u.order };
+    if (financeShown === 'open') financePick = { kind: 'order', id: u.items[0].order };
     draw();
   },
   financeUndoClose() {
@@ -3605,7 +3800,7 @@ const CLICKS = {
     delete draftSeen[id];
     const total = shares.reduce((a, s) => a + s.units, 0);
     if (o && financeShown === 'open' && financePick && financePick.kind === 'order' && total >= o.quantity - UNIT_EPS) assignPending[id] = Date.now();
-    if (o) financeUndo = { text: shares.length ? `${o.title}: ${shares.map(s => `${personName(s.person)} ${fmtUnits(s.units)}`).join(', ')}` : `${o.title} unassigned`, order: id, shares: l ? l.shares.map(s => ({ person: s.person, units: s.units })) : [], until: Date.now() + 10000 };
+    if (o) financeUndo = { text: shares.length ? `${o.title}: ${shares.map(s => `${personName(s.person)} ${fmtUnits(s.units)}`).join(', ')}` : `${o.title} unassigned`, items: [{ order: id, shares: l ? l.shares.map(s => ({ person: s.person, units: s.units })) : [] }], until: Date.now() + 10000 };
     draw();
   },
   clearShares() {
@@ -3654,6 +3849,14 @@ const CLICKS = {
   savePerson() {
     send('editPerson', { person: financePick.id, changed: finDraft.editSeen, name: finDraft.editName, note: finDraft.editNote });
     finDraft.editName = finDraft.editNote = null;
+  },
+  personSale(target) {
+    const p = people(true).find(x => x.id === target.dataset.value);
+    if (p) send('editPerson', { person: p.id, changed: changedOf(p), salePrice: !p.salePrice });
+  },
+  orderSkip(target) {
+    const o = orderById(target.dataset.order), id = target.dataset.person;
+    if (o) send('orderSkip', { order: o.id, person: id, skip: !leftOut(o, id) });
   },
   archivePerson() {
     const p = people(true).find(x => x.id === financePick.id);
@@ -3750,6 +3953,8 @@ let reqPicked = '', reqAt = 0;   // the request in the panel, and its place in t
 const reqDraft = {};        // request id -> { price, delivery }
 
 const reqData = () => (state.requests && state.requests.data) || null;
+// The auto offers mode on the switch: the one just clicked while the server saves it, else the server's.
+const reqMode = () => state.requests.modeWant || reqData().settings.mode;
 const reqNow = () => Date.now() / 1000;
 const reqOpen = r => r.state === 'Active' && !r.spam && !r.hidden && !r.skipped && !r.ruleSkip && !r.blocked;   // blocked ones live under Blocked only
 const reqSkipped = r => !!(r.skipped || r.ruleSkip) && !r.spam && !r.hidden;   // by you, or by your rules
@@ -4006,24 +4211,25 @@ const MODE_TEXT = {
 
 // The auto sender in one block: the switch is also what says which mode it is in.
 function reqStatus(d) {
-  const mode = d.settings.mode;
+  const mode = reqMode(), saving = mode !== d.settings.mode;
   const kinds = pricedKinds(d.settings);
   const priced = kinds.filter(([, rule]) => rulePriced(rule)).length;
   const auto = kinds.filter(([, rule]) => rule.auto && rulePriced(rule)).map(([name]) => name);
   const hl = d.health || {};
   const st = d.stats;
-  return h('section', { class: 'sheet auto-desk ' + mode },
+  return h('section', { class: 'sheet auto-desk ' + (saving ? 'saving' : mode) },
     h('h2', {}, 'Auto offers', ask('desk', 'auto offers')),
     h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Auto offers' }, Object.entries(MODE_TEXT).map(([value, [label]]) => h('button', {
-      type: 'button', role: 'radio', 'data-do': 'reqMode', 'data-value': value, 'aria-checked': String(mode === value),
+      type: 'button', role: 'radio', 'data-do': 'reqMode', 'data-value': value, 'aria-checked': String(mode === value), class: reqAskLive && value === 'live' ? 'asked' : null,
     }, label))),
-    h('p', {}, (MODE_TEXT[mode] || MODE_TEXT.off)[1]),
+    h('p', { role: 'status' }, saving ? `Switching to ${MODE_TEXT[mode][0]}. Still ${(MODE_TEXT[d.settings.mode] || MODE_TEXT.off)[0]} until your server confirms.`
+      : reqAskLive ? `Live is not on yet. Still ${(MODE_TEXT[mode] || MODE_TEXT.off)[0]}.` : (MODE_TEXT[mode] || MODE_TEXT.off)[1]),
     reqAskLive ? h('div', { class: 'confirm' },
       h('p', {}, auto.length ? `Offers will go out by themselves for ${auto.join(', ')}, at your prices.` : 'No kind of request has Auto on yet, so nothing goes out. Turn it on in Prices and rules, step 5.'),
       h('div', { class: 'acts' }, h('button', { type: 'button', class: 'go small', 'data-do': 'reqLive' }, 'Turn Live on'), h('button', { type: 'button', class: 'line small', 'data-do': 'reqLiveCancel' }, 'Cancel'))) : null,
     hl.errors > 0 || hl.holding ? h('p', { class: 'note warn-text' }, hl.holding ? 'Eldorado asked for fewer requests. Reads wait, then go on.' : `${plural(hl.errors, 'failed read')} in the last hour.`) : null,
     d.problem ? h('p', { class: 'note bad' }, d.problem) : null,
-    h('p', { class: 'today-line' }, h('b', {}, st.seen - st.spam), ' today, ', h('b', {}, mode === 'simulate' ? st.simulated : st.sent), mode === 'simulate' ? ' would send, ' : ' sent, ', h('b', {}, st.won), ' won'),
+    h('p', { class: 'today-line' }, h('b', {}, st.seen - st.spam), ' today, ', h('b', {}, d.settings.mode === 'simulate' ? st.simulated : st.sent), d.settings.mode === 'simulate' ? ' would send, ' : ' sent, ', h('b', {}, st.won), ' won'),
     h('button', { type: 'button', class: priced ? 'line' : 'solid', 'data-do': 'reqSetup' }, priced ? 'Prices and rules' : 'Set your prices'),
     h('small', {}, `${priced} of ${kinds.length} kinds priced, ${auto.length} on Auto`),
     h('p', { class: 'note', role: 'status', hidden: !state.requests.note }, state.requests.note),
@@ -4708,22 +4914,24 @@ Object.assign(CLICKS, {
   },
   reqMode(target) {
     const mode = target.dataset.value;
-    if (mode === reqData().settings.mode) {
+    if (mode === reqMode()) {
       reqAskLive = false;
       draw();
       return;
     }
-    if (mode === 'live' && reqData().settings.mode !== 'live') {
+    if (mode === 'live') {
       reqAskLive = true;
       draw();
       return;
     }
     reqAskLive = false;
     send('reqSettings', { settings: { mode } });
+    draw();
   },
   reqLive() {
     reqAskLive = false;
     send('reqSettings', { settings: { mode: 'live' } });
+    draw();
   },
   reqLiveCancel() {
     reqAskLive = false;
@@ -5007,8 +5215,10 @@ document.addEventListener('input', event => {
     editing = node;
     const [type, data] = editMessage(node, 'typed');
     send(type, data);
-  } else if (node.dataset.fin === 'giveOther') {
-    if (node.value) CLICKS.quickAssign({ dataset: { order: node.dataset.order, person: node.value } });
+  } else if (node.dataset.fin === 'shareAdd') {
+    if (node.value) (shareAdded[node.dataset.order] = shareAdded[node.dataset.order] || new Set()).add(node.value);
+    node.value = '';
+    draw();
   } else if (node.dataset.fin) {
     editing = node;
     if (node.dataset.fin === 'units') {
@@ -5026,8 +5236,11 @@ document.addEventListener('input', event => {
       finDraft[node.dataset.fin] = node.value;
       if (node.dataset.fin === 'from' || node.dataset.fin === 'until') draw();   // the amount to settle follows the days
     }
-  } else if (node.dataset.teamFind && teamPick) {
-    teamPick.find = node.value;
+  } else if (node.dataset.personFind) {
+    personFind = node.value;
+    draw();
+  } else if (node.dataset.teamFind) {
+    teamFind = node.value;
     draw();
   } else if (node.dataset.stockFind) {
     stockFind = node.value;
@@ -5063,9 +5276,8 @@ document.addEventListener('change', event => {
     if (node.value.trim()) send('stockLink', { offer: node.dataset.stockLink, items: [node.value.trim()] });
   }
   else if (node.dataset.teamMember) send('teamPerson', { member: node.dataset.teamMember, person: node.value });
-  else if (node.dataset.teamGive) { if (node.value) send('teamItems', { member: node.value, add: node.dataset.teamGive, remove: '', offer: '' }); }
-  else if (node.dataset.teamItem && teamPick) {
-    if (node.checked) teamPick.on.add(node.dataset.teamItem); else teamPick.on.delete(node.dataset.teamItem);
+  else if (node.dataset.teamMark) {
+    if (node.checked) teamMarks.add(node.dataset.teamMark); else teamMarks.delete(node.dataset.teamMark);
     draw();
   }
   else if (node.dataset.auto) {
@@ -5199,9 +5411,19 @@ function moveSelection(key) {
   row.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
 
-// To assign by keyboard: up and down move between orders, 1 to 5 give the picked one to that button's person.
+// To assign by keyboard: up and down move between orders, Space ticks one, 1 to 9 give to the person with that number.
+// With the list of everyone open, the arrows move in it and a number gives the order it belongs to.
 function financeKey(key) {
   const list = financeOrders();
+  const pop = document.querySelector('.give-menu');
+  if (pop) {
+    const all = [...pop.querySelectorAll('button:not(:disabled)')], on = all.indexOf(document.activeElement);
+    if (key === 'ArrowDown' || key === 'ArrowUp') {
+      const next = key === 'ArrowDown' ? on + 1 : on < 0 ? all.length - 1 : on - 1;
+      if (all.length) all[(next + all.length) % all.length].focus();
+    } else if (all[Number(key) - 1]) all[Number(key) - 1].click();
+    return;
+  }
   const at = list.findIndex(o => o.id === financePick.id);
   if (key === 'ArrowDown' || key === 'ArrowUp') {
     const next = list[Math.max(0, Math.min(at + (key === 'ArrowDown' ? 1 : -1), list.length - 1))];
@@ -5212,12 +5434,12 @@ function financeKey(key) {
     if (row) row.scrollIntoView({ block: 'nearest' });
     return;
   }
-  const o = list[at];
-  if (!o) return;
-  const ranked = rankedPeople(o).ranked;
-  const shown = ranked.length > chipCount() + 1 ? chipCount() : ranked.length;
-  const n = Number(key);
-  if (n <= shown) CLICKS.quickAssign({ dataset: { order: o.id, person: ranked[n - 1].id } });
+  if (key === ' ') {
+    if (list[at]) CLICKS.markOrder({ dataset: { order: list[at].id } });
+    return;
+  }
+  const p = fixedPeople()[Number(key) - 1];
+  if (p) giveOrders(giveTargets(), p.id);
 }
 
 document.addEventListener('keydown', event => {
@@ -5230,8 +5452,8 @@ document.addEventListener('keydown', event => {
   } else if (event.ctrlKey && event.key.toLowerCase() === 'z' && !typing && financeUndo) {
     event.preventDefault();
     CLICKS.financeUndo();
-  } else if (tab === 'finance' && financeShown === 'open' && !typing && !event.ctrlKey && !event.altKey
-    && financePick && financePick.kind === 'order' && (event.key === 'ArrowDown' || event.key === 'ArrowUp' || /^[1-9]$/.test(event.key))) {
+  } else if (tab === 'finance' && financeShown === 'open' && (!typing || node.type === 'checkbox') && !event.ctrlKey && !event.altKey
+    && financePick && financePick.kind === 'order' && (event.key === 'ArrowDown' || event.key === 'ArrowUp' || (event.key === ' ' && !node.matches('button, input')) || /^[1-9]$/.test(event.key))) {
     event.preventDefault();
     financeKey(event.key);
   } else if (event.ctrlKey && event.key.toLowerCase() === 'f') {

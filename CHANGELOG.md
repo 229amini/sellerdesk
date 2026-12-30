@@ -1,5 +1,20 @@
 # Changelog
 
+## 2.2.0
+
+- **Finance**: the price per unit of an order is back on its row under **To assign**, in the **Each** column. You can leave a person out of it: with **Buyer's price** on beside their name in the split, their units count at what the buyer paid and the fees come off that. Everyone else stays on your price. **Always the buyer's price** in a person's panel does it for every order placed from then on. Update the server and every PC, because an older app settles with the old numbers.
+- The **Hand over** widget names the team member who took the order. It names your game account only when no member has the order. Update the server.
+- **Team**: when the member who took an order says it was handed over, that counts as your Done and the reminder goes away. The alert server has to report it.
+- **Finance**, To assign: pick an order and click a person on the left, or press the number beside their name. Each person keeps their number. Tick several orders to give them together, with one Undo. Rows are one line high, and the split panel opens only when you press **Split** and lists only the people on that order. Each row suggests the three likeliest people for the item, and **More** opens a list of everyone.
+- **Team** is one table: a row per item, a column per member, a tick where they meet. Every offer is listed, paused and closed ones too, with closed ones at the end. Items nobody delivers come first. Click a member's name to see only their items, or tick several items to give them together. With a large team or a narrow window the item names stay readable and the members scroll sideways. Who each member is in Finance moved to **Members**, and the table shows them by that name instead of their phone number. So do the hand-over reminder, the **Hand over** widget and the notices of an alert server that takes names; update the server too. Every item a member has delivered is ticked for them on its own, ten minutes after the order went to them in Finance. Untick one and it stays off.
+- **Per person** shows one person at a time in a table; pick them on the left. The columns side by side are gone. **Find an item** above the table (Ctrl+F) keeps only the orders of that item, and the order, unit and money totals follow it. **Settle**, **Copy as image** and **Excel** sit on one line. Opening an order there no longer squeezes the table in a narrow window.
+- **Offers**: a change Eldorado refuses because you are offline waits and goes out by itself once you are back. If the lowest price moved in the meantime, it asks you first. Changes you made are kept on this PC, so closing or updating the app doesn't lose them. They go out after the next start, unless the offer or the market changed in between; then the app asks first.
+- **Running low**: notes about a change no longer stretch the row. They stand under the item's name, with **Stop** or **Discard** beside them.
+- **Requests**: the Off, Simulate and Live switch moves as soon as you click it and says when it waits on your server. It used to stay on the old mode until the whole list was read again, and an older read could flip it back.
+- The app uses far less internet with a shared server. The server packs its answers and sends only what changed since the last read, where every read used to fetch everything again. Update the server too; an older server or app keeps working the old way.
+- On a slow line, small reads no longer wait behind big ones until they time out.
+- **Orders** says which game account to hand over from only while an order is open or waits on **Hand over**. Delivered and canceled orders no longer show it.
+
 ## 2.1.1
 
 - The **Hand over** widget shows up right after an update or a restart. Its list could get stuck behind the open alarm connection, and an order already waiting then stayed out of sight for up to an hour.

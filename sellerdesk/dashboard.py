@@ -5,6 +5,7 @@ Also serves the market hub (GET /api/market) and the finance ledger (/api/ledger
 
 from __future__ import annotations
 
+import gzip
 import hmac
 import json
 import logging
@@ -15,12 +16,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from . import parts
 from .ledger import Conflict, NotFound
 from .market import MarketError, empty_snapshot
 
 log = logging.getLogger("sellerdesk")
 STATIC = Path(__file__).parent / "static"
 MAX_BODY = 64 * 1024
+GZIP_FROM = 1024      # bytes; below this the header costs more than it saves
 REQUEST_TIMEOUT = 30  # seconds a client may take to send its request; a stalled one would hold a thread
 NEEDS_TOKEN = b'{"error":"set DASHBOARD_TOKEN on the server to share market and finance data"}'
 mimetypes.add_type("font/woff2", ".woff2")
@@ -42,8 +45,14 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
             pass
 
         def _send(self, status, body=b"", content_type="application/json"):
+            packed = (content_type == "application/json" and len(body) >= GZIP_FROM
+                      and "gzip" in self.headers.get("Accept-Encoding", "").lower())
+            if packed:
+                body = gzip.compress(body, 5)
             self.send_response(status)
             self.send_header("Content-Type", content_type)
+            if packed:
+                self.send_header("Content-Encoding", "gzip")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -51,6 +60,9 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
             self.wfile.write(body)
 
         def _json(self, status, value):
+            have = self.headers.get("X-Have")
+            if have is not None and self.command == "GET" and status == 200 and isinstance(value, dict):
+                value = parts.answer(value, have)
             self._send(status, json.dumps(value).encode())
 
         def _error(self, status, message):
@@ -304,6 +316,7 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
             cost = re.fullmatch(r"/api/ledger/costs/([\w-]+)", self._path)
             buyer = re.fullmatch(r"/api/ledger/buyers/([^/]+)", self._path)
             each = re.fullmatch(r"/api/ledger/each/([\w-]+)", self._path)
+            skip = re.fullmatch(r"/api/ledger/skip/([\w-]+)", self._path)
             offer_each = re.fullmatch(r"/api/ledger/offer-each/([\w-]+)", self._path)
             hidden = re.fullmatch(r"/api/requests/([\w-]+)/hidden", self._path)
             skipped = re.fullmatch(r"/api/requests/([\w-]+)/skipped", self._path)
@@ -382,6 +395,8 @@ def make_handler(engine, token: str, market=None, ledger=None, g2g=None, desk=No
                 self._ledger(lambda body: ledger.set_fees(body))
             elif each:
                 self._ledger(lambda body: ledger.set_order_each(each.group(1), body))
+            elif skip:
+                self._ledger(lambda body: ledger.set_order_skip(skip.group(1), body))
             elif offer_each:
                 self._ledger(lambda body: ledger.set_offer_each(offer_each.group(1), body))
             else:

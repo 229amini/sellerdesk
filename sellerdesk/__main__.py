@@ -88,7 +88,8 @@ def run(settings: Settings) -> None:
     webhook = next((c for c in channels if isinstance(c, Webhook)), None)
     if webhook:
         # Offers whose orders also ring your team on your alert server, and who took each order.
-        team = engine.team = Team(settings.team_file, ledger, webhook.members)
+        team = engine.team = Team(settings.team_file, ledger, webhook.members,
+                                  offers=hub.own_offers if hub else list, rename=webhook.rename)
         webhook.use_team(team)
     if settings.dashboard_port:
         dashboard.start(engine, settings.dashboard_host, settings.dashboard_port, settings.dashboard_token,

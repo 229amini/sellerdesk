@@ -72,6 +72,8 @@ namespace SellerDesk
 
         private static void Watch()
         {
+            Hub hub = null;   // kept between reads, so an unchanged ledger costs next to nothing
+            var address = "";
             while (true)
             {
                 var config = Config.Load();   // read each time, so a server added in Settings is picked up
@@ -79,7 +81,12 @@ namespace SellerDesk
                 {
                     try
                     {
-                        var fresh = config.HasPassword ? FromFile() : FromLedger(new Hub(config.HubUrl, config.HubToken).Ledger());
+                        if (!config.HasPassword && (hub == null || address != config.HubUrl + " " + config.HubToken))
+                        {
+                            hub = new Hub(config.HubUrl, config.HubToken);
+                            address = config.HubUrl + " " + config.HubToken;
+                        }
+                        var fresh = config.HasPassword ? FromFile() : FromLedger(hub.Ledger());
                         if (fresh != null) Volatile.Write(ref notes, fresh);
                     }
                     catch (Exception error)   // this thread lives in the alarm process, which must never die

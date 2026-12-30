@@ -1,3 +1,4 @@
+import gzip
 import http.client
 import json
 import os
@@ -5,7 +6,7 @@ import socket
 import tempfile
 import unittest
 
-from sellerdesk import dashboard
+from sellerdesk import dashboard, parts
 from sellerdesk.ledger import Ledger
 from sellerdesk.market import MarketError, empty_snapshot
 from sellerdesk.team import Team
@@ -132,6 +133,35 @@ class Dashboard(unittest.TestCase):
         self.assertEqual(set(reply["watched"]), {"Started", "Last", "Sweeps", "Seen", "Total", "Items"})
         self.assertEqual(reply["standings"]["o1"]["PricePlace"], 1)
 
+    def test_gzip_only_when_asked_and_worth_it(self):
+        self.engine.waiting = {f"order-{i}" for i in range(200)}
+
+        def get(path, accept):
+            connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+            connection.request("GET", path, headers={"Authorization": "Bearer sekrit", **accept})
+            response = connection.getresponse()
+            raw = response.read()
+            connection.close()
+            self.assertEqual(int(response.headers["Content-Length"]), len(raw))
+            return response.headers.get("Content-Encoding"), raw
+
+        plain = get("/api/handover", {})
+        packed = get("/api/handover", {"Accept-Encoding": "gzip, deflate"})
+        self.assertEqual((plain[0], packed[0]), (None, "gzip"))
+        self.assertEqual(gzip.decompress(packed[1]), plain[1])
+        self.assertLess(len(packed[1]), len(plain[1]) / 2)
+        self.assertIsNone(get("/healthz", {"Accept-Encoding": "gzip"})[0])
+
+    def test_second_read_sends_only_what_changed(self):
+        whole = self.call("GET", "/api/market")[1]
+        first = self.call("GET", "/api/market", headers={"X-Have": "-"})[1]
+        self.assertEqual({k: first["new"][h] for k, h in first["parts"].items()}, whole)
+        again = self.call("GET", "/api/market", headers={"X-Have": ",".join(first["new"])})[1]
+        self.assertEqual(again, {"parts": first["parts"], "new": {}})
+        # An error and the answer to a write stay whole.
+        self.assertIn("error", self.call("GET", "/api/market", token="", headers={"X-Have": "-"})[1])
+        self.assertIn("revision", self.call("POST", "/api/ledger/people", {"name": "Bo"}, headers={"X-Have": "-"})[1])
+
     def test_ledger_routes(self):
         status, person = self.call("POST", "/api/ledger/people", {"name": "Ann", "note": "n"})
         self.assertEqual(status, 200)
@@ -155,13 +185,14 @@ class Dashboard(unittest.TestCase):
         status, ledger = self.call("GET", "/api/ledger")
         self.assertEqual(status, 200)
         self.assertEqual(set(ledger), {"revision", "people", "orders", "payments", "summary", "feeRates", "costs", "buyers",
-                                       "feesOn", "fees", "orderEach", "offerEach", "offerEachLog"})
+                                       "feesOn", "fees", "orderEach", "offerEach", "offerEachLog", "orderSkip"})
         self.assertEqual(ledger["summary"][0]["balance"], 5.5)
 
         fees = [{"id": "manage", "name": "Management", "items": 0.05, "currency": 0.05}]
         self.assertEqual(self.call("PUT", "/api/ledger/fees", {"fees": fees, "tz": 210})[0], 200)
         self.assertEqual(self.call("PUT", "/api/ledger/each/ord-1", {"each": 3})[0], 200)
         self.assertEqual(self.call("PUT", "/api/ledger/each/ord-1", {"each": -1})[0], 400)
+        self.assertEqual(self.call("PUT", "/api/ledger/skip/ord-1", {"person": "ghost", "skip": True})[0], 404)
         self.assertEqual(self.call("PUT", "/api/ledger/offer-each/of-1", {"each": 2})[0], 200)
         self.assertEqual(self.call("PUT", "/api/ledger/offer-each/of-1", {"each": "x"})[0], 400)
         status, ledger = self.call("GET", "/api/ledger")
@@ -279,6 +310,44 @@ class AutoPriceQuote(unittest.TestCase):
     def test_quote(self):
         self.assertEqual(self.ask("mine")[1]["target"], 5.97)
         self.assertEqual([self.ask("mine", None)[0], self.ask("other")[0], self.ask("busy")[0]], [401, 400, 502])
+
+
+class Parts(unittest.TestCase):
+    @staticmethod
+    def whole(reply, held):
+        pieces = {**held, **reply["new"]}
+        out, now = {}, {}
+        for key, part in reply["parts"].items():
+            hashes = [part] if isinstance(part, str) else next(iter(part.values()))
+            now.update({h: pieces[h] for h in hashes})
+            if isinstance(part, str):
+                out[key] = pieces[part]
+            elif "list" in part:
+                out[key] = [row for h in hashes for row in pieces[h]]
+            else:
+                out[key] = {k: v for h in hashes for k, v in pieces[h].items()}
+        return out, now
+
+    def test_long_lists_and_dicts_go_out_in_chunks(self):
+        value = {"rows": [{"id": f"r{i}", "n": 0} for i in range(900)],
+                 "orders": {f"o{i}": {"n": 0} for i in range(600)}, "settings": {"a": 1}, "none": None}
+        first = parts.answer(value, "-")
+        self.assertLess(len(first["parts"]["rows"]["list"]), 250)
+        self.assertLess(max(len(first["new"][h]) for h in first["parts"]["rows"]["list"]), 60)
+        got, held = self.whole(first, {})
+        self.assertEqual(got, value)
+        self.assertEqual(list(got["orders"]), list(value["orders"]))
+        # One row changed, one added at the top, one gone: little is sent, and order survives.
+        rows = [{"id": "new", "n": 1}] + [dict(r) for r in value["rows"] if r["id"] != "r700"]
+        rows[300]["n"] = 5
+        value = dict(value, rows=rows, orders=dict(value["orders"], o9={"n": 2}))
+        second = parts.answer(value, ",".join(held))
+        self.assertLessEqual(len(second["new"]), 4)
+        self.assertEqual(self.whole(second, held)[0], value)
+
+    def test_header_stays_short_when_lists_grow(self):
+        reply = parts.answer({"orders": {f"order-{i}": i for i in range(30000)}}, "-")
+        self.assertLess(len(",".join(reply["new"])), 6000)
 
 
 if __name__ == "__main__":

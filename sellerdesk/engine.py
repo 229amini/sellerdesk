@@ -10,7 +10,7 @@ import threading
 import time
 from dataclasses import replace
 
-from .channels import Alert, Channel
+from .channels import DONE_PREFIX, Alert, Channel
 from .config import Settings
 from .deadline import Stage, format_remaining, repeat_interval, stage_for
 from .eldorado import Order
@@ -27,7 +27,6 @@ HANDOVER_PREFIX = "h-"
 HANDOVER_HEADLINE = "Hand over"
 HANDOVER_KEEP = 86400   # an order Delivered longer ago than this never rings
 # The Windows widget's tick publishes "done-<order id>" on the ack topic: the same as Done in the dashboard.
-DONE_PREFIX = "done-"
 HANDOVER_RESEND = 3600   # a list that isn't empty goes out again this often, so a PC started later finds it
 HANDOVER_MAX_BYTES = 3500   # ntfy turns a message over 4096 bytes into an attachment
 # Channels that forward to another alert app, which has its own switches, get every alert.
@@ -114,6 +113,7 @@ class Engine:
         # Orders you marked Delivered, until you press Done (you handed it over in the game) or they leave
         # Delivered. order id -> record; see _watch_handover.
         self.state.setdefault("handover", {})
+        self.state.setdefault("handed", {})   # Done said before the order was seen as Delivered: order id -> when
         self.done_now: set[str] = set()       # Done pressed, not yet taken by the poll thread
         self.handover_sent: tuple[str, float] | None = None   # the list last published and when
         self.commands: queue.SimpleQueue = queue.SimpleQueue()  # filled by the dashboard thread
@@ -218,6 +218,11 @@ class Engine:
                 self.team.apply()
             except Exception as error:      # the books must never stop the alarm
                 log.warning("team claims wait for the next check: %s", error)
+            for job in (self.team.learn, self.team.share_names):
+                try:
+                    job()
+                except Exception as error:
+                    log.warning("team %s waits for the next check: %s", job.__name__, error)
 
     def _ack(self, order_id, origin=None):
         if order_id.startswith(DONE_PREFIX):
@@ -294,7 +299,8 @@ class Engine:
         orders = self._with_requests(self.api.orders("Delivered"))
         present = {o.id for o in orders}
         for order_id in [k for k in records if k not in present]:
-            if records[order_id].get("ringing"):
+            # A team member may be asked for their Done on the alert server; this ends that question too.
+            if records[order_id].get("ringing") or (not records[order_id].get("done") and self._taken_by(order_id)):
                 self._closed(HANDOVER_PREFIX + order_id)
             del records[order_id]
         wait = minutes * 60
@@ -304,7 +310,8 @@ class Engine:
                 delivered = order.delivered_at or now
                 if delivered < since or now - delivered > HANDOVER_KEEP:
                     continue
-                record = records[order.id] = {"delivered": delivered, "due": delivered + wait, "done": None,
+                record = records[order.id] = {"delivered": delivered, "due": delivered + wait,
+                                              "done": self.state["handed"].pop(order.id, None),
                                               "ringing": None, "last": None}
             record.update(title=order.title, buyer=order.buyer, quantity=order.quantity, url=order.url,
                           summary=order.summary, picture=order.picture)
@@ -354,6 +361,11 @@ class Engine:
             record.update(done=self.clock(), ringing=None)
             log.info("order %s handed over", order_id)
             self._closed(HANDOVER_PREFIX + order_id)
+        elif not record:
+            handed = self.state["handed"]
+            handed[order_id] = self.clock()
+            for old in list(handed)[:-200]:
+                del handed[old]
         self.done_now.discard(order_id)
 
     def _publish_handover(self, now: float):
@@ -363,10 +375,10 @@ class Engine:
                        if not r.get("done") and order_id not in self.done_now), key=lambda item: item[1]["delivered"])
         orders = []
         for order_id, r in rows:
-            taken = self._taken_by(order_id)    # the widget shows "f" as it is, under the title
-            notes = ", ".join(filter(None, [r.get("source"), f"taken by {taken}" if taken else ""]))
+            taken = self._taken_by(order_id)    # a member hands over from their own stock, so your account is no use then
+            note = f"Taken by {taken}" if taken else r.get("source")    # the widget shows it as it is, under the title
             orders.append({"i": order_id, "t": r.get("title", ""), "q": r.get("quantity", 1), "p": r.get("picture", ""),
-                           "d": int(r["delivered"]), **({"f": notes[0].upper() + notes[1:]} if notes else {})})
+                           "d": int(r["delivered"]), **({"f": note} if note else {})})
         base = next((r["url"].rsplit("/order/", 1)[0] for _, r in rows if "/order/" in r.get("url", "")), "")
         payload = {"minutes": self.settings.handover_minutes, "base": base, "orders": orders, "more": 0}
         text = json.dumps(payload, separators=(",", ":"))

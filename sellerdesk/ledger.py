@@ -144,6 +144,10 @@ def _valid_claim(claim) -> bool:
     return isinstance(claim, dict) and _is_units(claim.get("at"))
 
 
+def _valid_skip(people) -> bool:
+    return isinstance(people, dict) and all(isinstance(on, bool) for on in people.values())
+
+
 def _valid_each_log(entries) -> bool:
     try:
         return bool(entries) and isinstance(entries, list) and all(
@@ -182,6 +186,12 @@ def _each(value, name: str = "each") -> float | None:
     if number <= 0:
         raise ValueError(f"{name} must be above zero")
     return number
+
+
+def _utc(now: datetime | None) -> str:
+    """The moment as the ledger keeps it: UTC, to the millisecond."""
+    moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    return moment.isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def _day(value: str, name: str) -> str:
@@ -265,10 +275,13 @@ class Ledger:
         # order's own in orderEach, by order id, else the one its offer had when the order was placed) less each
         # fee's rate for items or currency. offerEach is each offer's price now, by offer id; offerEachLog is
         # its history, oldest first: {"from": UTC time, "each": price or None}, where from "" means always.
+        # A person with salePrice on is counted at what the buyer paid, whatever price per unit you set: from the
+        # orders placed after you turned it on (saleLog holds each change). orderSkip says it for one order,
+        # {order id: {person id: True or False}}, and comes first.
         # claims: the last team claim used for an order (see apply_claim), by order id.
         return {"revision": 0, "people": [], "orders": {}, "payments": [], "feeRates": dict(FALLBACK_FEES),
                 "costs": {}, "buyers": {}, "feesOn": False, "fees": copy.deepcopy(DEFAULT_FEES),
-                "orderEach": {}, "offerEach": {}, "offerEachLog": {}, "claims": {}}
+                "orderEach": {}, "offerEach": {}, "offerEachLog": {}, "orderSkip": {}, "claims": {}}
 
     def _load(self) -> dict:
         data = self._empty()
@@ -299,7 +312,7 @@ class Ledger:
             data[key] = kept
         for part, valid in (("orders", _valid_order), ("costs", _valid_cost), ("buyers", _valid_buyer),
                             ("orderEach", _is_units), ("offerEach", _is_units),
-                            ("offerEachLog", _valid_each_log), ("claims", _valid_claim)):
+                            ("offerEachLog", _valid_each_log), ("orderSkip", _valid_skip), ("claims", _valid_claim)):
             for key in [key for key, item in data[part].items() if not valid(item)]:
                 data[part].pop(key)
                 dropped += 1
@@ -355,7 +368,7 @@ class Ledger:
                 "payments": data["payments"], "summary": self._summary(data), "feeRates": data["feeRates"],
                 "costs": data["costs"], "buyers": data["buyers"], "feesOn": data["feesOn"], "fees": data["fees"],
                 "orderEach": data["orderEach"], "offerEach": data["offerEach"],
-                "offerEachLog": data["offerEachLog"]}
+                "offerEachLog": data["offerEachLog"], "orderSkip": data["orderSkip"]}
 
     def summary(self) -> list[dict]:
         with self._lock:
@@ -369,11 +382,12 @@ class Ledger:
                                "orders": 0} for person in data["people"]}
         for order in data["orders"].values():
             quantity = order.get("quantity") or 0
-            net = order.get("pay", order.get("net")) or 0.0
             for share in order.get("shares") or []:
                 row = rows.get(share["person"])
                 if row is None or quantity <= 0:
                     continue
+                part = order["sale"] if order.get("sale") and share["person"] in order.get("skip", ()) else order
+                net = part.get("pay", part.get("net")) or 0.0
                 row["units"] += share["units"]
                 row["earned"] += net * share["units"] / quantity
                 row["orders"] += 1
@@ -412,7 +426,8 @@ class Ledger:
 
         return self._change(edit)
 
-    def update_person(self, person_id: str, fields: dict, expect: int | None = None) -> tuple[dict, int]:
+    def update_person(self, person_id: str, fields: dict, expect: int | None = None,
+                      now: datetime | None = None) -> tuple[dict, int]:
         changes = {}
         if "name" in fields:
             changes["name"] = _string(fields["name"], "name", required=True)
@@ -422,6 +437,10 @@ class Ledger:
             if not isinstance(fields["archived"], bool):
                 raise ValueError("archived must be true or false")
             changes["archived"] = fields["archived"]
+        if "salePrice" in fields:
+            if not isinstance(fields["salePrice"], bool):
+                raise ValueError("salePrice must be true or false")
+            changes["salePrice"] = fields["salePrice"]
 
         def edit(data):
             for person in data["people"]:
@@ -429,6 +448,8 @@ class Ledger:
                     _check(person.get("changed"), expect)
                     if "name" in changes:
                         self._name_free(data, changes["name"], person_id)
+                    if changes.get("salePrice", False) != person.get("salePrice", False) and "salePrice" in changes:
+                        person.setdefault("saleLog", []).append({"from": _utc(now), "on": changes["salePrice"]})
                     person.update(changes)
                     person["changed"] = int(data.get("revision", 0)) + 1
                     return dict(person)
@@ -556,6 +577,45 @@ class Ledger:
 
         return self._change(edit)
 
+    def set_order_skip(self, order_id: str, body: dict) -> tuple[dict, int]:
+        """Whether one person is counted at what the buyer paid on this order. Null goes back to their own setting."""
+        order_id = _string(order_id, "order id", required=True)[:100]
+        person = _string(body.get("person"), "person", required=True)
+        skip = body.get("skip")
+        if skip is not None and not isinstance(skip, bool):
+            raise ValueError("skip must be true, false or null")
+
+        def edit(data):
+            if not any(p["id"] == person for p in data["people"]):
+                raise NotFound(f"no person {person}")
+            people = data["orderSkip"].setdefault(order_id, {})
+            if skip is None:
+                people.pop(person, None)
+            else:
+                people[person] = skip
+            if not people:
+                del data["orderSkip"][order_id]
+            return {"order": order_id, "person": person, "skip": skip}
+
+        return self._change(edit)
+
+    @staticmethod
+    def _skips(data: dict, order_id: str, order: dict, person_id: str) -> bool:
+        """The person is counted at what the buyer paid on this order, not at a price per unit you set."""
+        own = data["orderSkip"].get(order_id, {}).get(person_id)
+        if own is not None:
+            return own
+        entries = next((p.get("saleLog") for p in data["people"] if p["id"] == person_id), None)
+        on = False
+        try:
+            placed = parse_moment(order["placed"])
+            for entry in entries or []:
+                if parse_moment(entry["from"]) <= placed:
+                    on = entry["on"] is True
+        except (ValueError, KeyError, TypeError, AttributeError):
+            return False
+        return on
+
     def set_offer_each(self, offer_id: str, body: dict, now: datetime | None = None) -> tuple[dict, int]:
         """A price per unit for the offer's orders placed from now on; an order's own price still wins.
 
@@ -571,8 +631,7 @@ class Ledger:
                 return {"offer": offer_id, "each": each}
             # A price set before the history was kept counted for every order, so it stays the first entry.
             entries = data["offerEachLog"].setdefault(offer_id, [{"from": "", "each": before}])
-            moment = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
-            entries.append({"from": moment.isoformat(timespec="milliseconds").replace("+00:00", "Z"), "each": each})
+            entries.append({"from": _utc(now), "each": each})
             if each is None:
                 data["offerEach"].pop(offer_id, None)
             else:
@@ -604,6 +663,8 @@ class Ledger:
     def _reprice(cls, data: dict) -> None:
         """Each order's share base: base (what the fees are worked on), cuts (each fee taken) and pay (what's shared).
 
+        With a price per unit set, sale holds the same three for what the buyer paid, and skip the people counted
+        at it. Each person gets their part of the units from their own numbers, so nobody else's share moves.
         A settled order (frozen) keeps the numbers it was settled with.
         """
         fees_on = data.get("feesOn")
@@ -611,6 +672,8 @@ class Ledger:
             if order.get("frozen"):
                 continue
             total = order.get("total") or 0.0
+            order.pop("sale", None)
+            order.pop("skip", None)
             if not fees_on:
                 net = order.get("net") or 0.0
                 cut = round(total - net, MONEY_DIGITS)
@@ -623,15 +686,23 @@ class Ledger:
             if each is None:
                 each = cls._offer_each(data, order)
             base = each * quantity if each is not None and quantity > 0 else total
-            group = "currency" if fee_group(order.get("category", "")) == "Currency" else "items"
-            cuts = []
-            for fee in data["fees"]:
-                amount = round(base * fee[group], MONEY_DIGITS)
-                if amount > 0:
-                    cuts.append({"fee": fee["id"], "name": fee["name"], "rate": fee[group], "amount": amount})
-            order["base"] = round(base, MONEY_DIGITS)
-            order["cuts"] = cuts
-            order["pay"] = max(0.0, round(base - sum(c["amount"] for c in cuts), MONEY_DIGITS))
+            order.update(cls._after_fees(data, order, base))
+            if abs(base - total) > 1e-9:
+                order["sale"] = cls._after_fees(data, order, total)
+                skip = [s["person"] for s in order.get("shares") or [] if cls._skips(data, order_id, order, s["person"])]
+                if skip:
+                    order["skip"] = skip
+
+    @staticmethod
+    def _after_fees(data: dict, order: dict, base: float) -> dict:
+        group = "currency" if fee_group(order.get("category", "")) == "Currency" else "items"
+        cuts = []
+        for fee in data["fees"]:
+            amount = round(base * fee[group], MONEY_DIGITS)
+            if amount > 0:
+                cuts.append({"fee": fee["id"], "name": fee["name"], "rate": fee[group], "amount": amount})
+        return {"base": round(base, MONEY_DIGITS), "cuts": cuts,
+                "pay": max(0.0, round(base - sum(c["amount"] for c in cuts), MONEY_DIGITS))}
 
     @staticmethod
     def _covers(payment: dict, order: dict, tz: int) -> bool:
@@ -746,9 +817,14 @@ class Ledger:
             order["offer"] = old["offer"]
         # A settled order keeps what it was settled with, whatever is saved over it.
         if old and old.get("frozen"):
-            for key in ("frozen", "frozenBy", "base", "cuts", "pay"):
+            for key in ("frozen", "frozenBy", "base", "cuts", "pay", "sale"):
                 if key in old:
                     order[key] = old[key]
+            if "sale" in old:       # someone added now goes by their own setting, the others stay as settled
+                held = {s["person"] for s in old["shares"]}
+                order["skip"] = [s["person"] for s in order["shares"] if (
+                    s["person"] in old.get("skip", ()) if s["person"] in held
+                    else cls._skips(data, order_id, order, s["person"]))]
         data["orders"][order_id] = order
         return dict(order)
 
@@ -757,6 +833,24 @@ class Ledger:
     def has_person(self, person_id: str) -> bool:
         with self._lock:
             return any(p["id"] == person_id for p in self._data["people"])
+
+    def claimed_by(self, order_id: str) -> str | None:
+        """The id of the team member whose claim on the order came last, None after a give-back or without one."""
+        with self._lock:
+            return (self._data["claims"].get(order_id) or {}).get("member")
+
+    def person_name(self, person_id: str | None) -> str:
+        with self._lock:
+            return next((p["name"] for p in self._data["people"] if p["id"] == person_id), "")
+
+    def delivered(self) -> dict[str, set[str]]:
+        """Person id -> the offers whose orders they have a share in."""
+        found: dict[str, set[str]] = {}
+        with self._lock:
+            for order in self._data["orders"].values():
+                for share in order.get("shares") or [] if order.get("offer") else []:
+                    found.setdefault(share["person"], set()).add(order["offer"])
+        return found
 
     def apply_claim(self, order_id: str, member: str | None, at: float, person: str | None, facts: dict | None) -> str:
         """A team member took an order (member) or gave it back (None), at the alert server's time `at`.

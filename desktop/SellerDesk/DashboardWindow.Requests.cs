@@ -23,6 +23,9 @@ namespace SellerDesk
         private volatile bool requestsShown;
         private readonly AutoResetEvent requestsWake = new AutoResetEvent(false);
         private bool requestsStarted;
+        private int requestsWrites;       // moves when a change starts and when it ends: a read that saw it move is out of date
+        private string requestsMode;      // the auto offers mode clicked and not yet confirmed by the server
+        private bool requestsModeSaving;
 
         private Dictionary<string, object> requestsTrial;
         private string requestsTrialNote = "";
@@ -33,6 +36,7 @@ namespace SellerDesk
             ["ready"] = requestsData != null,
             ["note"] = requestsNote,
             ["busy"] = requestsBusy,
+            ["modeWant"] = requestsMode,
             ["data"] = requestsData,
             ["trial"] = requestsTrial,
             ["trialNote"] = requestsTrialNote,
@@ -69,9 +73,12 @@ namespace SellerDesk
                 {
                     try
                     {
+                        var writes = Volatile.Read(ref requestsWrites);
                         var fresh = hub.Requests();
                         Post(() =>
                         {
+                            // Read before a change landed: showing it would flip the page back to the old settings.
+                            if (requestsData != null && writes != requestsWrites) return;
                             requestsData = fresh;
                             if (!requestsBusy && requestsNote.StartsWith("Can't", StringComparison.Ordinal)) requestsNote = "";
                             Later();
@@ -105,6 +112,11 @@ namespace SellerDesk
                 case "reqSettings":
                     var settings = message.TryGetValue("settings", out var raw) ? raw as Dictionary<string, object> : null;
                     if (settings == null) return true;
+                    if (settings.Count == 1 && settings.TryGetValue("mode", out var mode) && mode is string wanted)
+                    {
+                        RequestMode(wanted);
+                        return true;
+                    }
                     RequestChange(() => hub.SaveRequestSettings(settings), Said(settings));
                     return true;
                 case "reqTry":
@@ -176,6 +188,57 @@ namespace SellerDesk
             return true;
         }
 
+        /// <summary>
+        /// Switches the auto sender. The last click wins, and the server's reply to the save is the proof:
+        /// waiting for a whole new list as well left the switch on the old mode for as long as that read took.
+        /// </summary>
+        private async void RequestMode(string mode)
+        {
+            if (hub == null)
+            {
+                RequestTold("Requests need your shared server. Add it in Settings, Connections.");
+                return;
+            }
+            requestsMode = mode;
+            Later();
+            if (requestsModeSaving) return;   // the save under way sees the new choice when it is done
+            requestsModeSaving = true;
+            while (requestsBusy) await Task.Delay(150);
+            requestsBusy = true;
+            Interlocked.Increment(ref requestsWrites);
+            requestsNote = "";
+            Later();
+            string sent = null;
+            try
+            {
+                while (requestsMode != sent)
+                {
+                    var next = sent = requestsMode;
+                    try
+                    {
+                        var saved = await Task.Run(() => hub.SaveRequestSettings(new Dictionary<string, object> { ["mode"] = next }));
+                        if (requestsData != null) requestsData = new Dictionary<string, object>(requestsData) { ["settings"] = saved };
+                        requestsNote = "";
+                    }
+                    catch (MarketError error)
+                    {
+                        Config.Log("requests: " + error.Message);
+                        requestsNote = "The server did not confirm " + char.ToUpperInvariant(next[0]) + next.Substring(1) + ". " + error.Message;
+                    }
+                }
+            }
+            catch (Exception error)
+            {
+                requestsNote = Odd("requests", error);
+            }
+            requestsMode = null;
+            requestsModeSaving = false;
+            requestsBusy = false;
+            Interlocked.Increment(ref requestsWrites);
+            requestsWake.Set();
+            Later();
+        }
+
         /// <summary>Every change is followed by a fresh read, so the page shows the server's word, never a guess.</summary>
         private async void RequestChange(Func<Dictionary<string, object>> call, string done)
         {
@@ -187,6 +250,7 @@ namespace SellerDesk
             while (requestsBusy) await Task.Delay(150);   // a click made while another save runs used to be dropped without a word
             requestsBusy = true;
             requestsNote = "Sending";
+            Interlocked.Increment(ref requestsWrites);
             Later();
             try
             {
@@ -208,6 +272,7 @@ namespace SellerDesk
                 requestsNote = Odd("requests", error);
             }
             requestsBusy = false;
+            Interlocked.Increment(ref requestsWrites);
             Later();
         }
     }

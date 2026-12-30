@@ -974,6 +974,7 @@ class RequestDesk:
         for row in rows:
             row["hidden"] = row["id"] in hidden
             row["skipped"] = row["id"] in skipped
+            row.pop("read", None)   # the desk's own bookkeeping; it moves on rows where nothing else did
         day = self.clock() - 86400
         today = [r for r in rows if r.get("created", 0) >= day]
         stats = {

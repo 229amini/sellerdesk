@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import urllib.error
 import urllib.request
@@ -18,9 +19,19 @@ class HttpError(Exception):
         self.body = body
 
 
+def _text(response) -> str:
+    raw = response.read()
+    if raw and (response.headers.get("Content-Encoding") or "").lower() == "gzip":
+        try:
+            raw = gzip.decompress(raw)
+        except EOFError as error:   # cut short: an OSError, like every other network failure
+            raise OSError("broken compressed reply") from error
+    return raw.decode("utf-8", "replace")
+
+
 def request(method, url, *, headers=None, json_body=None, data=None, timeout=30) -> str:
     """Send a request and return the response text. Raises HttpError on a non-2xx status."""
-    merged = {"User-Agent": USER_AGENT, "Accept": "application/json, text/csv, */*"}
+    merged = {"User-Agent": USER_AGENT, "Accept": "application/json, text/csv, */*", "Accept-Encoding": "gzip"}
     merged.update(headers or {})
     if json_body is not None:
         data = json.dumps(json_body).encode()
@@ -30,6 +41,6 @@ def request(method, url, *, headers=None, json_body=None, data=None, timeout=30)
     req = urllib.request.Request(url, data=data, headers=merged, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as response:
-            return response.read().decode("utf-8", "replace")
+            return _text(response)
     except urllib.error.HTTPError as error:
-        raise HttpError(error.code, url, error.read().decode("utf-8", "replace")) from error
+        raise HttpError(error.code, url, _text(error)) from error

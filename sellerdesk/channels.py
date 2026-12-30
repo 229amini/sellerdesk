@@ -20,6 +20,7 @@ log = logging.getLogger("sellerdesk")
 
 ACK_LABEL = "Got it"
 OPEN_LABEL = "Open"
+DONE_PREFIX = "done-"     # an ack that says the order was handed over, before the order id
 
 
 @dataclass(frozen=True)
@@ -286,15 +287,27 @@ class Webhook(Channel):
             if error.status in (404, 405):
                 return None
             raise
-        return [{"id": str(m["id"]), "name": str(m.get("name") or m["id"]), **({"owner": True} if m.get("owner") is True else {})}
+        return [{"id": str(m["id"]), "name": str(m.get("name") or m["id"]), **({"owner": True} if m.get("owner") is True else {}),
+                 **({"phone": str(m["phone"])} if m.get("phone") else {})}
                 for m in json.loads(raw or "{}").get("members") or [] if isinstance(m, dict) and m.get("id") is not None]
+
+    def rename(self, names: dict[str, str]) -> bool:
+        """Sends what you call the members, by id. False when the alert server can't be told."""
+        try:
+            self.transport("PUT", f"{self.url.rstrip('/')}/team", headers=self.headers, json_body={"names": names}, timeout=10)
+        except HttpError as error:
+            if error.status in (404, 405, 501):
+                return False
+            raise
+        return True
 
     def poll_acks(self):
         """Orders answered on the alert server's own apps: GET <events url>/answers?since=<its clock>.
 
         Answers from before SellerDesk started don't count. A server without the endpoint (404/405) is asked
         once and then left alone. An alert server with teams also sends claims: who took an order, or gave it
-        back. Those are saved before `since` moves on, so a failed save reads them again.
+        back. Those are saved before `since` moves on, so a failed save reads them again. "handed" lists the orders
+        their member handed over in the game, which counts as your Done.
         """
         if not self.reads_answers:
             return set()
@@ -308,13 +321,15 @@ class Webhook(Channel):
             raise
         reply = json.loads(raw or "{}")
         answers = reply.get("answers") or []
+        handed = [h for h in reply.get("handed") or [] if is_claim(h)] if self.team else []
         claims = [c for c in reply.get("claims") or [] if is_claim(c)] if self.team else []
-        newest = max([self.answered_since] + [float(a.get("at") or 0) for a in answers + claims])
+        newest = max([self.answered_since] + [float(a.get("at") or 0) for a in answers + claims + handed])
         if self.team and newest > self.answered_since:
             self.team.receive(claims, newest)
         self.answered_since = newest
         return ({str(a["key"]) for a in answers if a.get("key") and float(a.get("at") or 0) > self.started}
-                | {str(c["key"]) for c in claims if c.get("member")})
+                | {str(c["key"]) for c in claims if c.get("member")}
+                | {f"{DONE_PREFIX}{h['key']}" for h in handed})
 
 
 def build_channels(settings: Settings) -> list[Channel]:

@@ -34,7 +34,7 @@ namespace SellerDesk
             ["assign"] = new[] { "finance", "orders" }, ["offerEach"] = new[] { "finance", "orders" },
             ["saveFees"] = new[] { "finance", "orders" }, ["addPayment"] = new[] { "finance", "orders" },
             ["personImage"] = new[] { "finance", "orders" }, ["exportFinance"] = new[] { "finance", "orders" },
-            ["addPerson"] = new[] { "finance" }, ["editPerson"] = new[] { "finance" }, ["orderEach"] = new[] { "finance" },
+            ["addPerson"] = new[] { "finance" }, ["editPerson"] = new[] { "finance" }, ["orderEach"] = new[] { "finance" }, ["orderSkip"] = new[] { "finance" },
             ["deletePayment"] = new[] { "finance" }, ["setCost"] = new[] { "finance" }, ["buyerNote"] = new[] { "finance" },
             ["handoverDone"] = new[] { "handover" }, ["autoSet"] = new[] { "autoprice" }, ["stockLink"] = new[] { "stock" },
             ["stockDraft"] = new[] { "stock", "offers" }, ["stockCreate"] = new[] { "stock", "offers" },
@@ -240,7 +240,7 @@ namespace SellerDesk
             {
                 ["priceDraft"] = OfferRow.FormatPrice(row.LivePrice),
                 ["stockDraft"] = row.Offer.Quantity.ToString(CultureInfo.InvariantCulture),
-                ["pendingPrice"] = false, ["pendingStock"] = false, ["unsaved"] = null, ["checking"] = false,
+                ["pendingPrice"] = false, ["pendingStock"] = false, ["unsaved"] = null, ["parked"] = false, ["checking"] = false,
                 ["note"] = "", ["needsConfirm"] = false, ["showUndo"] = false, ["move"] = 0, ["askOpen"] = false,
             };
         }
