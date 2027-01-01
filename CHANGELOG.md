@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.3.1
+
+- **Finance > Copy as image** no longer freezes the window for a second, or fails to copy, when a dock or clipboard manager is running.
+
 ## 2.3.0
 
 - **Auto price** follows sellers below one cent. It used to round every price to a whole cent, so items such as ammo went back up to $0.01 while others sold at $0.0011. Update the server.

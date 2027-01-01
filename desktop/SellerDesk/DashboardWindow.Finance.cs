@@ -349,16 +349,7 @@ namespace SellerDesk
             }
             try
             {
-                var picture = new System.Windows.Media.Imaging.BitmapImage();
-                using (var stream = new MemoryStream(png))
-                {
-                    picture.BeginInit();
-                    picture.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
-                    picture.StreamSource = stream;
-                    picture.EndInit();
-                }
-                picture.Freeze();
-                System.Windows.Clipboard.SetImage(picture);
+                DirectClipboard.SetPicture(png);
                 notes.Insert(0, "Picture copied: paste it in the chat with Ctrl+V");
             }
             catch (Exception error) when (error is System.Runtime.InteropServices.ExternalException || error is NotSupportedException)

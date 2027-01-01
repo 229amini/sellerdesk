@@ -191,7 +191,7 @@ namespace SellerDesk
         {
             try
             {
-                ClipboardText.Set(id);
+                DirectClipboard.SetText(id);
             }
             catch (ExternalException error)   // another app holds the clipboard
             {
