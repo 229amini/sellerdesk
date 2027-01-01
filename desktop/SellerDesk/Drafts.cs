@@ -69,6 +69,21 @@ namespace SellerDesk
             });
         });
 
+        /// <summary>From the filled-in form: what you changed there goes along, so a review sees what you want.</summary>
+        public static void Save(string key, string name, Dictionary<string, object> wanted) => Change(rows =>
+        {
+            var row = rows.FirstOrDefault(r => Text(r, "key") == key);
+            if (row == null)
+            {
+                rows.Add(row = new Dictionary<string, object>
+                {
+                    ["key"] = key, ["name"] = name, ["offer"] = "", ["added"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+                });
+            }
+            row["note"] = "";
+            row["wanted"] = wanted;
+        });
+
         public static void Remove(string key) => Change(rows => rows.RemoveAll(r => Text(r, "key") == key));
 
         private static void Note(string key, string note) => Change(rows =>
@@ -162,6 +177,7 @@ namespace SellerDesk
             {
                 var key = Text(draft, "key");
                 var row = new Dictionary<string, object> { ["key"] = key, ["name"] = Text(draft, "name"), ["note"] = Text(draft, "note") };
+                if (draft.TryGetValue("wanted", out var wanted)) row["wanted"] = wanted;   // typed on the form, before today's prices
                 var problems = new List<string>();
                 row["problems"] = problems;
                 found.Add(row);

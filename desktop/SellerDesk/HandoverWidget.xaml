@@ -7,7 +7,31 @@
         FontFamily="pack://application:,,,/Fonts/#Figtree"
         UseLayoutRounding="True" TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale">
     <Window.Resources>
-        <ResourceDictionary Source="Theme.xaml" />
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <ResourceDictionary Source="Theme.xaml" />
+            </ResourceDictionary.MergedDictionaries>
+            <!-- A row's right-click menu, drawn like the card. The colours are set in code: a menu lives outside this window. -->
+            <ControlTemplate x:Key="RowMenu" TargetType="ContextMenu">
+                <Border Margin="10" Padding="4" CornerRadius="10" BorderThickness="1" Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="12" ShadowDepth="2" Direction="270" Opacity="0.35" />
+                    </Border.Effect>
+                    <StackPanel IsItemsHost="True" />
+                </Border>
+            </ControlTemplate>
+            <ControlTemplate x:Key="RowMenuItem" TargetType="MenuItem">
+                <Border x:Name="Face" Background="Transparent" CornerRadius="7" Padding="12,8">
+                    <ContentPresenter ContentSource="Header" />
+                </Border>
+                <ControlTemplate.Triggers>
+                    <Trigger Property="IsHighlighted" Value="True">
+                        <Setter TargetName="Face" Property="Background" Value="{Binding Background, RelativeSource={RelativeSource TemplatedParent}}" />
+                    </Trigger>
+                </ControlTemplate.Triggers>
+            </ControlTemplate>
+        </ResourceDictionary>
     </Window.Resources>
 
     <!-- The margin leaves room for the shadow inside this transparent window. -->

@@ -106,6 +106,11 @@ namespace SellerDesk
                 StockDraft(text("name"), held);
                 return true;
             }
+            if (type == "stockSave")
+            {
+                StockSave(text);
+                return true;
+            }
             if (type == "stockCreate")
             {
                 RivalCreate(text("key"), text("title"), text("description"), text("price"), text("quantity"), text("stamp"));
@@ -204,6 +209,7 @@ namespace SellerDesk
                 RivalDraft(item.Id, item.Name, item.Kind, "", "stock", held, item.GameId);
                 var draft = rivalsDraft;
                 if (draft == null || (string)draft["key"] != item.Id) return;
+                draft["heldKey"] = Market.NameKey(name);
                 draft["held"] = name;   // the row it belongs to: the catalog can spell the name differently
                 draft["market"] = "Reading the cheapest sellers";
                 Later();
@@ -223,6 +229,33 @@ namespace SellerDesk
             {
                 stockFinding = false;
             }
+        }
+
+        /// <summary>Add to list on the form: the item waits on To list with whatever you changed, and nothing goes to Eldorado.</summary>
+        private void StockSave(Func<string, string> text)
+        {
+            var draft = rivalsDraft;
+            if (rivalsBusy || draft == null || (string)draft["stamp"] != text("stamp") || !draft.ContainsKey("heldKey")) return;
+            var wanted = new Dictionary<string, object>();
+            foreach (var field in new[] { "title", "description", "price", "quantity" })
+            {
+                var typed = text(field).Replace("\r\n", "\n").Trim();
+                if (typed.Length > 0 && typed != ((string)draft[field]).Replace("\r\n", "\n").Trim()) wanted[field] = typed;
+            }
+            var name = (string)draft["held"];
+            var saved = false;
+            DraftChanged(() =>
+            {
+                Drafts.Save((string)draft["heldKey"], name, wanted);
+                saved = true;
+            });
+            if (!saved) return;   // the form stays open with the reason on it
+            rivalsDraft = null;
+            rivalsPicture = null;
+            rivalsNote = "";
+            stockNote = "Saved. It waits on Ideas, under To list.";
+            stockNoteFor = "item:" + name;
+            Later();
         }
 
         /// <summary>One cent under the cheapest seller with real stock, by Auto price's own bar; the same price for cheap items.</summary>

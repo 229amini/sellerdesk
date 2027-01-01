@@ -101,6 +101,7 @@ class Engine:
         self.api = api
         self.stock = stock      # Stock, or None: which game account each order comes from
         self.team = None        # Team, or None: the offers whose orders ring your team, and who took them
+        self.buyer_ids = None       # BuyerIds, set by run: whom to trade with in the game
         self.channels = channels
         self.settings = settings
         self.clock = clock
@@ -318,6 +319,9 @@ class Engine:
             if record["done"]:
                 continue
             record["source"] = self._source(order)      # only orders still to hand over take stock
+            if self.buyer_ids is not None:
+                form, written = self.buyer_ids.of(order.id)     # empty again after a restart, so what is known stays
+                record.update({k: v for k, v in (("buyer_id", form), ("buyer_chat_id", written)) if v})
             if now - record["delivered"] > HANDOVER_KEEP:   # a day on: it stays on the list, the alarm stops
                 if record["ringing"] is not None:
                     record["ringing"] = None
@@ -377,8 +381,12 @@ class Engine:
         for order_id, r in rows:
             taken = self._taken_by(order_id)    # a member hands over from their own stock, so your account is no use then
             note = f"Taken by {taken}" if taken else r.get("source")    # the widget shows it as it is, under the title
+            form, written = r.get("buyer_id", ""), r.get("buyer_chat_id", "")
+            buyer = form or written
             orders.append({"i": order_id, "t": r.get("title", ""), "q": r.get("quantity", 1), "p": r.get("picture", ""),
-                           "d": int(r["delivered"]), **({"f": note} if note else {})})
+                           "d": int(r["delivered"]), **({"f": note} if note else {}),
+                           **({"b": buyer} if buyer else {}),
+                           **({"c": written} if written and written.lower() != buyer.lower() else {})})
         base = next((r["url"].rsplit("/order/", 1)[0] for _, r in rows if "/order/" in r.get("url", "")), "")
         payload = {"minutes": self.settings.handover_minutes, "base": base, "orders": orders, "more": 0}
         text = json.dumps(payload, separators=(",", ":"))
@@ -524,10 +532,14 @@ class Engine:
     # ---- stock: which game account an order comes from ----
 
     def _source(self, order: Order) -> str:
-        """"From Main 3" for an order, planned once; "" without Stock or a tied inventory item."""
+        """"From Main 3" for an order, planned once; "" without Stock or a tied inventory item, and for an order a
+        team member took: they hand it over from their own stock, so it takes nothing from your accounts."""
         if self.stock is None or not order.item:
             return ""
         try:
+            if self._taken_by(order.id):
+                self.stock.forget(order.id)
+                return ""
             return self.stock.describe(self.stock.plan(order.id, order.offer_id, order.item, order.quantity, order.pack))
         except Exception as error:      # Stock must never stop the alarm
             log.warning("stock plan failed for %s: %s", order.id, error)
@@ -585,7 +597,8 @@ class Engine:
         orders.sort(key=lambda o: (o["deadline"] is None, o["deadline"] or 0))
         handover = sorted(({"id": order_id, "title": r.get("title", ""), "buyer": r.get("buyer", ""),
                             "quantity": r.get("quantity", 1), "url": r.get("url", ""), "delivered": r["delivered"],
-                            "due": r["due"], "ringing": r["ringing"] is not None, "source": r.get("source", "")}
+                            "due": r["due"], "ringing": r["ringing"] is not None, "source": r.get("source", ""),
+                            "taken": self._taken_by(order_id)}
                            for order_id, r in self.state["handover"].items() if not r.get("done")),
                           key=lambda o: o["delivered"])
         return {"handover": handover,"now": self.clock(), "last_poll": self.last_poll, "last_error": self.last_error,

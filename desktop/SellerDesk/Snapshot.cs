@@ -43,6 +43,9 @@ namespace SellerDesk
                 {
                     var widget = new HandoverWidget(_ => true);
                     Save(widget.Preview(HandoverWidget.Sample(), fold), Path.Combine(folder, fold ? "handover-folded.png" : "handover.png"), null, 28);
+                    if (!fold)
+                        foreach (var order in HandoverWidget.Sample())
+                            Save(widget.Preview(HandoverWidget.Sample(), false, order), Path.Combine(folder, "handover-menu-" + order.Id + ".png"), null, 28);
                     widget.Close();
                 }
 

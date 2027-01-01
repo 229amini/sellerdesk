@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.3.0
+
+- **Auto price** follows sellers below one cent. It used to round every price to a whole cent, so items such as ammo went back up to $0.01 while others sold at $0.0011. Update the server.
+- The new-offer form of an item you hold has **Add to list** next to **Create offer on Eldorado**. The item waits on **Ideas > To list** with anything you changed on the form.
+- **Orders > Hand over** names the team member who took an order and no longer tells you which of your accounts to hand it over from. Such an order stops holding back your own stock. Update the server too.
+- Right-click an order on the **Hand over** widget to open it on Eldorado or copy the buyer's game ID. The ID comes from the order form when it looks like an Embark ID (Name#1234), otherwise from what the buyer wrote in the order chat, and the copy choice is there only when one was found. When the buyer wrote a different ID in the chat, the menu has both. Update the server and the talk helper too.
+- **Copy** for the AI price prompt no longer freezes the window for a second when a dock or clipboard manager is running.
+
 ## 2.2.0
 
 - **Finance**: the price per unit of an order is back on its row under **To assign**, in the **Each** column. You can leave a person out of it: with **Buyer's price** on beside their name in the split, their units count at what the buyer paid and the fees come off that. Everyone else stays on your price. **Always the buyer's price** in a person's panel does it for every order placed from then on. Update the server and every PC, because an older app settles with the old numbers.

@@ -409,11 +409,17 @@
     if (type === 'rivDraft') { state.rivals.draft = { stamp: String(Date.now()), key: data.key, game: '319', name: data.name, kind: data.kind, title: `${data.name} x1 | Sample ${data.kind} | Fast Delivery`, description: `You get: 1 × ${data.name} (${data.kind}).\nDelivery: usually within 20 minutes while we're online.`, delivery: 'Minute20', price: data.price ? (+data.price).toFixed(2) : '', quantity: '', from: 'Medium Gun Parts x1 | Sample Materials | Fast Delivery', picture: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="#090b1b"/><circle cx="48" cy="50" r="26" fill="#e8c547"/></svg>'), pictureNote: '' }; state.rivals.note = ''; }
     if (type === 'stockDraft') {
       // Like the window: the form opens first, the picture and the price land a moment later.
-      const draft = state.rivals.draft = { stamp: String(Date.now()), tab: 'stock', held: data.name, key: 'k1', game: '319', name: data.name, kind: 'Materials', title: `${data.name} x1 | Sample Materials | Fast Delivery`, description: `You get: 1 × ${data.name} (Materials).\nDelivery: usually within 20 minutes while we're online.`, delivery: 'Minute20', price: '', quantity: data.quantity, from: 'Medium Gun Parts x1 | Sample Materials | Fast Delivery', picture: '', pictureNote: 'Getting the item’s picture', market: 'Reading the cheapest sellers' };
+      const draft = state.rivals.draft = { stamp: String(Date.now()), tab: 'stock', held: data.name, heldKey: data.name.toLowerCase().replace(/[^a-z0-9]/g, ''), key: 'k1', game: '319', name: data.name, kind: 'Materials', title: `${data.name} x1 | Sample Materials | Fast Delivery`, description: `You get: 1 × ${data.name} (Materials).\nDelivery: usually within 20 minutes while we're online.`, delivery: 'Minute20', price: '', quantity: data.quantity, from: 'Medium Gun Parts x1 | Sample Materials | Fast Delivery', picture: '', pictureNote: 'Getting the item’s picture', market: 'Reading the cheapest sellers' };
       state.rivals.note = '';
       setTimeout(() => { Object.assign(draft, { price: '0.02', market: 'Cheapest seller with real stock: ArcDepot at $0.03, 75,074 in stock. 24 offers in all.', pictureNote: '', picture: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="#090b1b"/><circle cx="48" cy="50" r="26" fill="#7fb2e8"/></svg>') }); window.managerState(state); }, 250);
     }
     if (type === 'stockCreate') { state.stock.made = [state.rivals.draft.held.toLowerCase().replace(/[^a-z0-9]/g, '')]; state.rivals.draft = null; state.rivals.noteTab = 'stock'; state.rivals.note = `${data.title.split(' x1')[0]} is listed at $${(+data.price).toFixed(2)} with ${data.quantity} in stock. It shows on Offers after the next read.`; }
+    if (type === 'stockSave') {
+      const d = state.rivals.draft;
+      state.rivals.drafts = state.rivals.drafts.filter(x => x.key !== d.heldKey).concat({ key: d.heldKey, name: d.held, offer: '', added: Date.now() / 1000, note: '' });
+      state.rivals.draft = null;
+      Object.assign(state.stock, { note: 'Saved. It waits on Ideas, under To list.', noteFor: 'item:' + d.held });
+    }
     if (type === 'draftAdd') state.rivals.drafts = state.rivals.drafts.concat({ key: data.key, name: data.name, offer: data.offer, added: Date.now() / 1000, note: '' });
     if (type === 'draftRemove') state.rivals.drafts = state.rivals.drafts.filter(x => x.key !== data.key);
     if (type === 'rivDraftClear') state.rivals.draft = null;

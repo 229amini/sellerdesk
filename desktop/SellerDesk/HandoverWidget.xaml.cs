@@ -22,6 +22,8 @@ namespace SellerDesk
     public sealed class HandoverOrder
     {
         public string Id = "", Title = "", Picture = "", From = "";   // From: which game account gives it, "From Main 3"
+        public string BuyerId = "";   // the buyer's game ID: from the order form, else from the chat
+        public string ChatId = "";    // another one the buyer wrote in the chat
         public int Quantity = 1;
         public double Delivered;   // Unix seconds
     }
@@ -82,6 +84,8 @@ namespace SellerDesk
                         Title = Str(row, "t"),
                         Picture = Str(row, "p"),
                         From = Str(row, "f"),
+                        BuyerId = Str(row, "b"),
+                        ChatId = Str(row, "c"),
                         Quantity = row.TryGetValue("q", out var q) ? Convert.ToInt32(q, CultureInfo.InvariantCulture) : 1,
                         Delivered = row.TryGetValue("d", out var d) ? Convert.ToDouble(d, CultureInfo.InvariantCulture) : Alarm.Now,
                     });
@@ -108,8 +112,8 @@ namespace SellerDesk
 
         public static List<HandoverOrder> Sample() => new List<HandoverOrder>
         {
-            new HandoverOrder { Id = "demo-1", Title = "Wasp Driver x1 | ARC Raiders Materials | Fast Delivery", Quantity = 4, Delivered = Alarm.Now - 14 * 60, From = "From Main 4" },
-            new HandoverOrder { Id = "demo-2", Title = "Pneumatic Actuator x1 | ARC Raiders Materials | Fast Delivery", Quantity = 3, Delivered = Alarm.Now - 5 * 60, From = "From Alt 2 + Farm 1" },
+            new HandoverOrder { Id = "demo-1", Title = "Wasp Driver x1 | ARC Raiders Materials | Fast Delivery", Quantity = 4, Delivered = Alarm.Now - 14 * 60, From = "From Main 4", BuyerId = "Sample#1234" },
+            new HandoverOrder { Id = "demo-2", Title = "Pneumatic Actuator x1 | ARC Raiders Materials | Fast Delivery", Quantity = 3, Delivered = Alarm.Now - 5 * 60, From = "From Alt 2 + Farm 1", BuyerId = "Sample#1234", ChatId = "Sample#1243" },
             new HandoverOrder { Id = "demo-3", Title = "Custom Request | 100 herbals | PC", Quantity = 1, Delivered = Alarm.Now - 60 },
         };
 
@@ -147,6 +151,62 @@ namespace SellerDesk
             {
                 Config.Log("open link: " + error.Message);
             }
+        }
+
+        /// <summary>Right-click on a row: the order's page, and the buyer's game ID when they gave one.</summary>
+        private ContextMenu RowMenu(HandoverOrder order, Skin skin)
+        {
+            var menu = new ContextMenu
+            {
+                Template = (ControlTemplate)FindResource("RowMenu"), HasDropShadow = false, FontFamily = FontFamily, FontSize = 13,
+                Background = Brush(skin.Surface), BorderBrush = Brush(skin.SurfaceLine), Foreground = Brush(skin.Ink),
+            };
+            void Add(string text, Action act)
+            {
+                var item = new MenuItem
+                {
+                    Header = new TextBlock { Text = text }, Template = (ControlTemplate)FindResource("RowMenuItem"),
+                    Background = Brush(skin.Quiet), Foreground = Brush(skin.Ink), Cursor = Cursors.Hand,
+                };
+                item.Click += (_, __) => act();
+                menu.Items.Add(item);
+            }
+            Add("Open the order on Eldorado", () => OpenOrder(order));
+            if (order.ChatId.Length > 0)
+            {
+                Add("Copy ID from the order form: " + order.BuyerId, () => CopyId(order.BuyerId));
+                Add("Copy ID from the chat: " + order.ChatId, () => CopyId(order.ChatId));
+            }
+            else if (order.BuyerId.Length > 0) Add("Copy buyer's ID: " + order.BuyerId, () => CopyId(order.BuyerId));
+
+            // This window never becomes the active one, so Windows doesn't tell the menu about a click in another app.
+            var watch = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(50) };
+            watch.Tick += (_, __) => { if (MousePressed() && !menu.IsMouseOver) menu.IsOpen = false; };
+            menu.Opened += (_, __) => { MousePressed(); watch.Start(); };
+            menu.Closed += (_, __) => watch.Stop();
+            return menu;
+        }
+
+        private static void CopyId(string id) => Task.Run(() =>   // the widget never waits for another app's clipboard
+        {
+            try
+            {
+                ClipboardText.Set(id);
+            }
+            catch (ExternalException error)   // another app holds the clipboard
+            {
+                Config.Log("copy the buyer's ID: " + error.Message);
+            }
+        });
+
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int key);
+
+        /// <summary>A left or right press now, or since the last call.</summary>
+        private static bool MousePressed()
+        {
+            int left = GetAsyncKeyState(1), right = GetAsyncKeyState(2);
+            return left != 0 || right != 0;
         }
 
         private void Fold(object sender, RoutedEventArgs e)
@@ -229,6 +289,7 @@ namespace SellerDesk
                 BorderThickness = new Thickness(late ? 1 : 0),
                 BorderBrush = Brush(Color.FromArgb(0x66, skin.Critical.R, skin.Critical.G, skin.Critical.B)),
                 Child = row,
+                ContextMenu = RowMenu(order, skin),
             };
 
             // The offer's picture, over a tile with the first letter while it loads (or when there is none).
@@ -442,12 +503,17 @@ namespace SellerDesk
         }
 
         /// <summary>Lays the card out with a sample list without showing it, for --snapshot.</summary>
-        public FrameworkElement Preview(List<HandoverOrder> sample, bool fold = false)
+        public FrameworkElement Preview(List<HandoverOrder> sample, bool fold = false, HandoverOrder menuOf = null)
         {
             orders = sample;
             folded = fold;
             Paint(Shown());
             var root = (FrameworkElement)Content;
+            if (menuOf != null)
+            {
+                var menu = RowMenu(menuOf, Skin.Current);
+                root = menu;
+            }
             root.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             root.Arrange(new Rect(root.DesiredSize));
             root.UpdateLayout();

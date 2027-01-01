@@ -1,5 +1,7 @@
 """Auto price: keeps chosen offers one cent under the cheapest seller who holds real stock.
 
+Eldorado takes 5 decimals below a cent, so against a seller at $0.01 or less the step is a fraction of a cent.
+
 A seller with only a few units is left out on purpose: they sell out fast, and a price pinned under them
 would leave you at the bottom once they are gone. "Real stock" is a bar you set per offer (default: 100
 units; more for items sold in bulk). Huge, never-ending stocks count like any other: if you sit
@@ -29,7 +31,7 @@ from .market import (MINE, MarketError, filter_of, inner, iso, money, part, resu
 
 log = logging.getLogger("sellerdesk")
 
-STEP = 0.01             # how far under the reference seller you go
+STEP = 0.01             # how far under the reference seller you go; see step_under for prices of a cent or less
 SMALLEST_ORDER = 0.05   # Eldorado refuses an offer whose price x minimum quantity is under this
 BAR = 100               # "real stock" when the offer has no bar of its own
 PAGES = 6               # listing pages read per offer (300 rows), cheapest first
@@ -70,12 +72,26 @@ def pack_size(title: str, name: str) -> int:
     return 1
 
 
-def cents_down(value: float) -> float:
-    return math.floor(value * 100 + 1e-9) / 100
+def step_under(price: float) -> float:
+    """How far under this price to go. A whole cent off $0.01 leaves nothing, so cheap items move in finer steps."""
+    if price >= 2 * STEP - 1e-9:
+        return STEP
+    return 0.0001 if price >= 0.001 - 1e-9 else 0.00001
 
 
-def cents_up(value: float) -> float:
-    return math.ceil(value * 100 - 1e-9) / 100
+def price_down(value: float) -> float:
+    """Rounded down to what Eldorado takes: 2 decimals, 5 below a cent."""
+    scale = 100 if value >= STEP - 1e-9 else 100000
+    return math.floor(value * scale + 1e-6) / scale
+
+
+def price_up(value: float) -> float:
+    scale = 100 if value >= STEP - 1e-9 else 100000
+    return math.ceil(value * scale - 1e-6) / scale
+
+
+def shown(price: float) -> str:
+    return f"{price:.2f}" if price >= STEP - 1e-9 else f"{price:.5f}".rstrip("0")
 
 
 def _number(value, kind, low):
@@ -115,16 +131,20 @@ def decide(offer, rows: list, rule: dict, cost: float | None) -> dict:
     if best is None:
         result["note"] = f"No seller has {bar}+ in stock, so the price stays."
         return result
-    target = cents_down(best["each"] * mine_size - STEP)
-    lows = [("minimum", cents_up(SMALLEST_ORDER / max(1, offer.min_quantity)))]
+    rival = best["each"] * mine_size
+    target = price_down(rival - step_under(rival))
+    # Eldorado sets the minimum quantity from the price by itself. Below a cent the one you have now would hold the
+    # price where it is (5 at $0.01), so there the whole stock is the limit: it has to cover one smallest order.
+    least = max(1, offer.min_quantity, offer.quantity if target < STEP else 1)
+    lows = [("minimum", price_up(SMALLEST_ORDER / least))]
     if rule.get("floor") is not None:
-        lows.append(("floor", cents_up(float(rule["floor"]))))
+        lows.append(("floor", price_up(float(rule["floor"]))))
     if cost is not None:
-        lows.append(("cost", cents_up(cost)))
+        lows.append(("cost", price_up(cost)))
     limit, low = max(lows, key=lambda pair: pair[1])
     if target < low:
         target, result["limit"] = low, limit
-    result["target"] = round(target, 2)
+    result["target"] = round(target, 5)
     return result
 
 
@@ -252,7 +272,7 @@ class AutoPrice:
         result["at"] = iso(self._now())
         result["changed"] = False
         target = result["target"]
-        if target is not None and abs(target - offer.price) >= 0.005:
+        if target is not None and abs(target - offer.price) >= 0.000005:
             self.api.signed_write("PUT", f"{MINE}/{offer.id}/price", {"amount": target, "currency": offer.currency})
             result["changed"] = True
             ref = result["reference"] or {}
@@ -261,7 +281,7 @@ class AutoPrice:
                      "limit": result["limit"]}
             with self._lock:
                 self._data["log"] = ([entry] + self._data["log"])[:KEEP_LOG]
-            log.info("autoprice: %s %.2f -> %.2f (%s)", offer.title, offer.price, target,
+            log.info("autoprice: %s %s -> %s (%s)", offer.title, shown(offer.price), shown(target),
                      result["limit"] or ref.get("seller", ""))
             offer.price = target   # the hub's copy is a few minutes old; don't move it twice before it refreshes
         return result
@@ -322,8 +342,8 @@ class AutoPrice:
         if result.get("changed"):
             return   # one() has logged the change
         if ref:
-            log.info("autoprice: %s stays %.2f (%s at %.2f with %d in stock%s)", title, result["target"],
-                     ref["seller"], ref["each"], ref["stock"], f", your {result['limit']}" if result["limit"] else "")
+            log.info("autoprice: %s stays %s (%s at %s with %d in stock%s)", title, shown(result["target"]),
+                     ref["seller"], shown(ref["each"]), ref["stock"], f", your {result['limit']}" if result["limit"] else "")
         else:
             log.info("autoprice: %s not priced: %s", title, result.get("note"))
 

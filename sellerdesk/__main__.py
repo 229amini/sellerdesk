@@ -9,6 +9,7 @@ from dataclasses import replace
 
 from . import __version__, dashboard
 from .autoprice import AutoPrice
+from .buyerid import BuyerIds
 from .channels import Alert, Webhook, build_channels
 from .config import Settings
 from .demo import SCENES, ConsoleChannel, DemoApi
@@ -72,6 +73,10 @@ def run(settings: Settings) -> None:
         thanks_api = market_client()
         thanks = ThankYou(thanks_api, settings.thanks_file, settings.thanks_talk_url)
         thanks.start()
+    if settings.handover_minutes > 0:
+        ids_api = market_client()
+        engine.buyer_ids = BuyerIds(ids_api, settings.thanks_talk_url)
+        engine.buyer_ids.start()
     autoprice = None
     if settings.autoprice_enabled and hub:
         # It reads your offers from the hub and your costs from the ledger.

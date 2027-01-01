@@ -485,6 +485,12 @@ class Stock:
                 self._release()
                 self._save()
 
+    def forget(self, order_id: str) -> None:
+        """Somebody else hands this order over from their own stock: its plan goes and holds nothing back."""
+        with self.lock:
+            if self.data["reserved"].pop(order_id, None) is not None:
+                self._save()
+
     def _release(self) -> None:
         updated = {a.label: a.updated for a in self.accounts}
         now = self.clock()

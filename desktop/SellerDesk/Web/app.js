@@ -1153,7 +1153,7 @@ function autoBox(o) {
   return h('section', { class: 'profit auto' },
     h('div', { class: 'row-head' }, h('h3', {}, 'Auto price', ask('auto', 'Auto price')),
       toggle(on, { 'data-do': 'autoToggle', 'data-id': o.id, 'data-title': o.title, 'data-on': on ? '0' : '1', disabled: busy, 'aria-label': `Auto price ${on ? 'on' : 'off'}` })),
-    h('p', { class: 'hint' }, 'Stays one cent under the cheapest seller with real stock, up or down.'),
+    h('p', { class: 'hint' }, 'Stays one cent under the cheapest seller with real stock, up or down. At a cent or less it moves in fractions of a cent.'),
     askNote('auto', 'Your server keeps checking, even with this PC off. It never goes under your lowest price, your cost or Eldorado’s $0.05 smallest order, and with no real seller around the price stays. ',
       'Real stock from says who counts: sellers with less are ignored, because small piles sell out fast. Blank means 100. Press Enter in a box to save it, clear it to remove it.'),
     on ? field('floor', 'Lowest price', rule.floor, 'Not set') : null,
@@ -1354,7 +1354,7 @@ function orderRow(o, pick, cols) {
   const from = stockFrom(o), note = buyerNote(o.buyer), on = !!pick && o.id === pick.id;
   const cells = {
     due: () => h('td', {}, dueCell(o)),
-    order: () => h('td', {}, h('div', { class: 'it' }, orderPicture(o), h('div', { class: 'named' }, titled(o.title), from ? h('small', { class: /^Short/.test(from) ? 'fall' : null }, from) : null))),
+    order: () => h('td', {}, h('div', { class: 'it' }, orderPicture(o), h('div', { class: 'named' }, titled(o.title), takenBy(o) ? h('small', {}, `Taken by ${takenBy(o)}`) : from ? h('small', { class: /^Short/.test(from) ? 'fall' : null }, from) : null))),
     buyer: () => h('td', {}, h('div', { class: 'clip' }, o.buyer), note ? h('small', { class: 'clip' }, note) : null),
     qty: () => h('td', { class: 'n' }, o.quantity), each: () => h('td', { class: 'n quiet' }, o.each), total: () => h('td', { class: 'n' }, h('b', {}, o.total)),
     state: () => h('td', {}, o.handover ? h('button', { type: 'button', class: 'go small', 'data-do': 'handoverDone', 'data-id': o.id }, 'Done')
@@ -1417,7 +1417,7 @@ function handoverPanel(o) {
     h('div', { class: 'aside-body', 'data-key': 'h' + o.id },
       h('div', { class: 'aside-head' }, orderPicture(o), h('div', {}, h('h2', {}, o.title), h('small', {}, `Marked delivered ${minutes} min ago`))),
       h('p', { class: handoverLate(w) ? 'insight wait' : 'insight' }, handoverLate(w) ? 'The alarm rings until you press Done.' : `If it isn't done in ${left} min, the alarm rings.`),
-      h('div', { class: 'give-box' }, h('span', {}, 'Give'), h('b', {}, `${o.quantity} × ${o.title}`), stockFrom(o) ? h('small', {}, stockFrom(o)) : null),
+      h('div', { class: 'give-box' }, h('span', {}, takenBy(o) ? `${takenBy(o)} gives` : 'Give'), h('b', {}, `${o.quantity} × ${o.title}`), stockFrom(o) ? h('small', {}, stockFrom(o)) : null),
       factList([['Buyer', o.buyer]].concat(askedFacts(o), [['Total', o.total]]))),
     h('div', { class: 'aside-foot' }, h('p', { class: 'note', role: 'status', hidden: !state.handover.note }, state.handover.note || ''),
       h('div', { class: 'acts' }, h('button', { type: 'button', class: 'solid', 'data-do': 'handoverDone', 'data-id': o.id }, 'Done, handed over'),
@@ -1747,7 +1747,7 @@ function doNow(open) {
     const dispute = o.state === 'Disputed';
     add('o' + o.id, 'wait', orderPicture(o), dispute ? `Dispute on ${nameOf(o.title)}` : nameOf(o.title), [`${o.quantity} for ${o.total}, ${o.buyer}`, o.deadline && !dispute ? h('b', { class: dueClass(o), 'data-due': o.id }, clock(o)) : null], { 'data-do': 'openOrderHere', 'data-order': o.id }, dispute ? 'Open' : 'Deliver');
   }
-  for (const o of handoverOrders().filter(x => handoverLate(x.handover))) add('h' + o.id, 'wait', orderPicture(o), `Hand over ${nameOf(o.title)}`, `To ${o.buyer}, then press Done`, { 'data-do': 'handoverView' }, 'Open');
+  for (const o of handoverOrders().filter(x => handoverLate(x.handover))) add('h' + o.id, 'wait', orderPicture(o), `Hand over ${nameOf(o.title)}`, takenBy(o) ? `Taken by ${takenBy(o)}, for ${o.buyer}` : `To ${o.buyer}, then press Done`, { 'data-do': 'handoverView' }, 'Open');
   for (const o of state.offers.filter(x => x.unsaved)) add('u' + o.id, 'wrong', picture(o, 'thumb'), `${nameOf(o.title)}: not on Eldorado`, o.unsaved, { 'data-do': 'openOffer', 'data-offer': o.id }, 'Open');
   const none = state.offers.filter(o => isLive(o) && Number(o.stockDraft) === 0).sort((a, b) => b.sold - a.sold);
   for (const o of none) add('e' + o.id, '', picture(o, 'thumb'), `${nameOf(o.title)} is out of stock`, o.sold ? `${plural(o.sold, 'sale')} in 30 days` : 'No sales in 30 days', { 'data-do': 'openOffer', 'data-offer': o.id }, 'Restock');
@@ -2801,6 +2801,7 @@ function oppNew(f, inRow) {
       `Delivery ${DELIVERY_LABELS[f.delivery] || f.delivery}, as on your other offers.`),
     h('div', { class: 'acts' },
       h('button', { type: 'button', class: 'solid', 'data-do': f.tab === 'stock' ? 'stockCreate' : 'oppCreate', disabled: busy, 'aria-disabled': waits ? 'true' : null }, busy ? 'Creating' : 'Create offer on Eldorado'),
+      f.tab === 'stock' ? h('button', { type: 'button', class: 'line', 'data-do': 'stockSave', disabled: busy }, drafted(f.heldKey) ? 'Save to list' : 'Add to list') : null,
       h('button', { type: 'button', class: 'line', 'data-do': 'oppCancel', disabled: busy }, 'Cancel'),
       said ? h('span', { class: busy ? 'opp-wait quiet' : 'opp-wait', role: 'status' }, said) : null));
 }
@@ -2859,8 +2860,10 @@ let stockWho = 'All';          // the report block shown: All or one account
 const stockData = () => (state.stock && state.stock.data) || null;
 const stockOn = () => !!(state.stock && (state.stock.ready || state.stock.off === false && state.stock.data));
 // Which account to hand an order over from. Only while there is something to hand over: on a closed order it is noise.
+// An order a team member took comes from their own stock, so it names nobody's account.
+const takenBy = o => (o.handover && o.handover.taken) || '';
 const stockFrom = o => {
-  if (!o.open && !o.handover) return '';
+  if ((!o.open && !o.handover) || takenBy(o)) return '';
   const d = stockData();
   const r = d && (d.orders || []).find(x => x.orderId === o.id);
   return r ? r.text : '';
@@ -3491,6 +3494,11 @@ const CLICKS = {
   },
   oppCreate: () => createOffer('rivCreate'),
   stockCreate: () => createOffer('stockCreate'),
+  stockSave() {
+    if (!oppForm) return;
+    editing = null;
+    send('stockSave', { title: oppForm.title, description: oppForm.description, price: String(oppForm.price), quantity: String(oppForm.quantity), stamp: oppForm.stamp });
+  },
   stockDraft: target => {
     stockOpen = null;
     send('stockDraft', { name: target.dataset.name, quantity: target.dataset.quantity });

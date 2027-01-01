@@ -314,6 +314,26 @@ class EngineSource(unittest.TestCase):
         self.engine.tick()
         self.assertIsNotNone(self.stock.data["reserved"]["o1"]["closed"])
 
+    def test_an_order_a_member_took_uses_none_of_your_stock(self):
+        taken = {}
+        self.engine._taken_by = lambda order_id: taken.get(order_id, "")
+        self.api.paid = [self.order]
+        self.engine.tick()
+        self.assertIn("o1", self.stock.data["reserved"])
+        taken["o1"] = "Sam"
+        self.engine.tick()
+        self.assertEqual(self.engine.snapshot["orders"][0]["source"], "")
+        self.assertNotIn("o1", self.stock.data["reserved"])
+        self.api.paid, self.api.delivered = [], [replace(self.order, delivered_at=self.clock.now)]
+        self.engine.tick()
+        waiting = self.engine.handover_view()["orders"][0]
+        self.assertEqual((waiting["taken"], waiting["source"]), ("Sam", ""))
+        self.assertEqual(self.stock.view()["orders"], [])
+        taken.clear()                   # given back: yours to hand over again
+        self.engine.tick()
+        waiting = self.engine.handover_view()["orders"][0]
+        self.assertEqual((waiting["taken"], waiting["source"]), ("", "From Main 2"))
+
     def test_orders_already_handed_over_take_no_stock(self):
         self.engine.state["handover_since"] = self.clock.now - 600
         self.engine.state["handover"]["o1"] = {"delivered": self.clock.now - 300, "due": 0, "done": self.clock.now - 60,

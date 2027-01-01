@@ -105,7 +105,7 @@ Under the list, the panel compares your price, delivery time and ratings with th
 
 Under **Cost and auto**, type what one unit of the offer costs you and press Enter. The panel then shows what you keep from a sale after Eldorado's fee, in red if you sell at a loss. While you drag your price mark it shows what you'd keep at the new price. Price checks on Today and **Set to** stop suggesting a price below your cost. Costs live in the ledger on your shared server, so every PC sees them. Clear the box to remove one.
 
-**Auto price** keeps the offer one cent under the cheapest seller with real stock, at the prices Eldorado shows under "Cheapest first". Turn it on in the side panel and your server checks on its own timer, raising or lowering the price. An offer that comes back after selling out is checked within a few minutes. **Real stock from** decides which sellers count: anyone with less is ignored, since small stocks sell out fast. Blank means 100. Raise it for items that sell in bulk, lower it for ones nobody holds many of. **Lowest price** is a floor; the price also never goes under your cost or Eldorado's smallest order ($0.05 for the minimum quantity). With no seller above the bar, the price stays. The panel shows the seller it follows and the last move.
+**Auto price** keeps the offer one cent under the cheapest seller with real stock, at the prices Eldorado shows under "Cheapest first". Turn it on in the side panel and your server checks on its own timer, raising or lowering the price. Against a seller at $0.01 or less it goes under by a fraction of a cent, because Eldorado takes up to 5 decimals there. An offer that comes back after selling out is checked within a few minutes. **Real stock from** decides which sellers count: anyone with less is ignored, since small stocks sell out fast. Blank means 100. Raise it for items that sell in bulk, lower it for ones nobody holds many of. **Lowest price** is a floor; the price also never goes under your cost or Eldorado's smallest order ($0.05 for the minimum quantity). With no seller above the bar, the price stays. The panel shows the seller it follows and the last move.
 
 **Who delivers it** lists your team. Click the members who hand this item over: its orders ring their phones and yours, and nobody else's. It shows up once your alert server has a team (see [Channels](channels.md#team-orders)). Members see the offer's title and the quantity.
 
@@ -194,7 +194,7 @@ Under a member's name, pick the person they stand for in Finance. When a member 
 
 If the member gives the order back, SellerDesk removes those shares. It keeps them if you changed them by hand or already settled the order.
 
-You still get the **Hand over** reminder for an order a member took. It names the member.
+You still get the **Hand over** reminder for an order a member took. It names the member, and so does the **Hand over** list. The order takes nothing from your own stock.
 
 ### Insights
 
@@ -214,7 +214,7 @@ Your server reads a list of shops every hour and estimates what each one sold fr
 
 **Worth farming** lists what sells well and none of your accounts hold. Without inventories you see one list: what the shops sell and you don't.
 
-**Add to list** saves an item for later. **To list** shows what you saved. From there you can open the form, reopen a closed offer or remove the item. The list is kept on this PC, in `drafts.json` beside the settings.
+**Add to list** saves an item for later. It is on **Sell now** and in the new-offer form of an item you hold. From the form, a title, description, price or stock you changed is saved too, and `review.json` carries it as `wanted`. **To list** shows what you saved. From there you can open the form, reopen a closed offer or remove the item. The list is kept on this PC, in `drafts.json` beside the settings.
 
 A script or an assistant can work through the list with two commands. They use the key saved in Settings and need your shared server, and they refuse to run while a password locks the app.
 

@@ -536,6 +536,40 @@ class HandoverWidget(Harness):
         self.advance(30)
         self.assertEqual(len(self.channel.lists), count)
 
+    def test_the_buyers_id_goes_along_once_it_is_known(self):
+        class Ids:
+            known = "", ""
+
+            def of(self, order_id):
+                return self.known
+
+        ids = self.engine.buyer_ids = Ids()
+        self.deliver(ago=60)
+        self.advance(30)
+        self.assertNotIn("b", self.channel.lists[-1]["orders"][0])
+        ids.known = "", "Bob#4821"
+        self.advance(30)
+        self.assertEqual(self.channel.lists[-1]["orders"][0]["b"], "Bob#4821")
+        ids.known = "", ""
+        self.advance(30)
+        self.assertEqual(self.channel.lists[-1]["orders"][0]["b"], "Bob#4821")      # a restart forgets nothing
+
+    def test_a_different_id_from_the_chat_goes_beside_the_forms(self):
+        class Ids:
+            known = "Bob#4821", "bob#4821"
+
+            def of(self, order_id):
+                return self.known
+
+        ids = self.engine.buyer_ids = Ids()
+        self.deliver(ago=60)
+        self.advance(30)
+        self.assertNotIn("c", self.channel.lists[-1]["orders"][0])
+        ids.known = "Bob#4821", "Bob#4812"
+        self.advance(30)
+        row = self.channel.lists[-1]["orders"][0]
+        self.assertEqual((row["b"], row["c"]), ("Bob#4821", "Bob#4812"))
+
     def test_a_waiting_list_goes_out_again_every_hour(self):
         self.deliver(ago=60)
         self.advance(30)

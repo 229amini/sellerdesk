@@ -81,6 +81,20 @@ class DecideTest(unittest.TestCase):
         cost = decide(snowball(), rows, {}, 0.1)
         self.assertEqual((cost["target"], cost["limit"]), (0.1, "cost"))
 
+    def test_a_cent_or_less_moves_in_fractions_of_a_cent(self):
+        ammo = snowball(price=0.01, quantity=400, min_quantity=5)
+        for rival, target in ((0.0011, 0.001), (0.0009, 0.00089), (0.009, 0.0089), (0.01, 0.0099), (0.02, 0.01), (0.03, 0.02)):
+            self.assertEqual(decide(ammo, [row("big", rival, 999)], {}, None)["target"], target, rival)
+
+    def test_limits_below_a_cent(self):
+        rows = [row("big", 0.0011, 999)]
+        few = decide(snowball(price=0.01, quantity=20, min_quantity=5), rows, {}, None)
+        self.assertEqual((few["target"], few["limit"]), (0.0025, "minimum"))   # 20 in stock must make one $0.05 order
+        floor = decide(snowball(quantity=400), rows, {"floor": 0.0015}, None)
+        self.assertEqual((floor["target"], floor["limit"]), (0.0015, "floor"))
+        cost = decide(snowball(quantity=400), rows, {}, 0.004)
+        self.assertEqual((cost["target"], cost["limit"]), (0.004, "cost"))
+
     def test_no_big_seller_keeps_price(self):
         result = decide(snowball(), [row("tiny", 0.05, 3)], {}, None)
         self.assertIsNone(result["target"])
@@ -143,6 +157,16 @@ class AutoPriceTest(unittest.TestCase):
         auto.run_pass()
         self.assertEqual([q["pageIndex"] for q in api.queries], ["1", "2"])
         self.assertEqual(api.writes[0][2]["amount"], 0.21)
+
+    def test_a_move_below_a_cent_is_sent(self):
+        api = FakeApi([row("big", 0.0011, 999)])
+        offer = snowball(price=0.0011, quantity=400, min_quantity=46)
+        auto = AutoPrice(api, self.path, lambda: [offer])
+        auto.set_rule("mine", {"on": True})
+        auto.run_pass()
+        self.assertEqual([body["amount"] for _, _, body in api.writes], [0.001])
+        auto.run_pass()
+        self.assertEqual(len(api.writes), 1)   # already there: nothing to send
 
     def test_off_and_unready(self):
         api = FakeApi([row("big", 0.22, 999)])

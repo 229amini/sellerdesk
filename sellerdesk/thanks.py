@@ -150,6 +150,28 @@ def http_post(url: str, body: dict, timeout: float = 30) -> dict:
         raise RuntimeError(f"chat helper: {error.code} {message}".strip()) from error
 
 
+class ChatAuth:
+    """The chat token Eldorado gives the seller, kept until shortly before it runs out."""
+
+    def __init__(self, api, clock=time.time):
+        self.api = api
+        self.clock = clock
+        self._chat: dict = {}
+
+    def get(self) -> dict:
+        now = self.clock()
+        if self._chat.get("exp", 0) - 600 > now:
+            return self._chat
+        reply = self.api.signed_read(CHAT_TOKEN)
+        token = reply.get("token") if isinstance(reply, dict) else None
+        claims = claims_of(token or "")
+        if not token or not claims.get("iss") or not claims.get("sub"):
+            raise RuntimeError("Eldorado gave no usable chat token")
+        self._chat = {"appId": claims["iss"], "userId": claims["sub"], "token": token,
+                      "exp": float(claims.get("exp") or now + 1800)}
+        return self._chat
+
+
 class ThankYou:
     def __init__(self, api, path: str, talk_url: str, clock=time.time, post=http_post):
         self.api = api
@@ -159,7 +181,7 @@ class ThankYou:
         self.post = post
         self._lock = threading.Lock()
         self._wake = threading.Event()
-        self._chat: dict = {}
+        self._chat = ChatAuth(api, clock)
         self.problem = ""
         self.last_pass = None
         self.data = self._load()
@@ -238,19 +260,6 @@ class ThankYou:
         return self.view()
 
     # --- one pass ---
-
-    def _chat_auth(self) -> dict:
-        now = self.clock()
-        if self._chat.get("exp", 0) - 600 > now:
-            return self._chat
-        reply = self.api.signed_read(CHAT_TOKEN)
-        token = reply.get("token") if isinstance(reply, dict) else None
-        claims = claims_of(token or "")
-        if not token or not claims.get("iss") or not claims.get("sub"):
-            raise RuntimeError("Eldorado gave no usable chat token")
-        self._chat = {"appId": claims["iss"], "userId": claims["sub"], "token": token,
-                      "exp": float(claims.get("exp") or now + 1800)}
-        return self._chat
 
     def _rows(self, state: str, pages: int = 1) -> list[dict]:
         found, cursor = [], ""
@@ -341,7 +350,7 @@ class ThankYou:
                 self._mark(order["id"], kind, -now)   # their other order just got it: never this one
                 log.info("thanks: %s message skipped for order %s, same buyer got one already", kind, order["id"])
                 continue
-            auth = self._chat_auth()
+            auth = self._chat.get()
             chat = {k: auth[k] for k in ("appId", "userId", "token")}
             chat["conversationId"] = order["talkJsConversationId"]
             seen = self.post(f"{self.talk_url}/chat", chat)
